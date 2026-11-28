@@ -2378,6 +2378,8 @@ async function saveNode() {
     description: document.getElementById('node-description').value.trim(),
     namespace: document.getElementById('node-namespace').value.trim(),
   };
+  // 状态字段被隐藏的节点类型一律保存为启用
+  if ((NODE_TYPE_HIDDEN_FIELD_IDS[body.type] || []).includes('node-version-row')) body.status = 1;
   // Parse JSON fields
   try {
     body.configuration = JSON.parse(document.getElementById('node-configuration').value || '{}');
