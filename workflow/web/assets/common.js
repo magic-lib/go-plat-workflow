@@ -1308,20 +1308,25 @@ function onNodeTypeChange() {
   } else {
     document.getElementById('node-switch-condition').value = '';
   }
-  toggleReturnValueHiddenFields(type);
+  toggleNodeTypeHiddenFields(type);
 }
 
-// custom/ReturnValue 节点不需要填写的字段：编辑/新增时直接隐藏（只隐藏界面，已有值保存时原样保留）。
-const RETURN_VALUE_HIDDEN_FIELD_IDS = [
-  'node-namespace-group', 'node-category-group', 'node-tags-row', 'node-version-row', 'node-configuration-group',
-  'node-condition-section', 'node-additional-info-group', 'node-params-group', 'node-outputs-group',
+// 部分节点类型不需要填写的字段：编辑/新增时直接隐藏（只隐藏界面，已有值保存时原样保留）。
+const NODE_COMMON_HIDDEN_FIELD_IDS = [
+  'node-namespace-group', 'node-category-group', 'node-tags-row', 'node-version-row',
+  'node-configuration-group', 'node-condition-section', 'node-additional-info-group',
 ];
+const NODE_TYPE_HIDDEN_FIELD_IDS = {
+  'custom/ReturnValue': NODE_COMMON_HIDDEN_FIELD_IDS.concat(['node-params-group', 'node-outputs-group']),
+  'custom/RootChainCall': NODE_COMMON_HIDDEN_FIELD_IDS,
+};
+const NODE_TOGGLEABLE_FIELD_IDS = NODE_TYPE_HIDDEN_FIELD_IDS['custom/ReturnValue'];
 
-function toggleReturnValueHiddenFields(type) {
-  const hide = type === 'custom/ReturnValue';
-  RETURN_VALUE_HIDDEN_FIELD_IDS.forEach(id => {
+function toggleNodeTypeHiddenFields(type) {
+  const hidden = NODE_TYPE_HIDDEN_FIELD_IDS[type] || [];
+  NODE_TOGGLEABLE_FIELD_IDS.forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.style.display = hide ? 'none' : '';
+    if (el) el.style.display = hidden.includes(id) ? 'none' : '';
   });
 }
 
