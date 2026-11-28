@@ -583,7 +583,7 @@
         <label>名称</label>
         <input id="node-name" placeholder="日志节点">
       </div>
-      <div class="form-group">
+      <div class="form-group" id="node-namespace-group">
         <label>命名空间（分组，便于按模块过滤）</label>
         <select id="node-namespace" style="padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius);font-size:.9rem;outline:none">
           <option value="">（无）</option>
@@ -650,19 +650,19 @@
           <option value="loop">循环</option>
         </select>
       </div>
-      <div class="form-group">
+      <div class="form-group" id="node-category-group">
         <label>分类</label>
         <input id="node-category" placeholder="transform">
       </div>
     </div>
-    <div class="form-row">
+    <div class="form-row" id="node-tags-row">
       <div class="form-group">
         <label>标签（多个标签用逗号分隔，也可点击下方历史标签快速选择）</label>
         <input id="node-tags" placeholder="如：高优,风控,内部" oninput="renderNodeTagChips()">
         <div id="node-tags-chips" class="tag-chips"></div>
       </div>
     </div>
-    <div class="form-row">
+    <div class="form-row" id="node-version-row">
       <div class="form-group">
         <label>版本</label>
         <input id="node-version" placeholder="1.0.0">
@@ -675,7 +675,7 @@
         </select>
       </div>
     </div>
-    <div class="form-group">
+    <div class="form-group" id="node-configuration-group">
       <label>Configuration (JSON)</label>
       <textarea id="node-configuration">{}</textarea>
     </div>
@@ -691,11 +691,11 @@
       </div>
       <div id="node-cond-var-snippets" style="margin-top:8px"></div>
     </div>
-    <div class="form-group">
+    <div class="form-group" id="node-additional-info-group">
       <label>Additional Info (JSON, 可选)</label>
       <textarea id="node-additional-info">{}</textarea>
     </div>
-    <div class="form-group">
+    <div class="form-group" id="node-params-group">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>参数定义</span>
         <button class="btn btn-sm btn-outline" onclick="addParamRow()" type="button">+ 添加参数</button>
@@ -704,7 +704,7 @@
         <div id="param-rows-empty" style="text-align:center;padding:16px;color:var(--text-muted);font-size:.85rem">暂无参数定义</div>
       </div>
     </div>
-    <div class="form-group">
+    <div class="form-group" id="node-outputs-group">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span>返回值定义 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（执行该节点后可得到的值，供下游节点引用）</span></span>
         <button class="btn btn-sm btn-outline" onclick="addOutputRow()" type="button">+ 添加返回值</button>

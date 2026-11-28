@@ -1308,6 +1308,21 @@ function onNodeTypeChange() {
   } else {
     document.getElementById('node-switch-condition').value = '';
   }
+  toggleReturnValueHiddenFields(type);
+}
+
+// custom/ReturnValue 节点不需要填写的字段：编辑/新增时直接隐藏（只隐藏界面，已有值保存时原样保留）。
+const RETURN_VALUE_HIDDEN_FIELD_IDS = [
+  'node-namespace-group', 'node-category-group', 'node-tags-row', 'node-version-row', 'node-configuration-group',
+  'node-condition-section', 'node-additional-info-group', 'node-params-group', 'node-outputs-group',
+];
+
+function toggleReturnValueHiddenFields(type) {
+  const hide = type === 'custom/ReturnValue';
+  RETURN_VALUE_HIDDEN_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = hide ? 'none' : '';
+  });
 }
 
 // 将「路由条件」输入框的内容写入 Configuration（node_config.switch_condition）。
