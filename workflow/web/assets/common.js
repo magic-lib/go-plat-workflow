@@ -1319,8 +1319,9 @@ const NODE_COMMON_HIDDEN_FIELD_IDS = [
 const NODE_TYPE_HIDDEN_FIELD_IDS = {
   'custom/ReturnValue': NODE_COMMON_HIDDEN_FIELD_IDS.concat(['node-params-group', 'node-outputs-group']),
   'custom/RootChainCall': NODE_COMMON_HIDDEN_FIELD_IDS,
+  'custom/ParamInput': NODE_COMMON_HIDDEN_FIELD_IDS.concat(['node-params-group', 'node-outputs-group', 'node-description-group']),
 };
-const NODE_TOGGLEABLE_FIELD_IDS = NODE_TYPE_HIDDEN_FIELD_IDS['custom/ReturnValue'];
+const NODE_TOGGLEABLE_FIELD_IDS = NODE_TYPE_HIDDEN_FIELD_IDS['custom/ParamInput'];
 
 function toggleNodeTypeHiddenFields(type) {
   const hidden = NODE_TYPE_HIDDEN_FIELD_IDS[type] || [];
