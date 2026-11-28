@@ -1308,6 +1308,28 @@ function onNodeTypeChange() {
   } else {
     document.getElementById('node-switch-condition').value = '';
   }
+  toggleNodeTypeHiddenFields(type);
+}
+
+// 部分节点类型不需要填写的字段：编辑/新增时直接隐藏（只隐藏界面，已有值保存时原样保留）。
+const NODE_COMMON_HIDDEN_FIELD_IDS = [
+  'node-namespace-group', 'node-category-group', 'node-tags-row', 'node-version-row',
+  'node-configuration-group', 'node-condition-section', 'node-additional-info-group',
+];
+const NODE_TYPE_HIDDEN_FIELD_IDS = {
+  'custom/ReturnValue': NODE_COMMON_HIDDEN_FIELD_IDS.concat(['node-params-group', 'node-outputs-group']),
+  'custom/RootChainCall': NODE_COMMON_HIDDEN_FIELD_IDS,
+  'custom/Loop': NODE_COMMON_HIDDEN_FIELD_IDS,
+  'custom/ParamInput': NODE_COMMON_HIDDEN_FIELD_IDS.concat(['node-params-group', 'node-outputs-group', 'node-description-group']),
+};
+const NODE_TOGGLEABLE_FIELD_IDS = NODE_TYPE_HIDDEN_FIELD_IDS['custom/ParamInput'];
+
+function toggleNodeTypeHiddenFields(type) {
+  const hidden = NODE_TYPE_HIDDEN_FIELD_IDS[type] || [];
+  NODE_TOGGLEABLE_FIELD_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = hidden.includes(id) ? 'none' : '';
+  });
 }
 
 // 将「路由条件」输入框的内容写入 Configuration（node_config.switch_condition）。
@@ -2356,6 +2378,8 @@ async function saveNode() {
     description: document.getElementById('node-description').value.trim(),
     namespace: document.getElementById('node-namespace').value.trim(),
   };
+  // 状态字段被隐藏的节点类型一律保存为启用
+  if ((NODE_TYPE_HIDDEN_FIELD_IDS[body.type] || []).includes('node-version-row')) body.status = 1;
   // Parse JSON fields
   try {
     body.configuration = JSON.parse(document.getElementById('node-configuration').value || '{}');
