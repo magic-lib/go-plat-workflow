@@ -293,10 +293,26 @@ input[readonly] { background: #f3f4f6; color: #6b7280; cursor: not-allowed; }
 .tag-chip .chip-tip { font-size: .65rem; opacity: .7; }
 
 /* Orchestrate Tab */
-.orch-layout { display: grid; grid-template-columns: 600px 1fr; gap: 24px; align-items: stretch; }
+.orch-layout { display: grid; grid-template-columns: 600px 1fr; gap: 24px; align-items: stretch; transition: grid-template-columns .25s ease, gap .25s ease; }
+/* 左侧配置面板抽屉式收起：列宽收到窄条宽度，只显示图标窄条，Live Preview 占满其余宽度 */
+body.orch-left-collapsed .orch-layout { grid-template-columns: 52px 1fr; gap: 12px; }
+body.orch-left-collapsed .orch-left { padding: 10px 0; overflow-x: clip; }
+body.orch-left-collapsed .orch-left > :not(.orch-left-rail) { display: none; }
+.orch-left-toggle { position: absolute; top: 16px; right: 16px; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); color: var(--text-muted); cursor: pointer; }
+.orch-left-toggle:hover { color: var(--primary); border-color: var(--primary); }
+.orch-left-toggle svg { width: 16px; height: 16px; }
+#orch-target-title { padding-right: 40px; }
+.orch-left-rail { display: none; }
+body.orch-left-collapsed .orch-left-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; position: sticky; top: 24px; }
+.orch-rail-item { position: relative; width: 36px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 8px; background: none; color: #4b5563; cursor: pointer; }
+.orch-rail-item:hover { background: #eef2ff; color: var(--primary); }
+.orch-rail-item svg { width: 18px; height: 18px; }
+.orch-rail-expand { border: 1px solid var(--border); margin-bottom: 4px; }
+.orch-rail-badge { position: absolute; top: -3px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--primary); color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; box-sizing: border-box; }
+.orch-rail-badge.is-zero { background: #e5e7eb; color: #6b7280; }
 .param-value-slot { flex-wrap: wrap; }
 .orch-panel { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); }
-.orch-left { padding: 20px; }
+.orch-left { padding: 20px; position: relative; }
 .orch-right { padding: 20px; position: sticky; top: 24px; display: flex; flex-direction: column; }
 .orch-section { margin-bottom: 20px; }
 /* Live Preview 占满右侧剩余高度，内部预览区可滚动 */
@@ -346,6 +362,16 @@ body.orch-viewonly .orch-hide-in-view { display: none; }
 .orch-conn-row .conn-type-sel { max-width: 100px; flex: none; }
 .orch-conn-row input.conn-type-sel { padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; font-size: .78rem; outline: none; font-family: 'SF Mono','Fira Code',monospace; }
 .orch-conn-row input.conn-type-sel:focus { border-color: var(--primary); }
+/* 连接类型：输入框 + 右侧 ▾，点 ▾ 弹出全部候选（自定义下拉，替代原生 datalist） */
+.orch-conn-row .conn-type-combo { position: relative; display: inline-flex; flex: none; }
+.orch-conn-row .conn-type-combo input.conn-type-sel { padding-right: 22px; }
+.conn-type-arrow { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 20px; padding: 0; border: none; border-radius: 0 4px 4px 0; background: transparent; color: var(--text-muted); font-size: .7rem; cursor: pointer; }
+.conn-type-arrow:hover { color: var(--primary); background: #eef2ff; }
+.conn-type-pop { position: fixed; z-index: 1000; padding: 4px 0; background: var(--card-bg, #fff); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgba(15, 23, 42, .12); }
+.conn-type-opt { padding: 5px 12px; font-size: .78rem; font-family: 'SF Mono','Fira Code',monospace; cursor: pointer; white-space: nowrap; }
+.conn-type-opt:hover { background: #eef2ff; color: var(--primary); }
+.conn-type-opt.is-current { font-weight: 600; color: var(--primary); }
+.conn-type-opt.is-current::after { content: ' ✓'; }
 .orch-conn-row .btn-remove { background: none; border: none; color: #ef4444; cursor: pointer; font-size: 1.1rem; padding: 0 2px; line-height: 1; flex-shrink: 0; }
 .orch-conn-row .btn-remove:hover { color: #dc2626; }
 .orch-conn-row .conn-arrow { color: var(--text-muted); font-weight: 700; font-size: .85rem; flex-shrink: 0; }
@@ -389,6 +415,13 @@ body.orch-viewonly .orch-hide-in-view { display: none; }
 g.node:hover > .orch-node-del { opacity: 1; }
 .orch-node-del-x { stroke: #6b7280; stroke-width: 2; stroke-linecap: round; }
 .orch-node-del:hover .orch-node-del-x { stroke: #ef4444; }
+/* Live Preview 节点右上角编辑图标（删除叉左侧）：平时隐藏，鼠标移到节点上才显示；点击打开节点编辑器，hover 变蓝 */
+.orch-node-edit { opacity: 0; cursor: pointer; pointer-events: all; transition: opacity .12s ease; }
+g.node:hover > .orch-node-edit { opacity: 1; }
+.orch-node-edit-icon { fill: none; stroke: #6b7280; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+.orch-node-edit:hover .orch-node-edit-icon { stroke: #2563eb; }
+/* 点节点定位参数配置时，节点无参数的短暂提示 */
+.orch-param-focus-tip { margin-left: auto; margin-right: 8px; font-size: .74rem; font-weight: 400; color: #b45309; }
 /* Live Preview 节点底部连线把手：按住拖到另一节点即新增连接 */
 .orch-node-link { cursor: crosshair; pointer-events: all; }
 .orch-node-link-dot { fill: #fff; stroke: #6366f1; stroke-width: 1.5; opacity: .75; transition: r .12s ease, opacity .12s ease; }

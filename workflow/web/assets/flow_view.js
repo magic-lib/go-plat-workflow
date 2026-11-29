@@ -64,7 +64,7 @@
     input: { fill: '#f3e8ff', stroke: '#9333ea', color: '#581c87' },     // 参数输入=浅紫
   };
   const KIND_FALLBACK = { fill: '#f3f4f6', stroke: '#9ca3af', color: '#374151' };
-  const ROUTE_FILL = { fill: '#dbeafe', stroke: '#2563eb', color: '#1e3a8a' };
+  const CONDSWITCH_FILL = { fill: '#dbeafe', stroke: '#2563eb', color: '#1e3a8a' }; // 条件分支节点（custom/CondSwitch）=淡蓝
 
   // trace 可选：传入时在执行过的节点标签下显示耗时
   function buildMermaid(chain, nodeDefs, trace) {
@@ -115,8 +115,9 @@
           : ((cfg.node_config && cfg.node_config.switch_condition) || '');
         expr = String(expr || '').replace(/\s+/g, ' ').trim();
       }
+      // routing 只决定「🔀路由」标记；淡蓝专属于 custom/CondSwitch，普通节点带 switch_condition 也按 kind 着色
       const routing = !isReturn && (!!(def && def.has_switch_condition) || expr !== '');
-      const clsName = 'nodeKind_' + kind.replace(/[^a-zA-Z0-9_]/g, '_') + (routing ? '_route' : '');
+      const clsName = 'nodeKind_' + kind.replace(/[^a-zA-Z0-9_]/g, '_') + (type === 'custom/CondSwitch' ? '_condswitch' : '');
       const routeMark = routing ? " <span class='orch-route-mark'>🔀路由</span>" : '';
       let label = `<b>${routeMark}⚙ ${esc(name)}</b><br/><small>NodeId: ${esc(baseId)}</small>`;
       if (id !== baseId) label += `<br/><small>Id: ${esc(id)}</small>`;
@@ -153,9 +154,9 @@
     });
     merged.forEach(m => lines.push(`    ${m.from} -->|${m.types.join(',')}| ${m.to}`));
     Object.keys(kindSafeIds).forEach(clsName => {
-      const routing = clsName.endsWith('_route');
-      const baseKey = clsName.replace(/^nodeKind_/, '').replace(/_route$/, '');
-      const c = routing ? ROUTE_FILL : (KIND_PALETTE[baseKey] || KIND_FALLBACK);
+      const condSwitch = clsName.endsWith('_condswitch');
+      const baseKey = clsName.replace(/^nodeKind_/, '').replace(/_condswitch$/, '');
+      const c = condSwitch ? CONDSWITCH_FILL : (KIND_PALETTE[baseKey] || KIND_FALLBACK);
       lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
       lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
     });

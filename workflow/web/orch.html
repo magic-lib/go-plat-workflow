@@ -71,6 +71,9 @@
     <div class="orch-layout">
       <!-- Left: Configuration Panel -->
       <div class="orch-panel orch-left">
+        <!-- 抽屉式收起：展开时右上角 « 收起；收起后只留图标窄条（各区块图标 + 计数，点击展开并定位） -->
+        <button id="orch-left-toggle" class="orch-left-toggle orch-hide-in-view" type="button" onclick="toggleOrchLeftPanel()" title="收起左侧面板" aria-label="收起左侧面板"></button>
+        <nav class="orch-left-rail" id="orch-left-rail" aria-label="编排配置区块"></nav>
         <!-- Target Toggle -->
         <div class="orch-section">
           <h3 id="orch-target-title">编排目标</h3>
@@ -78,7 +81,7 @@
         </div>
 
         <!-- Chain Info -->
-        <div class="orch-section">
+        <div class="orch-section" id="orch-info-section">
           <h3>Chain Info</h3>
           <div class="orch-chain-info">
             <div class="form-group">
@@ -105,7 +108,7 @@
         </div>
 
         <!-- Nodes Selection -->
-        <div class="orch-section">
+        <div class="orch-section" id="orch-node-section">
           <h3>Nodes <span class="count" id="orch-node-count">0 selected</span></h3>
           <input id="orch-node-search" class="search-box" placeholder="搜索节点..." oninput="filterOrchNodes()" style="width:100%;margin-bottom:6px;padding:7px 10px;font-size:.8rem">
           <select id="orch-node-ns-filter" class="search-box" onchange="filterOrchNodes()" style="width:100%;margin-bottom:8px;padding:7px 10px;font-size:.8rem">
@@ -134,7 +137,7 @@
         </div>
 
         <!-- Connections -->
-        <div class="orch-section">
+        <div class="orch-section" id="orch-conn-section">
           <h3 style="display:flex;justify-content:space-between;align-items:center">
             Connections
             <span style="display:flex;gap:6px">
@@ -892,6 +895,7 @@ window.addEventListener('DOMContentLoaded', async function () {
   const chainId = params.get('chain_id') || '';
   // 只读预览模式（流程图按钮入口）：隐藏左侧编辑面板，Live Preview 全宽展示
   if (params.get('view') === '1') document.body.classList.add('orch-viewonly');
+  else restoreOrchLeftPanel();
   setOrchTarget(target);
   try {
     if (chainId) {

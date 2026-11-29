@@ -165,3 +165,25 @@ func TestRenderFlowDot(t *testing.T) {
 		t.Fatalf("not a png, %d bytes", len(img))
 	}
 }
+
+// 淡蓝只给 custom/CondSwitch；普通 Activity 带 switch_condition 仍按 kind 着色，只保留「[路由]」标记。
+func TestBuildFlowDot_CondSwitchOnlyBlue(t *testing.T) {
+	d := flowImageTestData()
+	d.Chain.NodeIDs = "N2__b,N5__e"
+	d.Chain.ConnectionsData = `[{"from_id":"N2__b","to_id":"N5__e","type":"Success"}]`
+	d.Nodes = append(d.Nodes, flowShareNode{NodeID: "N5", Name: "分支", Type: "custom/CondSwitch", Kind: "condition"})
+	d.Logs = nil
+	dot := buildFlowDot(d, time.Now())
+
+	activity := dotLine(dot, `"N2__b" [`)
+	if !strings.Contains(activity, flowImageKindPalette["condition"].fill) || strings.Contains(activity, flowImageCondSwitchPalette.fill) {
+		t.Fatalf("activity with switch_condition should use kind color, got: %s", activity)
+	}
+	if !strings.Contains(activity, "[路由] 是否P1") {
+		t.Fatalf("activity with switch_condition should keep route mark: %s", activity)
+	}
+	condSwitch := dotLine(dot, `"N5__e" [`)
+	if !strings.Contains(condSwitch, flowImageCondSwitchPalette.fill) {
+		t.Fatalf("CondSwitch should be blue: %s", condSwitch)
+	}
+}
