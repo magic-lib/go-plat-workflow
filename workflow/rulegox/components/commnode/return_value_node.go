@@ -2,7 +2,6 @@ package commnode
 
 import (
 	"github.com/magic-lib/go-plat-utils/conv"
-	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/templates"
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
@@ -86,7 +85,7 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	currNodeId := getNodeId(ctx)
 	nodeStr := string(currNodeId)
 
-	nodeSpanId := id.GetUUID(nodeStr)
+	nodeSpanId := newNodeSpanID()
 
 	allParam := new(paramx.FlowContext)
 	if err := conv.Unmarshal(msg.GetData(), allParam); err != nil {
