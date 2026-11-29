@@ -3,7 +3,6 @@ package commnode
 import (
 	"fmt"
 	"github.com/magic-lib/go-plat-utils/conv"
-	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/templates"
 	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
@@ -96,7 +95,7 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	currNodeId := getNodeId(ctx)
 	nodeStr := string(currNodeId)
 
-	nodeSpanId := id.GetUUID(nodeStr)
+	nodeSpanId := newNodeSpanID()
 
 	nodeParams, argErr := NodeArguments(allParams, currNodeId, x.Configuration.ArgTemplate, x.Configuration.Arguments)
 	if argErr == nil {

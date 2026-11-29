@@ -225,7 +225,7 @@ func (x *ActivityNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		engine.MysqlLogger.Info(fmt.Sprintf("[activityNode] OnMsg traceId=%s, nodeId=%s, startTime=%d start", actMetaData.TraceId, nodeStr, 0))
 	})
 
-	nodeSpanId := id.GetUUID(nodeStr)
+	nodeSpanId := newNodeSpanID()
 	startTime := time.Now().UnixMilli()
 	err = x.execNode(ctx, nodeSpanId, actMetaData, stepFlowCtx)
 	durationMs := time.Now().UnixMilli() - startTime
@@ -253,12 +253,12 @@ func (x *ActivityNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	}
 
 	if err != nil {
-		x.onMsgFailureEndExec(ctx, msg, allParam, currNodeId, actMetaData, durationMs,
+		x.onMsgFailureEndExec(ctx, msg, allParam, currNodeId, actMetaData, nodeSpanId, durationMs,
 			stepFlowCtx, nodeStep, err)
 		return
 	}
 
-	x.onMsgSuccessEndExec(ctx, msg, allParam, currNodeId, actMetaData, durationMs,
+	x.onMsgSuccessEndExec(ctx, msg, allParam, currNodeId, actMetaData, nodeSpanId, durationMs,
 		stepFlowCtx, nodeStep, err)
 	return
 }
@@ -289,15 +289,12 @@ func (x *ActivityNode) onMsgEnableCondition(ctx types.RuleContext, msg types.Rul
 }
 func (x *ActivityNode) onMsgFailureEndExec(ctx types.RuleContext, msg types.RuleMsg,
 	allParam *paramx.FlowContext, currNodeId paramx.StepId,
-	actMetaData *rulegox.ActivityMetaData, durationMs int64,
+	actMetaData *rulegox.ActivityMetaData, nodeSpanId string, durationMs int64,
 	stepFlowCtx *paramx.FlowContext, nodeStep *paramx.Step, err error) {
 
 	nodeStr := string(currNodeId)
-	nodeSpanId := id.GetUUID(nodeStr)
 	// 飞书告警：node 执行失败，按当前环境（各自飞书群）异步发送到群（环境未开启告警则静默跳过）
-	sendAlert(context.Background(), actMetaData.Project, actMetaData.Env, "[工作流告警] Node 执行失败",
-		fmt.Sprintf("流程ID: %s\n流程名称: %s\n节点名称: %s\n节点ID: %s\n项目: %s\n环境: %s\nTraceId: %s\n错误信息: %s\n时间: %s",
-			actMetaData.RootChainID, actMetaData.RootChainName, x.nodeName, nodeStr, actMetaData.Project, actMetaData.Env, actMetaData.TraceId, err.Error(), time.Now().Format("2006-01-02 15:04:05")))
+	sendNodeFailAlert(actMetaData, x.nodeName, nodeStr, nodeSpanId, err)
 
 	nodeStep.Status = paramx.StepStatusFail
 	nodeStep.Error = &paramx.ErrorInfo{
@@ -320,11 +317,10 @@ func (x *ActivityNode) onMsgFailureEndExec(ctx types.RuleContext, msg types.Rule
 
 func (x *ActivityNode) onMsgSuccessEndExec(ctx types.RuleContext, msg types.RuleMsg,
 	allParam *paramx.FlowContext, currNodeId paramx.StepId,
-	actMetaData *rulegox.ActivityMetaData, durationMs int64,
+	actMetaData *rulegox.ActivityMetaData, nodeSpanId string, durationMs int64,
 	stepFlowCtx *paramx.FlowContext, nodeStep *paramx.Step, err error) {
 
 	nodeStr := string(currNodeId)
-	nodeSpanId := id.GetUUID(nodeStr)
 
 	allDataMap, err := stepFlowCtx.ToMaps()
 

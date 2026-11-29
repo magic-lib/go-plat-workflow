@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/magic-lib/go-plat-utils/conv"
-	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/templates"
 	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
@@ -90,7 +89,7 @@ func (x *ParamInputNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	actMetaData := getActionMeta(msg)
 	currNodeId := getNodeId(ctx)
 	nodeStr := string(currNodeId)
-	nodeSpanId := id.GetUUID(nodeStr)
+	nodeSpanId := newNodeSpanID()
 
 	allParam := new(paramx.FlowContext)
 	if err := conv.Unmarshal(msg.GetData(), allParam); err != nil {

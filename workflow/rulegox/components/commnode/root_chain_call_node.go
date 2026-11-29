@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/magic-lib/go-plat-utils/conv"
-	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/templates"
 	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
@@ -157,7 +156,7 @@ func (x *RootChainCallNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	startTime := time.Now()
 	actMetaData := getActionMeta(msg)
 	currNodeId := getNodeId(ctx)
-	nodeSpanId := id.GetUUID(string(currNodeId))
+	nodeSpanId := newNodeSpanID()
 
 	allParam := new(paramx.FlowContext)
 	if err := conv.Unmarshal(msg.GetData(), allParam); err != nil {
@@ -269,9 +268,7 @@ func lookupArgPath(m map[string]any, path string) (any, bool) {
 func (x *RootChainCallNode) fail(ctx types.RuleContext, msg types.RuleMsg, allParam *paramx.FlowContext, currNodeId paramx.StepId,
 	actMetaData *rulegox.ActivityMetaData, nodeSpanId string, startTime time.Time, nodeStep *paramx.Step, err error) {
 	nodeStr := string(currNodeId)
-	sendAlert(context.Background(), actMetaData.Project, actMetaData.Env, "[工作流告警] Node 执行失败",
-		fmt.Sprintf("流程ID: %s\n流程名称: %s\n节点名称: %s\n节点ID: %s\n项目: %s\n环境: %s\nTraceId: %s\n错误信息: %s\n时间: %s",
-			actMetaData.RootChainID, actMetaData.RootChainName, x.nodeName, nodeStr, actMetaData.Project, actMetaData.Env, actMetaData.TraceId, err.Error(), time.Now().Format("2006-01-02 15:04:05")))
+	sendNodeFailAlert(actMetaData, x.nodeName, nodeStr, nodeSpanId, err)
 
 	nodeStep.Status = paramx.StepStatusFail
 	nodeStep.EndTimeMs = time.Now().UnixMilli()
