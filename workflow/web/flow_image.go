@@ -47,7 +47,7 @@ var flowImageFormats = map[string]string{
 
 type flowImagePalette struct{ fill, stroke, color string }
 
-// 节点配色与 flow_view.js 的 KIND_PALETTE / ROUTE_FILL 一致
+// 节点配色与 flow_view.js 的 KIND_PALETTE / CONDSWITCH_FILL 一致
 var (
 	flowImageKindPalette = map[string]flowImagePalette{
 		"condition": {"#dcfce7", "#16a34a", "#14532d"}, // 查询获取=浅绿
@@ -56,9 +56,9 @@ var (
 		"call":      {"#e0f2fe", "#0891b2", "#164e63"}, // 调用根链=浅青
 		"input":     {"#f3e8ff", "#9333ea", "#581c87"}, // 参数输入=浅紫
 	}
-	flowImageKindFallback = flowImagePalette{"#f3f4f6", "#9ca3af", "#374151"}
-	flowImageRoutePalette = flowImagePalette{"#dbeafe", "#2563eb", "#1e3a8a"}
-	flowImageSubPalette   = flowImagePalette{"#ede9fe", "#7c3aed", "#4c1d95"}
+	flowImageKindFallback      = flowImagePalette{"#f3f4f6", "#9ca3af", "#374151"}
+	flowImageCondSwitchPalette = flowImagePalette{"#dbeafe", "#2563eb", "#1e3a8a"} // 条件分支节点（custom/CondSwitch）=淡蓝
+	flowImageSubPalette        = flowImagePalette{"#ede9fe", "#7c3aed", "#4c1d95"}
 )
 
 const (
@@ -376,9 +376,10 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 				}
 				expr = strings.Join(strings.Fields(expr), " ")
 			}
+			// routing 只决定「[路由]」标记；淡蓝专属于 custom/CondSwitch，普通节点带 switch_condition 也按 kind 着色
 			routing := !isReturn && (def.HasSwitchCondition || expr != "")
-			if routing {
-				pal = flowImageRoutePalette
+			if typ == "custom/CondSwitch" {
+				pal = flowImageCondSwitchPalette
 			} else if p, ok := flowImageKindPalette[kind]; ok {
 				pal = p
 			}

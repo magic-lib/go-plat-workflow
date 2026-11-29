@@ -7801,7 +7801,7 @@ function addOrchConnRow(fromId, toId, connType) {
     <select data-role="orch-from">${allOpts || '<option value="">-- 请选择 --</option>'}</select>
     <span class="conn-arrow">→</span>
     <select data-role="orch-to">${allOpts || '<option value="">-- 请选择 --</option>'}</select>
-    <input type="text" data-role="orch-type" class="conn-type-sel" list="conn-type-datalist" placeholder="Success" value="${esc(connType||'')}" title="连接类型：新增默认 Success（可改为 Failure / True / False / Stream 或自定义）">
+    <span class="conn-type-combo"><input type="text" data-role="orch-type" class="conn-type-sel" placeholder="Success" value="${esc(connType||'')}" autocomplete="off" title="连接类型：为空时聚焦自动弹出候选；已有值可直接修改，点右侧 ▾ 从 Success / Failure / True / False / Stream 中选择"><button type="button" class="conn-type-arrow" tabindex="-1" title="选择连接类型" aria-label="选择连接类型">▾</button></span>
     <button type="button" class="orch-cond-warn" data-role="orch-cond-warn" style="display:none" onclick="onOrchConnWarnClick(this)" title=""></button>
     <button class="btn-remove" onclick="removeOrchConnRow('orch-conn-row-${orchConnSeq}')" title="删除">&times;</button>
   `;
@@ -7818,7 +7818,110 @@ function addOrchConnRow(fromId, toId, connType) {
   row.querySelector('[data-role="orch-from"]').addEventListener('change', () => { syncOrchConnRowTooltip(row); onOrchChange(); });
   row.querySelector('[data-role="orch-to"]').addEventListener('change', () => { syncOrchConnRowTooltip(row); onOrchChange(); });
   row.querySelector('[data-role="orch-type"]').addEventListener('input', onOrchChange);
+  bindConnTypeCombo(row.querySelector('.conn-type-combo'));
   refreshOrchConnWarns();
+}
+
+// ============ Connections 连接类型下拉（替代原生 datalist）============
+// 原生 datalist 会按输入框当前值过滤候选，已选过的行再点只剩一项；这里改为自定义下拉：
+// 输入框为空时获得焦点（或输入被清空）自动弹出全部候选；已有值时只支持直接填写，点 ▾（或按 ↓）才弹出
+// （候选取自 #conn-type-datalist，当前值打勾），
+// 输入框失焦后约 1.5 秒自动收起（鼠标停在下拉上时不收起），Esc 收起。
+const CONN_TYPE_POP_HIDE_DELAY = 1500;
+let _connTypePop = null;      // 共享的下拉层（挂在 body 上，fixed 定位，避免被滚动容器裁剪）
+let _connTypePopInput = null; // 当前下拉对应的输入框
+let _connTypePopTimer = null;
+
+function connTypeOptions() {
+  const dl = document.getElementById('conn-type-datalist');
+  const opts = dl ? Array.from(dl.options).map(o => o.value).filter(Boolean) : [];
+  return opts.length ? opts : ['Success', 'Failure', 'True', 'False', 'Stream'];
+}
+
+function ensureConnTypePop() {
+  if (_connTypePop) return _connTypePop;
+  const pop = document.createElement('div');
+  pop.className = 'conn-type-pop';
+  pop.setAttribute('role', 'listbox');
+  pop.style.display = 'none';
+  // mousedown 阻止默认行为：点选项时输入框不失焦
+  pop.addEventListener('mousedown', e => e.preventDefault());
+  pop.addEventListener('click', e => {
+    const item = e.target.closest('.conn-type-opt');
+    if (item) pickConnTypeOption(item.getAttribute('data-value'));
+  });
+  pop.addEventListener('mouseenter', () => clearTimeout(_connTypePopTimer));
+  pop.addEventListener('mouseleave', () => {
+    if (_connTypePopInput && document.activeElement !== _connTypePopInput) scheduleHideConnTypePop();
+  });
+  document.body.appendChild(pop);
+  // 页面或任一滚动容器滚动、窗口缩放时跟随输入框重新定位
+  const follow = () => { if (_connTypePop && _connTypePop.style.display !== 'none') positionConnTypePop(); };
+  window.addEventListener('scroll', follow, true);
+  window.addEventListener('resize', follow);
+  _connTypePop = pop;
+  return pop;
+}
+
+function positionConnTypePop() {
+  if (!_connTypePopInput || !_connTypePopInput.isConnected) { hideConnTypePop(); return; }
+  const r = _connTypePopInput.closest('.conn-type-combo').getBoundingClientRect();
+  _connTypePop.style.left = Math.round(r.left) + 'px';
+  _connTypePop.style.top = Math.round(r.bottom + 2) + 'px';
+  _connTypePop.style.minWidth = Math.round(r.width) + 'px';
+}
+
+function showConnTypePop(input) {
+  const pop = ensureConnTypePop();
+  clearTimeout(_connTypePopTimer);
+  _connTypePopInput = input;
+  const cur = String(input.value || '').trim();
+  pop.innerHTML = connTypeOptions().map(v =>
+    `<div class="conn-type-opt${v === cur ? ' is-current' : ''}" role="option" data-value="${esc(v)}">${esc(v)}</div>`).join('');
+  pop.style.display = '';
+  positionConnTypePop();
+}
+
+function hideConnTypePop() {
+  clearTimeout(_connTypePopTimer);
+  if (_connTypePop) _connTypePop.style.display = 'none';
+  _connTypePopInput = null;
+}
+
+function scheduleHideConnTypePop() {
+  clearTimeout(_connTypePopTimer);
+  _connTypePopTimer = setTimeout(hideConnTypePop, CONN_TYPE_POP_HIDE_DELAY);
+}
+
+function pickConnTypeOption(value) {
+  const input = _connTypePopInput;
+  hideConnTypePop();
+  if (!input) return;
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus({ preventScroll: true });
+}
+
+function bindConnTypeCombo(combo) {
+  if (!combo) return;
+  const input = combo.querySelector('input');
+  const arrow = combo.querySelector('.conn-type-arrow');
+  arrow.addEventListener('mousedown', e => e.preventDefault());
+  arrow.addEventListener('click', () => {
+    if (_connTypePopInput === input && _connTypePop && _connTypePop.style.display !== 'none') { hideConnTypePop(); return; }
+    input.focus({ preventScroll: true });
+    showConnTypePop(input);
+  });
+  input.addEventListener('blur', () => { if (_connTypePopInput === input) scheduleHideConnTypePop(); });
+  input.addEventListener('focus', () => {
+    if (!String(input.value || '').trim()) showConnTypePop(input);
+    else if (_connTypePopInput === input) clearTimeout(_connTypePopTimer);
+  });
+  input.addEventListener('input', () => { if (!String(input.value || '').trim()) showConnTypePop(input); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); showConnTypePop(input); }
+    else if (e.key === 'Escape') hideConnTypePop();
+  });
 }
 
 // ============================================================
@@ -8100,10 +8203,10 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     // 不依赖 kind 字段值，避免 kind 不一致时退化成 action（红）。
     const isReturnNode = (n && n.type === 'custom/ReturnValue') || (inst && inst.type === 'custom/ReturnValue');
     const k = isReturnNode ? 'return' : ((n && n.kind) || 'action');
-    // 返回值节点不参与「路由」着色（保持专属浅黄），其余节点按 has_switch_condition 判定路由（淡蓝）。
-    const routing = !isReturnNode && !!(n && (typeof n.has_switch_condition === 'boolean'
-      ? n.has_switch_condition : nodeSwitchConditionText(n) !== ''));
-    const clsName = 'nodeKind_' + k.replace(/[^a-zA-Z0-9_]/g, '_') + (routing ? '_route' : '');
+    // 淡蓝专属于 custom/CondSwitch（条件分支节点），按节点类型判定；普通节点即使配置了 switch_condition
+    // 也按 kind 着色（查询=绿、策略=红），路由身份由名称前的「🔀路由」标记和节点内的条件行体现。
+    const isCondSwitch = (n && n.type === 'custom/CondSwitch') || (inst && inst.type === 'custom/CondSwitch');
+    const clsName = 'nodeKind_' + k.replace(/[^a-zA-Z0-9_]/g, '_') + (isCondSwitch ? '_condswitch' : '');
     // 标签：第一行路由标记 + 中文名，第二行 node ID，第三行 实例 ID（同一节点多次添加时区分）
     const labelLine = `<b>${orchNodeRouteMark(n)}⚙ ${esc(cnName)}</b>`;
     const idLine = `<small>NodeId: ${esc(baseId)}</small>`;
@@ -8173,7 +8276,7 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   });
   const subClasses = [...subSet].map(id => idMap[id]).filter(Boolean).join(',');
   // 根据节点 kind 类型动态生成不同背景色（每种 kind 一组 classDef）
-  // condition=查询获取（浅绿）；action=策略执行（淡红）；带路由功能的节点统一用淡蓝背景覆盖
+  // condition=查询获取（浅绿）；action=策略执行（淡红）；custom/CondSwitch 条件分支节点统一用淡蓝
   const kindPalette = {
     condition: { fill: '#dcfce7', stroke: '#16a34a', color: '#14532d' }, // 查询获取=浅绿
     action:    { fill: '#fee2e2', stroke: '#dc2626', color: '#7f1d1d' }, // 策略执行=淡红
@@ -8183,12 +8286,12 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     loop:      { fill: '#ffedd5', stroke: '#ea580c', color: '#7c2d12' }, // 循环节点=浅橙
   };
   const kindFallback = { fill: '#f3f4f6', stroke: '#9ca3af', color: '#374151' }; // 未知 kind 默认灰
-  const routeFill = { fill: '#dbeafe', stroke: '#2563eb', color: '#1e3a8a' }; // 路由=淡蓝
+  const condSwitchFill = { fill: '#dbeafe', stroke: '#2563eb', color: '#1e3a8a' }; // 条件分支节点（custom/CondSwitch）=淡蓝
   Object.keys(kindSafeIds).forEach(clsName => {
-    const routing = clsName.endsWith('_route');
-    // clsName 形如 nodeKind_condition / nodeKind_action / nodeKind_condition_route，需去掉前缀再查 palette
-    const baseKey = clsName.replace(/^nodeKind_/, '').replace(/_route$/, '');
-    const c = routing ? routeFill : (kindPalette[baseKey] || kindFallback);
+    const condSwitch = clsName.endsWith('_condswitch');
+    // clsName 形如 nodeKind_condition / nodeKind_action / nodeKind_condition_condswitch，需去掉前缀再查 palette
+    const baseKey = clsName.replace(/^nodeKind_/, '').replace(/_condswitch$/, '');
+    const c = condSwitch ? condSwitchFill : (kindPalette[baseKey] || kindFallback);
     lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
     lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
   });
@@ -9307,6 +9410,44 @@ function selectOrchParamBlock(instanceId) {
   });
 }
 
+// 点 Live Preview 节点：选中左侧该实例的参数块，并只滚动「节点参数配置」列表把它居中显示，
+// 外层页面不滚动（避免页面跳动）；不改变展开/收起状态（由用户手动开关）；
+// 参数块已展开时聚焦第一个参数的值控件；节点没有参数（不生成参数块）时短暂提示。
+function focusOrchParamBlock(instanceId) {
+  selectOrchParamBlock(instanceId);
+  const list = document.getElementById('orch-param-list');
+  const block = Array.from(document.querySelectorAll('#orch-param-list .override-node-block'))
+    .find(b => b.getAttribute('data-inst') === instanceId);
+  if (!list || !block) {
+    showOrchParamFocusTip('该节点无参数');
+    return;
+  }
+  // 不用 scrollIntoView：它会连带滚动外层页面，这里只调整参数列表自身的 scrollTop
+  const offset = block.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const top = list.scrollTop + offset - Math.max(0, (list.clientHeight - block.offsetHeight) / 2);
+  list.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  const body = block.querySelector('.override-node-body');
+  if (body && body.classList.contains('hidden')) return;
+  const target = block.querySelector('.param-value-slot input:not([type=hidden]):not([disabled]), .param-value-slot select:not([disabled]), .param-value-slot textarea:not([disabled])')
+    || block.querySelector('.param-src-select');
+  if (target) target.focus({ preventScroll: true });
+}
+
+function showOrchParamFocusTip(text) {
+  const countEl = document.getElementById('orch-param-count');
+  if (!countEl) return;
+  let tip = document.getElementById('orch-param-focus-tip');
+  if (!tip) {
+    tip = document.createElement('span');
+    tip.id = 'orch-param-focus-tip';
+    tip.className = 'orch-param-focus-tip';
+    countEl.parentNode.insertBefore(tip, countEl);
+  }
+  tip.textContent = text;
+  clearTimeout(showOrchParamFocusTip._timer);
+  showOrchParamFocusTip._timer = setTimeout(() => tip.remove(), 2000);
+}
+
 function toggleOrchParamBlock(headerEl, instanceId, ev) {
   // 在名称 / instanceId 上拖选复制时不要折叠：这些元素已放开 user-select，点击它们只用于选中文本
   if (ev && ev.target && ev.target.closest && ev.target.closest('.ov-copyable')) return;
@@ -9712,6 +9853,92 @@ function initOrchPreviewPan() {
 }
 
 // 放大/缩小：delta>0 放大，delta<0 缩小，限制 0.3~3 倍
+// ============ 编排页左侧配置面板：抽屉式收起/展开 ============
+// 展开时面板右上角 « 收起；收起后只留图标窄条：每个区块一个图标 + 计数徽标，点击展开并定位到该区块。
+// 状态按浏览器记住（localStorage，不可用时忽略）。
+const ORCH_LEFT_COLLAPSED_KEY = 'orch-left-collapsed';
+const ORCH_RAIL_ICON_PATHS = {
+  collapse: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>',
+  expand:   '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
+  info:     '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  nodes:    '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  layers:   '<path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
+  conn:     '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  params:   '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>',
+  ret:      '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+};
+function orchRailIconSvg(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ORCH_RAIL_ICON_PATHS[name] || '') + '</svg>';
+}
+// 从「21 selected」「21 个节点（含重复实例）」「0 个字段」等计数文字取出数字
+function orchRailCountFrom(elId) {
+  const el = document.getElementById(elId);
+  const m = el ? String(el.textContent || '').match(/\d+/) : null;
+  return m ? parseInt(m[0], 10) : 0;
+}
+const ORCH_RAIL_ITEMS = [
+  { section: 'orch-info-section', icon: 'info', label: () => 'Chain Info' },
+  { section: 'orch-node-section', icon: 'nodes', label: () => 'Nodes', count: () => orchRailCountFrom('orch-node-count') },
+  { section: 'orch-sub-section', icon: 'layers', label: () => 'Sub Chains', count: () => orchRailCountFrom('orch-sub-count') },
+  { section: 'orch-conn-section', icon: 'conn', label: () => 'Connections', count: () => document.querySelectorAll('#orch-conn-container .orch-conn-row').length },
+  { section: 'orch-param-section', icon: 'params', label: () => '节点参数配置', count: () => orchRailCountFrom('orch-param-count') },
+  { section: 'orch-rr-section', icon: 'ret', label: () => (document.getElementById('orch-rr-title') || {}).textContent || '返回值定义', count: () => orchRailCountFrom('orch-rr-count') },
+];
+
+// 渲染收起后的图标窄条（顶部 » 展开 + 各区块图标与计数）；被隐藏的区块不出图标
+function renderOrchLeftRail() {
+  const rail = document.getElementById('orch-left-rail');
+  if (!rail) return;
+  let html = '<button class="orch-rail-item orch-rail-expand" type="button" onclick="setOrchLeftCollapsed(false)" title="展开左侧面板" aria-label="展开左侧面板">' + orchRailIconSvg('expand') + '</button>';
+  ORCH_RAIL_ITEMS.forEach(item => {
+    const sec = document.getElementById(item.section);
+    if (!sec || sec.style.display === 'none') return;
+    const label = item.label();
+    let badge = '';
+    if (item.count) {
+      const n = item.count();
+      badge = '<span class="orch-rail-badge' + (n ? '' : ' is-zero') + '">' + n + '</span>';
+    }
+    html += '<button class="orch-rail-item" type="button" onclick="openOrchLeftSection(\'' + item.section + '\')" title="' + esc(label) + '" aria-label="' + esc(label) + '">'
+      + orchRailIconSvg(item.icon) + badge + '</button>';
+  });
+  rail.innerHTML = html;
+}
+
+function setOrchLeftCollapsed(collapsed) {
+  if (collapsed) renderOrchLeftRail();
+  document.body.classList.toggle('orch-left-collapsed', !!collapsed);
+  const btn = document.getElementById('orch-left-toggle');
+  if (btn && !btn.innerHTML) btn.innerHTML = orchRailIconSvg('collapse');
+  try { localStorage.setItem(ORCH_LEFT_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (e) { /* 存储不可用时只影响记忆 */ }
+}
+
+function toggleOrchLeftPanel() {
+  setOrchLeftCollapsed(!document.body.classList.contains('orch-left-collapsed'));
+}
+
+// 点窄条上的区块图标：展开面板，等列宽过渡结束后滚动到该区块
+function openOrchLeftSection(sectionId) {
+  setOrchLeftCollapsed(false);
+  setTimeout(() => {
+    const sec = document.getElementById(sectionId);
+    if (sec) sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, 280);
+}
+
+// 收起状态下刷新窄条上的计数（Live Preview 每次重绘后调用：预览上删除节点、拖拽连线都会触发重绘）
+function refreshOrchLeftRail() {
+  if (document.body.classList.contains('orch-left-collapsed')) renderOrchLeftRail();
+}
+
+function restoreOrchLeftPanel() {
+  const btn = document.getElementById('orch-left-toggle');
+  if (btn && !btn.innerHTML) btn.innerHTML = orchRailIconSvg('collapse');
+  let saved = '';
+  try { saved = localStorage.getItem(ORCH_LEFT_COLLAPSED_KEY) || ''; } catch (e) { saved = ''; }
+  if (saved === '1') setOrchLeftCollapsed(true);
+}
+
 function zoomOrchPreview(delta) {
   _orchPreviewScale = Math.min(3, Math.max(0.3, _orchPreviewScale + delta));
   applyOrchPreviewScale();
@@ -10022,8 +10249,9 @@ function enhanceOrchPreviewNodes(container) {
     let bbox;
     try { bbox = g.getBBox(); } catch(e) { return; }
     if (!bbox || !bbox.width) return;
-    const px = bbox.x + bbox.width - 9;
-    const py = bbox.y + 9;
+    // 右上角图标离节点边框留出空隙，编辑图标与删除叉之间也留间隔
+    const px = bbox.x + bbox.width - 14;
+    const py = bbox.y + 13;
     const del = document.createElementNS(SVGNS, 'g');
     del.setAttribute('class', 'orch-node-del');
     del.setAttribute('transform', `translate(${px},${py})`);
@@ -10041,6 +10269,27 @@ function enhanceOrchPreviewNodes(container) {
     x1.setAttribute('class', 'orch-node-del-x'); x2.setAttribute('class', 'orch-node-del-x');
     del.appendChild(hit); del.appendChild(x1); del.appendChild(x2);
     if (!isMidChain) g.appendChild(del);
+
+    // 删除叉左侧的编辑图标：点击打开节点编辑器（点节点本体只定位左侧参数配置）；只读预览不显示。
+    // 链路中间节点不显示删除叉，此时编辑图标右对齐到删除叉的位置。
+    if (!document.body.classList.contains('orch-viewonly')) {
+      const oldEdit = g.querySelector(':scope > g.orch-node-edit');
+      if (oldEdit) oldEdit.remove();
+      const edit = document.createElementNS(SVGNS, 'g');
+      edit.setAttribute('class', 'orch-node-edit');
+      edit.setAttribute('transform', `translate(${isMidChain ? px : px - 24},${py})`);
+      const editHit = document.createElementNS(SVGNS, 'rect');
+      editHit.setAttribute('x', '-9'); editHit.setAttribute('y', '-9');
+      editHit.setAttribute('width', '18'); editHit.setAttribute('height', '18');
+      editHit.setAttribute('fill', 'transparent');
+      const pen = document.createElementNS(SVGNS, 'path');
+      pen.setAttribute('d', 'M-4.5 4.5 L-4.5 2.2 L2.3 -4.6 L4.6 -2.3 L-2.2 4.5 Z M0.6 -2.9 L2.9 -0.6');
+      pen.setAttribute('class', 'orch-node-edit-icon');
+      const editTitle = document.createElementNS(SVGNS, 'title');
+      editTitle.textContent = '编辑节点';
+      edit.appendChild(editHit); edit.appendChild(pen); edit.appendChild(editTitle);
+      g.appendChild(edit);
+    }
 
     // 节点底部中间的连线把手：从这里按下拖到另一个节点即新增一条 from → to 连接（只读预览不显示）
     g.setAttribute('data-orch-inst', instId);
@@ -10063,31 +10312,34 @@ function enhanceOrchPreviewNodes(container) {
       g.appendChild(link);
     }
 
-    // Live Preview 任意节点点击均可打开编辑器（改本链实例名称；Activity/CondSwitch 还可改路由条件）
-    // 命中删除叉则删除，否则打开编辑器（用 target 判定，避免热区外误触或 stopPropagation 失效导致误开编辑器）
+    // 点击判定（用 target 判定，避免热区外误触或 stopPropagation 失效导致误操作）：
+    //   删除叉 → 删除实例；编辑图标 → 打开编辑器（改本链实例名称、路由条件，子链可新标签页打开其编排页）；
+    //   连线把手 → 忽略（拖拽连线）；节点本体 → 选中并定位左侧该节点的参数配置。
+    // 只读预览左侧面板隐藏，点节点本体仍直接打开编辑器。
     g.style.cursor = 'pointer';
     g.addEventListener('click', (e) => {
       e.stopPropagation();
       e.preventDefault();
       if (_orchLinkJustDragged) return;
-      if (e.target && e.target.closest && e.target.closest('.orch-node-link')) return;
-      // 子链节点：叉 = 移除该子链实例；点击节点 = 打开编辑器（改名称、路由条件；编辑器里可新标签页打开该子链的编排页）
-      if (subIds.includes(instId)) {
-        if (e.target && e.target.closest && e.target.closest('.orch-node-del')) {
+      const hit = sel => e.target && e.target.closest && e.target.closest(sel);
+      if (hit('.orch-node-link')) return;
+      if (hit('.orch-node-del')) {
+        if (subIds.includes(instId)) {
           if (removeOrchSubChain(instId) && typeof renderOrchPreview === 'function') renderOrchPreview();
-          return;
+        } else {
+          removeOrchNodeInstanceConfirm(instId);
         }
+        return;
+      }
+      if (hit('.orch-node-edit') || document.body.classList.contains('orch-viewonly')) {
+        if (!subIds.includes(instId)) selectOrchParamBlock(instId);
         orchOpenNodeSwitchEditor(instId);
         return;
       }
-      if (e.target && e.target.closest && e.target.closest('.orch-node-del')) {
-        removeOrchNodeInstanceConfirm(instId);
-        return;
-      }
-      selectOrchParamBlock(instId);
-      orchOpenNodeSwitchEditor(instId);
+      focusOrchParamBlock(instId);
     });
   });
+  refreshOrchLeftRail();
 }
 
 // Live Preview 连线上的 relationType 标签可点击：选中左侧 Connections 中该 from → to 的全部记录，
