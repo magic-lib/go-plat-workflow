@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -2548,8 +2549,15 @@ func (s *WorkflowService) UserRepo() *repo.UserRepo {
 	return s.userRepo
 }
 
-// ensureBootstrapAdmin 在 wf_users 为空时，按环境变量创建一个管理员账号（幂等）。
-// 不再提供默认密码：未设置 WF_BOOTSTRAP_PASSWORD 时不创建，只打告警，避免新环境默认 admin/admin123 可登录。
+// bootstrapPasswordLen 首次初始化时随机生成的管理员密码长度。
+const bootstrapPasswordLen = 16
+
+// bootstrapPasswordChars 随机密码字符集：去掉 0/O、1/l/I 等易混字符，方便从控制台照抄。
+const bootstrapPasswordChars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+// ensureBootstrapAdmin 在 wf_users 为空时创建一个管理员账号（幂等），避免新环境没有用户进不了系统。
+// 用户名取 WF_BOOTSTRAP_USER（默认 admin）；密码取 WF_BOOTSTRAP_PASSWORD，未设置时随机生成并打印到控制台。
+// 不使用固定默认密码，避免新环境默认 admin/admin123 可登录。
 func ensureBootstrapAdmin(userRepo *repo.UserRepo) error {
 	ctx := context.Background()
 	cnt, err := userRepo.CountUsers(ctx)
@@ -2561,9 +2569,12 @@ func ensureBootstrapAdmin(userRepo *repo.UserRepo) error {
 	}
 	username := osGetenv("WF_BOOTSTRAP_USER", "admin")
 	rawPwd := os.Getenv("WF_BOOTSTRAP_PASSWORD")
-	if rawPwd == "" {
-		log.Warn().Msg("wf_users is empty and WF_BOOTSTRAP_PASSWORD is not set, bootstrap admin not created; set WF_BOOTSTRAP_PASSWORD and restart")
-		return nil
+	generated := rawPwd == ""
+	if generated {
+		rawPwd, err = genBootstrapPassword(bootstrapPasswordLen)
+		if err != nil {
+			return fmt.Errorf("generate bootstrap admin password: %w", err)
+		}
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(rawPwd), bcrypt.DefaultCost)
 	if err != nil {
@@ -2579,8 +2590,35 @@ func ensureBootstrapAdmin(userRepo *repo.UserRepo) error {
 	if err != nil {
 		return err
 	}
-	log.Info().Str("username", username).Msg("bootstrap admin user created")
+	log.Info().Str("username", username).Bool("random_password", generated).Msg("bootstrap admin user created")
+	if generated {
+		printBootstrapAdmin(os.Stdout, username, rawPwd)
+	}
 	return nil
+}
+
+// genBootstrapPassword 用 crypto/rand 生成 n 位随机密码。
+func genBootstrapPassword(n int) (string, error) {
+	buf := make([]byte, n)
+	if _, err := cryptorand.Read(buf); err != nil {
+		return "", err
+	}
+	// 字符集 57 个字符，取模有轻微偏差，对一次性初始密码可以接受
+	for i := range buf {
+		buf[i] = bootstrapPasswordChars[int(buf[i])%len(bootstrapPasswordChars)]
+	}
+	return string(buf), nil
+}
+
+// printBootstrapAdmin 把首次初始化生成的管理员账号密码直接打印到控制台。
+// 不走日志组件，避免密码进入日志文件和日志采集；只在首次初始化打印这一次。
+func printBootstrapAdmin(w io.Writer, username, password string) {
+	_, _ = fmt.Fprintf(w, "\n========================================================\n"+
+		" 首次初始化已创建管理员账号（密码只显示这一次）\n"+
+		"   用户名: %s\n"+
+		"   密  码: %s\n"+
+		" 请登录后尽快点页面顶部的「修改密码」修改\n"+
+		"========================================================\n\n", username, password)
 }
 
 // osGetenv 读取环境变量，缺失时返回默认值。
