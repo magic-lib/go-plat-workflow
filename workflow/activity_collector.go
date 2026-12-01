@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -206,8 +207,19 @@ type redisTask struct {
 	// redisCfgKey 用于快速判断配置是否发生变化（地址+库+用户名，不含密码）
 	redisCfgKey string
 	redisCli    *redis.Client
-	stopCh      chan struct{}
-	wg          sync.WaitGroup
+	// redisAddr Redis 地址与库（用于日志与告警展示）
+	redisAddr string
+	// collectEnabled 环境配置是否开启了日志收集（RedisConfig.LogCollectDisabled 取反），关闭时不消费日志也不占收集权
+	collectEnabled atomic.Bool
+	// owned 本服务是否持有该 Redis 的日志收集权（见 collector_owner.go），未持有时不消费日志
+	owned atomic.Bool
+	// ownerMu 串行化收集权的抢占/释放（owner 协程与配置变更时的立即刷新都会调用）
+	ownerMu sync.Mutex
+	// conflictOwner / lastConflictAlert 收集权被其它服务占用时的持有者与上次告警时间（在 ownerMu 内读写）
+	conflictOwner     string
+	lastConflictAlert time.Time
+	stopCh            chan struct{}
+	wg                sync.WaitGroup
 }
 
 // ActivityCollector 管理端收集器（多 Redis 监听管理器）：
@@ -256,6 +268,9 @@ type ActivityCollector struct {
 	// 各环境 Redis 监听任务：key = project|env
 	taskMu sync.Mutex
 	tasks  map[string]*redisTask
+
+	// ownerID 日志收集权的归属方 ID（见 SetOwner），为空时不做收集权控制
+	ownerID string
 
 	stopCh chan struct{}
 }
@@ -332,6 +347,11 @@ func (c *ActivityCollector) reconcileLoop() {
 	}
 }
 
+// Reconcile 立即按当前环境配置同步一次监听任务（环境配置保存/删除后调用，不必等下一个周期）。
+func (c *ActivityCollector) Reconcile() {
+	c.reconcile()
+}
+
 // reconcile 根据当前所有环境配置，确保监听任务与配置一致：
 // 新增缺失的、关闭已不存在（或 Redis 配置被移除）的。
 func (c *ActivityCollector) reconcile() {
@@ -366,7 +386,14 @@ func (c *ActivityCollector) reconcile() {
 		cfgKey := redisConfigKey(e.RedisConfig)
 		if ok {
 			if cur.redisCfgKey == cfgKey {
-				continue // 配置未变，复用
+				// 连接配置未变，复用任务；日志收集开关变了则立即生效（开启立即抢占收集权开始消费，关闭立即停止并释放）
+				enabled := !e.RedisConfig.LogCollectDisabled
+				if cur.collectEnabled.Swap(enabled) != enabled {
+					log.Info().Str("project", e.Project).Str("env", e.EnvName).Bool("log_collect", enabled).
+						Msg("activity collector: log collect switch changed")
+					c.refreshOwner(cur)
+				}
+				continue
 			}
 			// 配置变化：先关闭旧任务，再重建
 			c.closeTaskLocked(key, cur)
@@ -389,11 +416,15 @@ func (c *ActivityCollector) startTaskLocked(key string, e *EnvConfigDef, cli *re
 		env:         e.EnvName,
 		redisCfgKey: cfgKey,
 		redisCli:    cli,
+		redisAddr:   fmt.Sprintf("%s/%d", e.RedisConfig.Addr, e.RedisConfig.DB),
 		stopCh:      make(chan struct{}),
 	}
+	t.collectEnabled.Store(!e.RedisConfig.LogCollectDisabled)
 	c.tasks[key] = t
+	// 先同步抢一次收集权，避免日志协程启动时状态未定
+	c.refreshOwner(t)
 
-	t.wg.Add(2)
+	t.wg.Add(3)
 	go func() {
 		defer t.wg.Done()
 		c.collectLogsLoop(t)
@@ -402,7 +433,12 @@ func (c *ActivityCollector) startTaskLocked(key string, e *EnvConfigDef, cli *re
 		defer t.wg.Done()
 		c.heartbeatScanLoop(t)
 	}()
-	log.Info().Str("project", e.Project).Str("env", e.EnvName).Msg("activity collector: redis task started")
+	go func() {
+		defer t.wg.Done()
+		c.ownerLoop(t)
+	}()
+	log.Info().Str("project", e.Project).Str("env", e.EnvName).Bool("log_collect", t.collectEnabled.Load()).
+		Msg("activity collector: redis task started")
 }
 
 // closeTaskLocked 在持有 taskMu 的情况下关闭指定监听任务。
@@ -411,6 +447,14 @@ func (c *ActivityCollector) closeTaskLocked(key string, t *redisTask) {
 	close(t.stopCh)
 	t.wg.Wait()
 	if t.redisCli != nil {
+		t.ownerMu.Lock()
+		owned := t.owned.Load()
+		t.ownerMu.Unlock()
+		if c.ownerID != "" && owned {
+			if err := releaseCollectorOwner(context.Background(), t.redisCli, c.ownerID); err != nil {
+				log.Warn().Err(err).Str("project", t.project).Str("env", t.env).Msg("activity collector: release owner failed")
+			}
+		}
 		_ = t.redisCli.Close()
 	}
 	log.Info().Str("project", t.project).Str("env", t.env).Msg("activity collector: redis task stopped")
@@ -423,6 +467,11 @@ func (c *ActivityCollector) collectLogsLoop(t *redisTask) {
 		case <-t.stopCh:
 			return
 		default:
+		}
+		// 未开启日志收集，或收集权被其它服务占用：不消费日志（留给持有方），等开启/抢到后再继续
+		if !t.owned.Load() {
+			time.Sleep(time.Second)
+			continue
 		}
 		keys, err := c.scanKeys(t.redisCli, collectorLogPrefix+"*")
 		if err != nil {
