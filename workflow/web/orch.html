@@ -772,6 +772,13 @@
           <div class="form-row">
             <div class="form-group"><label>Worker Addr（内网，可选）</label><input id="env-redis-worker-addr" placeholder="如 10.0.0.1:6379，不填则 worker 与服务端共用 Addr"></div>
           </div>
+          <div style="display:flex;align-items:flex-start;gap:8px;margin:2px 0 8px">
+            <input type="checkbox" id="env-redis-log-collect" checked style="width:16px;height:16px;padding:0;margin:2px 0 0;flex-shrink:0;cursor:pointer;accent-color:var(--primary)">
+            <label for="env-redis-log-collect" style="display:block;margin:0;cursor:pointer">
+              <span style="font-size:.85rem;font-weight:600;color:var(--text)">收集日志</span>
+              <span style="display:block;margin-top:2px;font-size:.78rem;font-weight:400;line-height:1.5;color:var(--text-muted)">开启后本服务消费 worker 上报到该 Redis 的 Activity / Node 日志并入库；关闭则不收集（心跳照常统计）。多套服务配置了同一个 Redis 时，只在该收集的那一套开启，保存后立即生效。</span>
+            </label>
+          </div>
           <div class="form-row" style="align-items:center;gap:8px;margin-top:2px">
             <button type="button" class="btn btn-sm btn-outline" id="env-redis-test-btn" onclick="testEnvRedisConn()">🔌 测试连接</button>
             <span id="env-redis-test-result" class="redis-test-result" style="display:none"></span>
