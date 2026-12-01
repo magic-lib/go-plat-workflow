@@ -616,3 +616,21 @@ body.is-project-viewer .edit-only { display: none !important; }
 #stat-chain-table .btn, #stat-error-table .btn { white-space: nowrap; }
 /* 发布记录：已标记稳定的版本，星标按钮填充为黄色（点击取消稳定） */
 .btn-stable-on svg { fill: #f59e0b; stroke: #f59e0b; }
+
+/* 项目管理弹窗分层：list 已有项目 → detail 单个项目 → env 单个环境；标题为可点击的面包屑 */
+.pm-hidden { display: none !important; }
+/* 标题吸顶：滚动到环境列表时仍能看到当前所在的项目/环境和返回按钮（-28px 抵消 .modal 的内边距） */
+#project-modal .pm-head { position: sticky; top: -28px; z-index: 5; gap: 12px; margin: -28px -28px 20px; padding: 22px 28px 14px; background: var(--card-bg); border-bottom: 1px solid var(--border); }
+.pm-head-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pm-back { flex: none; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); color: var(--text-muted); font-size: .8rem; font-weight: 500; cursor: pointer; }
+.pm-back:hover { color: var(--primary); border-color: var(--primary); }
+.pm-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; font-size: 1.15rem; }
+.pm-crumb-link { padding: 0; border: none; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+.pm-crumb-link:hover { text-decoration: underline; }
+.pm-crumb-sep { margin: 0 2px; color: var(--text-muted); font-weight: 400; }
+.pm-crumb-cur { color: var(--text); }
+.pm-crumb-sub { margin-left: 4px; color: var(--text-muted); font-size: .85rem; font-weight: 400; }
+.pm-toolbar { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.pm-toolbar-title { margin: 0; font-size: .95rem; }
+#projects-table tbody tr.pm-row { cursor: pointer; }
+#projects-table tbody tr.pm-row:hover td { background: #f5f7ff; }

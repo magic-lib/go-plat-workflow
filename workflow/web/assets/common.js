@@ -109,6 +109,14 @@ async function loadProjects() {
   } catch (e) { showToast('加载项目列表失败: ' + e.message, 'error'); }
 }
 
+// 项目管理弹窗分三层，一次只看一部分，避免在一个页面里同时改到多个项目：
+//   list   已有项目列表（+ 新增项目）
+//   new    新增项目
+//   detail 单个项目：基本信息 / 密钥 / 环境列表
+//   env    单个环境的编辑（新增或修改）
+// 每层的元素用 data-pm-view 标记所属视图（可多个，空格分隔），返回按钮和面包屑逐层往上。
+let _pmView = 'list';
+
 function openProjectModal(proj) {
   // 普通用户（viewer）也能打开弹窗创建自己的项目；
   // 已有项目列表/密钥/环境配置等管理功能仅 admin 可见。
@@ -116,35 +124,102 @@ function openProjectModal(proj) {
   document.querySelectorAll('#project-modal-overlay .admin-only').forEach(el => {
     el.style.display = admin ? '' : 'none';
   });
-  // 重置表单
-  resetProjectForm();
-  if (proj) {
-    document.getElementById('project-is-edit').value = '1';
-    document.getElementById('project-modal-title').textContent = '项目管理';
-    document.getElementById('project-project-id').value = proj.project;
-    document.getElementById('project-project-id').readOnly = true;
-    document.getElementById('project-name').value = proj.name || '';
-    document.getElementById('project-status').value = String(proj.status);
-    document.getElementById('project-description').value = proj.description || '';
-    document.getElementById('project-save-btn').textContent = '更新';
-    loadProjectSecrets(proj.project); // admin 可见：加载该项目的多密钥列表
-  } else {
-    loadProjectSecrets(''); // 新建态清空密钥列表
-  }
   document.getElementById('project-modal-overlay').classList.add('show');
+  if (proj) openProjectDetail(proj);
+  else openProjectList();
+}
+
+// 切换弹窗视图：只显示属于该视图的区块，并刷新面包屑与返回按钮
+function setProjectModalView(view) {
+  _pmView = view;
+  document.querySelectorAll('#project-modal [data-pm-view]').forEach(el => {
+    const views = (el.getAttribute('data-pm-view') || '').split(/\s+/);
+    el.classList.toggle('pm-hidden', !views.includes(view));
+  });
+  const back = document.getElementById('pm-back');
+  if (back) back.classList.toggle('pm-hidden', view === 'list');
+  renderProjectModalCrumbs();
+  const modal = document.getElementById('project-modal');
+  if (modal) modal.scrollTop = 0;
+}
+
+// 面包屑：项目管理 / 项目 / 环境，除最后一段外都可点击跳回对应层
+function renderProjectModalCrumbs() {
+  const box = document.getElementById('project-modal-title');
+  if (!box) return;
+  const crumbs = [{ label: '项目管理', go: 'openProjectList()' }];
+  if (_pmView === 'new') crumbs.push({ label: '新增项目' });
+  if (_pmView === 'detail' || _pmView === 'env') {
+    const name = document.getElementById('project-name').value.trim();
+    crumbs.push({ label: currentEnvProject(), sub: name, go: "setProjectModalView('detail')" });
+  }
+  if (_pmView === 'env') {
+    const envInput = document.getElementById('env-name');
+    crumbs.push({ label: envInput.readOnly && envInput.value ? '环境 ' + envInput.value : '新增环境' });
+  }
+  box.innerHTML = crumbs.map((c, i) => {
+    const text = esc(c.label) + (c.sub ? '<span class="pm-crumb-sub">' + esc(c.sub) + '</span>' : '');
+    const last = i === crumbs.length - 1;
+    return (i ? '<span class="pm-crumb-sep">/</span>' : '') + (last
+      ? '<span class="pm-crumb-cur">' + text + '</span>'
+      : '<button type="button" class="pm-crumb-link" onclick="' + c.go + '">' + text + '</button>');
+  }).join('');
+}
+
+// 返回上一层：环境 → 项目；项目 / 新增项目 → 已有项目列表
+function projectModalBack() {
+  if (_pmView === 'env') {
+    resetEnvConfigForm();
+    setProjectModalView('detail');
+  } else {
+    openProjectList();
+  }
+}
+
+function openProjectList() {
+  resetProjectForm();
+  setProjectModalView('list');
   loadProjectTable();
+}
+
+function openNewProjectView() {
+  resetProjectForm();
+  loadProjectSecrets('');
   showEnvConfigPanel();
+  setProjectModalView('new');
+  document.getElementById('project-project-id').focus();
+}
+
+// 进入单个项目：回填基本信息，加载密钥与环境列表
+function openProjectDetail(proj) {
+  resetProjectForm();
+  document.getElementById('project-is-edit').value = '1';
+  document.getElementById('project-project-id').value = proj.project;
+  document.getElementById('project-project-id').readOnly = true;
+  document.getElementById('project-name').value = proj.name || '';
+  document.getElementById('project-status').value = String(proj.status);
+  document.getElementById('project-description').value = proj.description || '';
+  document.getElementById('project-save-btn').textContent = '保存基本信息';
+  loadProjectSecrets(proj.project); // admin 可见：加载该项目的多密钥列表
+  showEnvConfigPanel();
+  setProjectModalView('detail');
+}
+
+// 新增环境：清空环境表单进入环境编辑层
+function openEnvEditView() {
+  resetEnvConfigForm();
+  setProjectModalView('env');
+  document.getElementById('env-name').focus();
 }
 
 function resetProjectForm() {
   document.getElementById('project-is-edit').value = '';
-  document.getElementById('project-modal-title').textContent = '项目管理';
   document.getElementById('project-project-id').value = '';
   document.getElementById('project-project-id').readOnly = false;
   document.getElementById('project-name').value = '';
   document.getElementById('project-status').value = '1';
   document.getElementById('project-description').value = '';
-  document.getElementById('project-save-btn').textContent = '新增';
+  document.getElementById('project-save-btn').textContent = '创建项目';
   document.getElementById('project-secret').value = '';
   document.getElementById('project-secret-remark').value = '';
   _projectSecrets = [];
@@ -170,13 +245,13 @@ async function loadProjectTable() {
     }
     window._projectsForEdit = list; // 缓存供编辑按钮索引使用
     tbody.innerHTML = list.map((p, i) => `
-      <tr>
+      <tr class="pm-row" onclick="editProjectByIndex(${i})" title="进入该项目管理">
         <td class="code-cell" title="${esc(p.project)}">${esc(p.project)}</td>
         <td>${esc(p.name)}</td>
         <td title="${esc(p.description||'')}">${esc(trunc(p.description, 30))}</td>
         <td><span class="badge ${p.status==1?'badge-on':'badge-off'}">${p.status==1?'启用':'禁用'}</span></td>
-        <td class="actions">
-          <button class="btn btn-sm btn-outline" onclick="editProjectByIndex(${i})">编辑</button>
+        <td class="actions" onclick="event.stopPropagation()">
+          <button class="btn btn-sm btn-outline" onclick="editProjectByIndex(${i})">管理</button>
           <button class="btn btn-sm btn-danger" onclick="deleteProject('${esc(p.project)}')">删除</button>
         </td>
       </tr>`).join('');
@@ -184,7 +259,7 @@ async function loadProjectTable() {
   } catch (e) { /* ignore */ }
 }
 
-function editProjectByIndex(i) { openProjectModal(window._projectsForEdit[i]); }
+function editProjectByIndex(i) { openProjectDetail(window._projectsForEdit[i]); }
 
 async function saveProject() {
   const isEdit = document.getElementById('project-is-edit').value === '1';
@@ -201,13 +276,13 @@ async function saveProject() {
       res = await fetch('/api/projects/' + encodeURIComponent(body.project), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
       if (!res.ok) { const t = await res.json().catch(()=>({})); throw new Error(t.error || ('HTTP '+res.status)); }
       showToast('项目已更新', 'success');
+      renderProjectModalCrumbs(); // 名称可能改了
     } else {
       res = await fetch('/api/projects', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
       if (!res.ok) { const t = await res.json().catch(()=>({})); throw new Error(t.error || ('HTTP '+res.status)); }
       showToast('项目已创建，已自动绑定到你的账号', 'success');
+      openProjectDetail(body); // 创建后直接进入该项目，接着配密钥、环境
     }
-    resetProjectForm();
-    loadProjectTable();
     loadProjects(); // 刷新顶部下拉
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
 }
@@ -483,6 +558,7 @@ function editEnvConfigByIndex(i) {
   document.getElementById('env-mysql-db').value = mc.db_name || '';
   document.getElementById('env-mysql-dsn').value = mc.dsn || '';
   document.getElementById('env-save-btn').textContent = '更新环境配置';
+  setProjectModalView('env');
 }
 
 async function saveEnvConfig() {
@@ -526,6 +602,7 @@ async function saveEnvConfig() {
     showToast('环境配置已保存', 'success');
     resetEnvConfigForm();
     loadEnvConfigTable();
+    setProjectModalView('detail');
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
 }
 

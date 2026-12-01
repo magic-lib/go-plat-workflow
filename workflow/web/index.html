@@ -1052,8 +1052,17 @@ function copyDslContent() {
 <!-- Project Modal -->
 <div class="modal-overlay" id="project-modal-overlay">
   <div class="modal" id="project-modal" style="width:880px">
-    <h2 id="project-modal-title">项目管理<button class="modal-close" onclick="closeProjectModal()" title="关闭">&times;</button></h2>
+    <h2 class="pm-head">
+      <span class="pm-head-main">
+        <button type="button" class="pm-back pm-hidden" id="pm-back" onclick="projectModalBack()" title="返回上一层">← 返回</button>
+        <span id="project-modal-title" class="pm-crumbs">项目管理</span>
+      </span>
+      <button class="modal-close" onclick="closeProjectModal()" title="关闭">&times;</button>
+    </h2>
     <input type="hidden" id="project-is-edit">
+    <!-- 项目管理分三层：list 已有项目 → detail 单个项目（基本信息/密钥/环境列表）→ env 单个环境编辑；new 为新增项目 -->
+    <div data-pm-view="detail new">
+    <div class="pm-toolbar" data-pm-view="detail"><h3 class="pm-toolbar-title">基本信息</h3></div>
     <div class="form-row">
       <div class="form-group">
         <label>Project ID *</label>
@@ -1075,7 +1084,11 @@ function copyDslContent() {
       <label>描述</label>
       <input id="project-description" placeholder="项目描述...">
     </div>
-    <div class="exec-card admin-only" style="margin:14px 0 8px">
+    <div class="modal-footer" style="margin-bottom:16px">
+      <button class="btn btn-outline" onclick="projectModalBack()">返回</button>
+      <button class="btn btn-primary" onclick="saveProject()" id="project-save-btn">创建项目</button>
+    </div>
+    <div class="exec-card admin-only" data-pm-view="detail" style="margin:14px 0 8px">
       <h4 style="font-size:.85rem;margin-bottom:8px">项目密钥（用于对外配置查询接口鉴权，可配置多个供不同账户使用）</h4>
       <div id="project-secrets-list" class="secrets-list"></div>
       <div class="form-row" style="margin-top:8px">
@@ -1101,13 +1114,13 @@ function copyDslContent() {
         </div>
       </div>
     </div>
-    <div class="modal-footer" style="margin-bottom:16px">
-      <button class="btn btn-outline" onclick="resetProjectForm()">重置</button>
-      <button class="btn btn-primary" onclick="saveProject()" id="project-save-btn">新增</button>
     </div>
-    <div class="viewer-allowed">
-      <h3 style="font-size:.95rem;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)">已有项目</h3>
-      <div class="table-wrap" style="max-height:300px;overflow-y:auto">
+    <div class="viewer-allowed" data-pm-view="list">
+      <div class="pm-toolbar">
+        <h3 class="pm-toolbar-title">已有项目</h3>
+        <button class="btn btn-primary btn-sm" onclick="openNewProjectView()">+ 新增项目</button>
+      </div>
+      <div class="table-wrap" style="max-height:52vh;overflow-y:auto">
         <table id="projects-table">
           <thead><tr><th>Project ID</th><th>名称</th><th>描述</th><th>状态</th><th>操作</th></tr></thead>
           <tbody></tbody>
@@ -1115,9 +1128,13 @@ function copyDslContent() {
       </div>
     </div>
 
-    <div class="admin-only">
-    <h3 style="font-size:.95rem;margin:18px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--border)">环境配置</h3>
+    <div class="admin-only" data-pm-view="detail env">
+    <div class="pm-toolbar" data-pm-view="detail" style="margin-top:18px">
+      <h3 class="pm-toolbar-title">环境配置</h3>
+      <button class="btn btn-primary btn-sm" onclick="openEnvEditView()">+ 新增环境</button>
+    </div>
     <div id="env-config-panel" style="display:none">
+      <div data-pm-view="env">
       <div class="form-row">
         <div class="form-group">
           <label>环境名 *</label>
@@ -1177,19 +1194,21 @@ function copyDslContent() {
       </div>
 
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="resetEnvConfigForm()">重置环境表单</button>
+        <button class="btn btn-outline" onclick="projectModalBack()">返回</button>
         <button class="btn btn-primary" onclick="saveEnvConfig()" id="env-save-btn">保存环境配置</button>
       </div>
 
-      <h4 style="font-size:.85rem;margin:12px 0 8px">已配置环境</h4>
-      <div class="table-wrap" style="max-height:220px;overflow-y:auto">
+      </div>
+      <div data-pm-view="detail">
+      <div class="table-wrap" style="max-height:40vh;overflow-y:auto">
         <table id="env-configs-table">
           <thead><tr><th>环境名</th><th>描述</th><th>Redis</th><th>MySQL</th><th>变量数</th><th>告警</th><th>操作</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
+      </div>
     </div>
-    <div id="env-config-empty" class="empty-state" style="padding:12px 0"><p>请先选择一个项目，再配置环境</p></div>
+    <div id="env-config-empty" class="empty-state" data-pm-view="detail" style="padding:12px 0"><p>请先选择一个项目，再配置环境</p></div>
     </div>
 
     <div class="modal-footer">
