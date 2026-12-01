@@ -476,6 +476,10 @@ type RedisConfig struct {
 	// 对外 redis-config 接口返回给 worker 时，若 WorkerAddr 非空则用它替换 Addr。
 	// 两个地址必须指向同一个 Redis 实例。
 	WorkerAddr string `json:"worker_addr,omitempty"`
+	// LogCollectDisabled 关闭本服务对该 Redis 的日志收集（默认 false 即开启）。
+	// 关闭后流程服务不再消费 worker 上报到该 Redis 的 activity/node 日志（心跳照常统计），
+	// 用于多套服务配置了同一个 Redis 时，人为指定只由该收的一方收集。
+	LogCollectDisabled bool `json:"log_collect_disabled,omitempty"`
 }
 
 // ForWorker 返回 worker 侧使用的 Redis 配置副本：WorkerAddr 非空时用它替换 Addr，否则原样返回副本。

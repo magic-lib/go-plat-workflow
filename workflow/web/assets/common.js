@@ -406,6 +406,7 @@ function resetEnvConfigForm() {
   addEnvVarRow();
   ['env-redis-addr','env-redis-pwd','env-redis-user','env-redis-worker-addr','env-mysql-host','env-mysql-user','env-mysql-pwd','env-mysql-db','env-mysql-dsn'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('env-redis-db').value = '0';
+  document.getElementById('env-redis-log-collect').checked = true;
   document.getElementById('env-mysql-port').value = '3306';
   document.getElementById('env-save-btn').textContent = '保存环境配置';
   const r = document.getElementById('env-redis-test-result');
@@ -443,7 +444,7 @@ async function loadEnvConfigTable() {
       <tr>
         <td class="code-cell" title="${esc(c.env_name)}">${esc(c.env_name)}</td>
         <td title="${esc(c.description||'')}">${esc(trunc(c.description, 20))}</td>
-        <td>${c.redis_config ? '<span class="badge badge-on">已配</span>' : '<span class="badge badge-off">未配</span>'}</td>
+        <td>${c.redis_config ? '<span class="badge badge-on">已配</span>' + (c.redis_config.log_collect_disabled ? ' <span class="badge badge-off" title="本服务不收集该 Redis 中 worker 上报的日志">不收集日志</span>' : '') : '<span class="badge badge-off">未配</span>'}</td>
         <td>${c.mysql_config ? '<span class="badge badge-on">已配</span>' : '<span class="badge badge-off">未配</span>'}</td>
         <td>${(c.env_vars||[]).length}</td>
         <td title="开启后该环境下已发布的 Activity 掉线会发送告警">${
@@ -473,6 +474,7 @@ function editEnvConfigByIndex(i) {
   document.getElementById('env-redis-db').value = (rc.db == null ? 0 : rc.db);
   document.getElementById('env-redis-user').value = rc.username || '';
   document.getElementById('env-redis-worker-addr').value = rc.worker_addr || '';
+  document.getElementById('env-redis-log-collect').checked = !rc.log_collect_disabled;
   const mc = c.mysql_config || {};
   document.getElementById('env-mysql-host').value = mc.host || '';
   document.getElementById('env-mysql-port').value = (mc.port == null ? 3306 : mc.port);
@@ -613,6 +615,7 @@ function envRedisFormConfig() {
     db: parseInt(document.getElementById('env-redis-db').value) || 0,
     username: document.getElementById('env-redis-user').value.trim(),
     worker_addr: document.getElementById('env-redis-worker-addr').value.trim(),
+    log_collect_disabled: !document.getElementById('env-redis-log-collect').checked,
   };
 }
 

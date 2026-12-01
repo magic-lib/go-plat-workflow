@@ -61,6 +61,8 @@ func NewWebServer(db *gorm.DB) (*WebServer, error) {
 	// 同时传入 svc 作为「已发布 activity」查询器，启用 Activity 离线告警：
 	// 仅对【已发布上线】且【所在环境开启了告警】的 activity 做离线判定。
 	ws.collector = workflow.NewActivityCollectorWithAlert(svc.ActivityLogRepo(), svc.NodeLogRepo(), svc, svc)
+	// 按所连数据库设置收集权归属方：多套服务配置了同一个 Redis 时只有一方消费日志，避免互相抢
+	ws.collector.SetOwner(collectorOwnerID(db))
 	ws.collector.Start()
 
 	// 启动每日运行日志清理（按保留天数删除过期日志）
@@ -1958,6 +1960,8 @@ func (ws *WebServer) handleSaveEnvConfig(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// 立即同步日志收集任务（Redis 地址、日志收集开关的变更马上生效）
+	ws.reconcileCollector()
 	log.Info().Str("project", def.Project).Str("env_name", def.EnvName).Msg("env config saved via web")
 	writeJSON(w, http.StatusOK, def.MaskSecrets())
 }
@@ -2047,6 +2051,7 @@ func (ws *WebServer) handleDeleteEnvConfig(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	ws.reconcileCollector()
 	log.Info().Str("project", project).Str("env_name", envName).Msg("env config deleted via web")
 	writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 }
