@@ -293,8 +293,7 @@ func (ws *WebServer) serveIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "index.html not found", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(data)
+	writeStatic(w, r, "index.html", "text/html; charset=utf-8", data)
 }
 
 // serveOrch 返回子链编排独立页面（orch.html）
@@ -304,8 +303,7 @@ func (ws *WebServer) serveOrch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "orch.html not found", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(data)
+	writeStatic(w, r, "orch.html", "text/html; charset=utf-8", data)
 }
 
 // serveFlowView 返回流程执行路径查看页（flow_view.html）：/flow-view?project=xx&chain_id=R000012&trace_id=xxx
@@ -316,8 +314,7 @@ func (ws *WebServer) serveFlowView(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "flow_view.html not found", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(data)
+	writeStatic(w, r, "flow_view.html", "text/html; charset=utf-8", data)
 }
 
 // serveAssets 返回公共静态资源（assets 目录下的 css/js 等）
@@ -330,11 +327,6 @@ func (ws *WebServer) serveAssets(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-
-	// 浏览器不缓存静态资源，避免强缓存导致前端改动不生效
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	w.Header().Set("Pragma", "no-cache")
-	w.Header().Set("Expires", "0")
 
 	var data []byte
 	var err error
@@ -352,15 +344,15 @@ func (ws *WebServer) serveAssets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	contentType := "application/octet-stream"
 	switch {
 	case strings.HasSuffix(name, ".css"):
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		contentType = "text/css; charset=utf-8"
 	case strings.HasSuffix(name, ".js"):
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	default:
-		w.Header().Set("Content-Type", "application/octet-stream")
+		contentType = "application/javascript; charset=utf-8"
 	}
-	w.Write(data)
+	// 浏览器可缓存但每次回源校验（ETag，未变返回 304），前端改动立即生效；支持 gzip 压缩
+	writeStatic(w, r, "assets/"+name, contentType, data)
 }
 
 // ============================================================
