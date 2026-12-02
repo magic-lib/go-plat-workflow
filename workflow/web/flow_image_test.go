@@ -81,8 +81,37 @@ func TestBuildFlowDot(t *testing.T) {
 	if l := dotLine(dot, `"N4__d" [`); !strings.Contains(l, "dashed") || !strings.Contains(l, flowImageErrorColor) {
 		t.Fatalf("N4 should be error style: %s", l)
 	}
-	if !strings.Contains(dot, "执行步数: 3") {
-		t.Fatalf("steps count missing:\n%s", dot)
+	// 汇总行耗时为 0：总耗时按执行过的节点求和 1500+980+12
+	if !strings.Contains(dot, "执行步数: 3，总耗时: 2.49s") {
+		t.Fatalf("steps count or total duration missing:\n%s", dot)
+	}
+}
+
+func TestBuildFlowImageTraceTotalMs(t *testing.T) {
+	graph := map[string]bool{"N1__a": true, "N2__b": true, "N3__c": true, "N4__d": true}
+	conns := []flowImageConn{{"N1__a", "N2__b", "Success"}}
+
+	// 有耗时的 flow_total 汇总行优先，多条取平均
+	d := flowImageTestData()
+	d.Logs[3].DurationMs = 4200
+	d.Logs = append(d.Logs, flowShareLog{ID: 10, Level: "flow_total", DurationMs: 3800})
+	if tr := buildFlowImageTrace(d.Logs, graph, conns); tr.totalMs != 4000 {
+		t.Fatalf("flow_total average expected 4000, totalMs = %d", tr.totalMs)
+	}
+
+	// 没有汇总行：按节点求和，同一节点多条日志取平均（N1 两次 600/800 → 700，N2 300）
+	logs := []flowShareLog{
+		{ID: 1, NodeID: "N1__a", DurationMs: 600, Timestamp: 100},
+		{ID: 2, NodeID: "N2__b", DurationMs: 300, Timestamp: 101},
+		{ID: 3, NodeID: "N1__a", DurationMs: 800, Timestamp: 5000},
+	}
+	if tr := buildFlowImageTrace(logs, graph, conns); tr.totalMs != 1000 {
+		t.Fatalf("node average sum expected 1000, totalMs = %d", tr.totalMs)
+	}
+
+	// 没有节点日志：无法计算
+	if tr := buildFlowImageTrace(nil, graph, conns); tr.totalMs != -1 {
+		t.Fatalf("empty totalMs = %d", tr.totalMs)
 	}
 }
 

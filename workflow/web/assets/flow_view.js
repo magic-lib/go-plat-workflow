@@ -177,7 +177,7 @@
       all = all.concat(list);
       if (list.length < pageSize || all.length >= ((resp && resp.total) || 0)) break;
     }
-    return sortTraceLogs(all);
+    return all;
   }
 
   // 去掉汇总行，按执行时间正序
@@ -189,6 +189,22 @@
     };
     all.sort((a, b) => (t(a) - t(b)) || ((a.id || 0) - (b.id || 0)));
     return all;
+  }
+
+  // 整条执行总耗时（毫秒），算不出返回 -1（与 flow_image.go 的 flowTraceTotalMs 口径一致）：
+  // 有 flow_total 汇总行时取其平均值；否则按执行过的节点求和，同一节点有多条日志（循环或同一 trace 多次执行）时取平均值
+  function traceTotalMs(rawLogs, trace) {
+    const totals = (rawLogs || []).filter(r => r && r.level === 'flow_total')
+      .map(r => Number(r.duration_ms)).filter(d => isFinite(d) && d > 0); // 汇总行耗时为 0 视为未记录
+    if (totals.length) return Math.round(totals.reduce((a, b) => a + b, 0) / totals.length);
+    const nodes = Object.values((trace && trace.nodes) || {});
+    if (!nodes.length) return -1;
+    let total = 0;
+    nodes.forEach(n => {
+      const ds = (n.runs || []).map(r => Number(r.log.duration_ms)).map(d => (isFinite(d) && d > 0 ? d : 0));
+      if (ds.length) total += ds.reduce((a, b) => a + b, 0) / ds.length;
+    });
+    return Math.round(total);
   }
 
   // 根链里参与画图的实例 ID 与连线（与 buildMermaid 口径一致），用于先算执行路径再画图
@@ -447,7 +463,7 @@
     window.addEventListener('mouseup', () => { drag = null; stage.classList.remove('panning'); });
   }
 
-  function renderInfo(chain, trace, logsCount) {
+  function renderInfo(chain, trace, logsCount, totalMs) {
     const parts = ['<b>' + esc(chain.name || chain.chain_id) + '</b>', esc(chain.chain_id)];
     if (traceId) {
       parts.push('traceId: ' + esc(traceId));
@@ -456,7 +472,8 @@
       else if (!trace.steps.length) parts.push('<span class="err">查到日志，但节点都不在当前图中</span>');
       else {
         const errCount = Object.values(trace.nodes).filter(n => n.error).length;
-        parts.push('执行 ' + trace.steps.length + ' 步' + (errCount ? '，<span class="err">' + errCount + ' 个节点报错</span>' : ''));
+        const totalText = totalMs >= 0 ? '，总耗时 ' + fmtMs(totalMs) : '';
+        parts.push('执行 ' + trace.steps.length + ' 步' + totalText + (errCount ? '，<span class="err">' + errCount + ' 个节点报错</span>' : ''));
       }
     }
     const info = $('fv-info');
@@ -480,7 +497,7 @@
       }
       // 以接口实际查询的 trace 为准：按单次执行分享的 token 绑定了 trace，地址里改了也不生效
       traceId = data.trace_id || '';
-      return { chain: data.chain, nodeDefs: data.nodes || [], logsPromise: Promise.resolve(sortTraceLogs(data.logs)) };
+      return { chain: data.chain, nodeDefs: data.nodes || [], logsPromise: Promise.resolve(data.logs || []) };
     }
     const [chain, nodeDefs] = await Promise.all([
       api('/api/root-chains/' + encodeURIComponent(chainId)),
@@ -514,7 +531,8 @@
       const chain = data.chain;
       if (!chain) { showMsg('未找到根链：' + esc(chainId)); return; }
       // 先取执行记录算出路径，再画图：耗时要写进节点标签
-      const logs = await (data.logsPromise || (traceId ? fetchTraceLogs() : Promise.resolve([])));
+      const rawLogs = await (data.logsPromise || (traceId ? fetchTraceLogs() : Promise.resolve([])));
+      const logs = sortTraceLogs(rawLogs);
       const graph = chainGraph(chain);
       const trace = buildTracePath(logs, graph.graphIds, graph.conns);
       const built = buildMermaid(chain, data.nodeDefs, trace);
@@ -528,7 +546,7 @@
       fitScale();
       showMsg('');
       applyTraceHighlight(trace);
-      renderInfo(chain, trace, logs.length);
+      renderInfo(chain, trace, logs.length, traceTotalMs(rawLogs, trace));
       showImageLink();
     } catch (e) {
       if (e.share) {
