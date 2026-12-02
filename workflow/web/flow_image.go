@@ -85,9 +85,10 @@ type flowImageTraceNode struct {
 
 // flowImageTrace 执行路径：执行过的节点与走过的连线（key 为 from|to）
 type flowImageTrace struct {
-	steps int
-	nodes map[string]*flowImageTraceNode
-	edges map[string]bool
+	steps   int
+	totalMs int64 // 整条执行总耗时，-1 表示无法计算
+	nodes   map[string]*flowImageTraceNode
+	edges   map[string]bool
 }
 
 func splitFlowIDs(s string) []string {
@@ -112,8 +113,16 @@ func flowConnType(t string) string {
 // 某步没有命中任何出边时，若与下一步之间有连线也算走过（兼容无关系类型的日志）。
 func buildFlowImageTrace(logs []flowShareLog, graphIDs map[string]bool, conns []flowImageConn) *flowImageTrace {
 	list := make([]flowShareLog, 0, len(logs))
+	var flowTotals []int64
 	for _, l := range logs {
-		if l.NodeID != "" && l.Level != "flow_total" {
+		if l.Level == "flow_total" {
+			// 汇总行耗时为 0 视为未记录，回退到按节点日志计算
+			if l.DurationMs > 0 {
+				flowTotals = append(flowTotals, l.DurationMs)
+			}
+			continue
+		}
+		if l.NodeID != "" {
 			list = append(list, l)
 		}
 	}
@@ -151,6 +160,7 @@ func buildFlowImageTrace(logs []flowShareLog, graphIDs map[string]bool, conns []
 		}
 	}
 	tr.steps = len(stepIDs)
+	tr.totalMs = flowTraceTotalMs(flowTotals, tr.nodes)
 	ranAfter := func(id string, order int) bool {
 		n := tr.nodes[id]
 		if n == nil {
@@ -190,6 +200,32 @@ func buildFlowImageTrace(logs []flowShareLog, graphIDs map[string]bool, conns []
 		}
 	}
 	return tr
+}
+
+// flowTraceTotalMs 与 flow_view.js 的 traceTotalMs 一致：有 flow_total 汇总行时取其平均值；
+// 否则按执行过的节点求和，同一节点有多条日志（循环或同一 trace 多次执行）时取平均值。无日志返回 -1
+func flowTraceTotalMs(flowTotals []int64, nodes map[string]*flowImageTraceNode) int64 {
+	if len(flowTotals) > 0 {
+		var sum int64
+		for _, d := range flowTotals {
+			sum += d
+		}
+		return int64(math.Round(float64(sum) / float64(len(flowTotals))))
+	}
+	if len(nodes) == 0 {
+		return -1
+	}
+	var total float64
+	for _, n := range nodes {
+		var sum int64
+		for _, r := range n.runs {
+			sum += max(r.log.DurationMs, 0)
+		}
+		if len(n.runs) > 0 {
+			total += float64(sum) / float64(len(n.runs))
+		}
+	}
+	return int64(math.Round(total))
 }
 
 // fmtFlowMs 与 flow_view.js 的 fmtMs 一致
@@ -318,7 +354,11 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 	if d.TraceID != "" {
 		sub = append(sub, "trace_id: "+dotHTMLEscape(d.TraceID))
 		if tr != nil {
-			sub = append(sub, fmt.Sprintf("执行步数: %d", tr.steps))
+			stepText := fmt.Sprintf("执行步数: %d", tr.steps)
+			if tr.steps > 0 && tr.totalMs >= 0 {
+				stepText += "，总耗时: " + fmtFlowMs(tr.totalMs)
+			}
+			sub = append(sub, stepText)
 		}
 		if len(d.Logs) >= flowShareMaxLogs {
 			sub = append(sub, fmt.Sprintf("日志达到上限 %d 条，可能不完整", flowShareMaxLogs))
