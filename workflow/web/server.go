@@ -39,6 +39,7 @@ type WebServer struct {
 	collector        *workflow.ActivityCollector
 	mux              *http.ServeMux
 	logCleanupCancel context.CancelFunc
+	mqWarmupCancel   context.CancelFunc
 }
 
 type signRequest struct {
@@ -65,6 +66,9 @@ func NewWebServer(db *gorm.DB) (*WebServer, error) {
 	ws.collector.SetOwner(collectorOwnerID(db))
 	ws.collector.Start()
 
+	// 后台预热各环境的 MQ 连接并定时保活，避免进程启动后首次调用 Activity 现场建连（跨地域时多出数秒）
+	ws.startMQWarmup()
+
 	// 启动每日运行日志清理（按保留天数删除过期日志）
 	ws.startLogCleanup()
 
@@ -85,7 +89,47 @@ func (ws *WebServer) Shutdown(ctx context.Context) error {
 	if ws.logCleanupCancel != nil {
 		ws.logCleanupCancel()
 	}
+	if ws.mqWarmupCancel != nil {
+		ws.mqWarmupCancel()
+	}
 	return ws.svc.Shutdown(ctx)
+}
+
+// startMQWarmup 后台预热全部环境的 MQ worker，之后每 service.MQKeepaliveInterval 保活一次；
+// Shutdown 时通过 context 取消停止。预热失败只记日志，不影响服务启动。
+func (ws *WebServer) startMQWarmup() {
+	ctx, cancel := context.WithCancel(context.Background())
+	ws.mqWarmupCancel = cancel
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error().Msgf("mq warmup goroutine panic recovered: %v", r)
+			}
+		}()
+		ws.svc.WarmupMQWorkers(ctx)
+		ticker := time.NewTicker(service.MQKeepaliveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ws.svc.KeepaliveMQWorkers(ctx)
+			}
+		}
+	}()
+}
+
+// warmupEnvMQWorker 异步预热单个环境的 MQ worker（保存环境配置后调用），失败只记日志。
+func (ws *WebServer) warmupEnvMQWorker(project, envName string) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error().Msgf("mq env warmup goroutine panic recovered: %v", r)
+			}
+		}()
+		_ = ws.svc.WarmupEnvMQWorker(context.Background(), project, envName)
+	}()
 }
 
 // startLogCleanup 启动每日运行日志清理任务：按配置的保留天数删除 wf_activity_logs /
@@ -1954,6 +1998,8 @@ func (ws *WebServer) handleSaveEnvConfig(w http.ResponseWriter, r *http.Request)
 	}
 	// 立即同步日志收集任务（Redis 地址、日志收集开关的变更马上生效）
 	ws.reconcileCollector()
+	// Redis 配置变更后执行用的 worker 缓存键随之变化，异步预热新配置
+	ws.warmupEnvMQWorker(def.Project, def.EnvName)
 	log.Info().Str("project", def.Project).Str("env_name", def.EnvName).Msg("env config saved via web")
 	writeJSON(w, http.StatusOK, def.MaskSecrets())
 }

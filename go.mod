@@ -5,7 +5,7 @@ go 1.24.3
 require (
 	github.com/hibiken/asynq v0.26.0
 	github.com/magic-lib/go-plat-curl v1.20250627.2-0.20260818105045-be6cec1a72bf
-	github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202163720-b6e0b4025db1
+	github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202181906-908852104b4a
 	github.com/magic-lib/go-plat-retry v1.20261016.1
 	github.com/magic-lib/go-plat-startupcfg v1.20260210.2-0.20261017135711-8445ab97b410
 	github.com/magic-lib/go-plat-utils v1.20261102.2-0.20261119094635-be57ae120f21

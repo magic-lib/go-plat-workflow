@@ -351,6 +351,15 @@ func eventIdOf(event *mq.Event) string {
 	}
 	return event.Id
 }
+
+// Warmup 预热同步调用 Activity 所需的 MQ 连接（结果订阅 + 投递连接），可重复调用，也可定时调用保活。
+func (w *MQWorker) Warmup(ctx context.Context) error {
+	if w == nil || w.mqClient == nil {
+		return fmt.Errorf("mq worker is not initialized")
+	}
+	return w.mqClient.Warmup(ctx)
+}
+
 func (w *MQWorker) requestOneActivity(ctx context.Context, actNamespace, actName string, params any, headers http.Header) (*httputil.CommResponse, error) {
 	methodTopic := getActivityTopic(actNamespace, actName)
 	resp, err := w.mqClient.Request(ctx, &mq.Event{
