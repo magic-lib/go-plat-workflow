@@ -1,6 +1,7 @@
 package commnode
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -115,6 +116,59 @@ func GetMQWorker(
 	factory MQWorkerFactory,
 ) (*rulegox.MQWorker, error) {
 	return defaultMQWorkerManager.GetMQWorker(project, env, redisCfg, factory)
+}
+
+// newMQWorker 与 ActivityNode 执行时使用同一个工厂，保证预热建好的 worker 能被执行直接复用。
+func newMQWorker(project, env string, redisCfg *conn.Connect) (*rulegox.MQWorker, error) {
+	return rulegox.NewMQWorker(project, env, redisCfg)
+}
+
+// WarmupMQWorker 预热 (project, env, redisCfg) 对应的 worker：未缓存时按执行同样的工厂创建并缓存，
+// 再建立结果订阅与投递连接。redisCfg 必须与执行时传入的一致（同一缓存键），否则预热不到执行用的 worker。
+func WarmupMQWorker(ctx context.Context, project, env string, redisCfg *conn.Connect) error {
+	w, err := GetMQWorker(project, env, redisCfg, newMQWorker)
+	if err != nil {
+		return fmt.Errorf("get mq worker for warmup: %w", err)
+	}
+	if err := w.Warmup(ctx); err != nil {
+		return fmt.Errorf("warmup mq worker: %w", err)
+	}
+	return nil
+}
+
+// MQWorkerWarmupResult 一个已缓存 worker 的保活结果
+type MQWorkerWarmupResult struct {
+	Project string
+	Env     string
+	Err     error
+}
+
+// KeepaliveMQWorkers 对进程内已缓存的全部 worker 再预热一次（实际只 Ping），避免空闲连接被回收后首次调用重新建连。
+// 先在锁内取快照，网络 IO 在锁外进行，不阻塞执行时获取 worker。
+func KeepaliveMQWorkers(ctx context.Context) []MQWorkerWarmupResult {
+	return defaultMQWorkerManager.keepalive(ctx)
+}
+
+func (m *mqWorkerManager) keepalive(ctx context.Context) []MQWorkerWarmupResult {
+	type item struct {
+		key mqWorkerKey
+		w   *rulegox.MQWorker
+	}
+	m.mu.Lock()
+	items := make([]item, 0, len(m.workers))
+	for k, w := range m.workers {
+		items = append(items, item{key: k, w: w})
+	}
+	m.mu.Unlock()
+
+	results := make([]MQWorkerWarmupResult, 0, len(items))
+	for _, it := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		results = append(results, MQWorkerWarmupResult{Project: it.key.project, Env: it.key.env, Err: it.w.Warmup(ctx)})
+	}
+	return results
 }
 
 // CloseAllMQWorkers 释放进程内全部缓存的 worker 连接（进程退出时调用）。
