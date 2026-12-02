@@ -247,8 +247,8 @@ github.com/magic-lib/go-plat-cache v1.20260210.2-0.20261125074315-669b979214f0 h
 github.com/magic-lib/go-plat-cache v1.20260210.2-0.20261125074315-669b979214f0/go.mod h1:wbv4nyIhYGmvKu+MTbmwxJu2xnbGXB3Vlvw8URSqBLo=
 github.com/magic-lib/go-plat-curl v1.20250627.2-0.20260818105045-be6cec1a72bf h1:3PQ/Vqjh9VIo2GZhbQy0fvH4VG0n658G+wCvFM0wVcg=
 github.com/magic-lib/go-plat-curl v1.20250627.2-0.20260818105045-be6cec1a72bf/go.mod h1:y70xri7t2tgEVyxicN0RQCLJ9br4gMLyFmWntlyxH7M=
-github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202162110-4de2189b0dd2 h1:86YiT/XwvxKD8YXLuwX1JpfJ6HPlLuUsW/65Cag9be0=
-github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202162110-4de2189b0dd2/go.mod h1:nW/tV8hKRZLhwsuziG+vbewK0in26WI3Df/f3Gx0BM0=
+github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202163720-b6e0b4025db1 h1:oWFwdt8Nm7ET0gRJE8IGH4xBCbvUqpZk+uUjkvTtCRA=
+github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202163720-b6e0b4025db1/go.mod h1:nW/tV8hKRZLhwsuziG+vbewK0in26WI3Df/f3Gx0BM0=
 github.com/magic-lib/go-plat-retry v1.20261016.1 h1:X2f0H63a0qdlROKL/TtjS7vNvBaWEHxF9/+QX6pOX2Q=
 github.com/magic-lib/go-plat-retry v1.20261016.1/go.mod h1:0zrrOzI2TYsN64/o+GmtlmABlegiF5aCImYgG4ErwC0=
 github.com/magic-lib/go-plat-startupcfg v1.20260210.2-0.20261017135711-8445ab97b410 h1:OnpnRtfgGAo/wnZSq1TAQiPfCrp+sg/Q0QWk2Wx2N0I=
