@@ -4201,7 +4201,7 @@ function renderNodeLogItem(r) {
     (r.node_id ? '<span class="log-meta log-node-id">nodeId=' + esc(r.node_id) + '</span>' : ''),
     nodeLogChainTag(r),
     (r.env ? '<span class="log-meta">env=' + esc(r.env) + '</span>' : ''),
-    (r.trace_id ? '<span class="log-meta">trace_id=' + esc(r.trace_id) + '</span>' : ''),
+    (r.trace_id ? traceIdMeta(r.trace_id) : ''),
     (r.relation_type ? '<span class="log-meta log-relation">relation=' + esc(r.relation_type) + '</span>' : ''),
   ].join(' ');
   // 始终展示「参数 (arguments)」与「返回值 (result)」：优先取表里的 arguments 字段，
@@ -4250,6 +4250,30 @@ function nodeLogChainTag(r) {
   return '<span class="log-meta log-sub-chain" title="' + esc(title) + '" style="background:#fef3c7;color:#92400e;border-radius:4px;padding:0 6px">子链 ' +
     esc(r.chain_id || '') + ' · ' + esc(r.call_path) + '</span>';
 }
+
+// trace_id 标签：在日志页（#all-log-list）里悬停提示「双击查询」，双击后填入 trace_id 搜索框并自动查询
+function traceIdMeta(traceId) {
+  return '<span class="log-meta log-trace-id" data-fill-trace-id="' + esc(traceId) + '">trace_id=' + esc(traceId) + '</span>';
+}
+
+// 事件委托：日志页 trace_id 悬停提示（其他页面复用同一渲染函数，不提示）
+document.addEventListener('mouseover', function (e) {
+  const el = e.target.closest('#all-log-list .log-trace-id');
+  if (el && !el.title) el.title = '双击查询';
+});
+
+// 事件委托：日志页双击 trace_id，填入 trace_id 搜索框并从第 1 页查询
+document.addEventListener('dblclick', function (e) {
+  const el = e.target.closest('#all-log-list .log-trace-id');
+  if (!el) return;
+  const input = document.getElementById('all-log-trace-id');
+  if (!input) return;
+  const sel = window.getSelection && window.getSelection();
+  if (sel) sel.removeAllRanges();
+  input.value = el.getAttribute('data-fill-trace-id') || '';
+  _allLogPage = 1;
+  loadAllLogs();
+});
 
 function renderNodeLogItemWithActs(r) {
   const base = renderNodeLogItem(r);
@@ -4330,7 +4354,7 @@ function renderLogItem(r) {
   if (r.env) left.push('<span class="log-meta">env=' + esc(r.env) + '</span>');
   if (r.act_namespace) left.push('<span class="log-meta">ns=' + esc(r.act_namespace) + '</span>');
   if (r.act_name) left.push('<span class="log-meta">act=' + esc(r.act_name) + '</span>');
-  if (r.trace_id) left.push('<span class="log-meta">trace_id=' + esc(r.trace_id) + '</span>');
+  if (r.trace_id) left.push(traceIdMeta(r.trace_id));
   if (r.span_id) left.push('<span class="log-meta">span_id=' + esc(r.span_id) + '</span>');
   if (r.root_chain_id) left.push('<span class="log-meta">rc=' + esc(r.root_chain_id) + '</span>');
   if (typeof r.duration_ms === 'number') left.push('<span class="log-meta">' + r.duration_ms + 'ms</span>');
