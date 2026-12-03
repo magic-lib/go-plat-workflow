@@ -82,9 +82,11 @@
         <tbody id="act-table"><tr><td colspan="10" class="empty-state"><div class="icon">📋</div>暂无 activity 记录</td></tr></tbody>
       </table>
       <div class="log-pager" id="act-pager" style="display:none">
+        <button class="btn btn-sm btn-outline" id="act-first" onclick="gotoActivityEdgePage(false)">首页</button>
         <button class="btn btn-sm btn-outline" id="act-prev" onclick="changeActivityPage(-1)">上一页</button>
         <span class="log-page-info" id="act-page-info"></span>
         <button class="btn btn-sm btn-outline" id="act-next" onclick="changeActivityPage(1)">下一页</button>
+        <button class="btn btn-sm btn-outline" id="act-last" onclick="gotoActivityEdgePage(true)">尾页</button>
         <select id="act-page-size" class="pager-size-select" onchange="onActivityPageSizeChange()">
           <option value="10">10 条/页</option>
           <option value="20" selected>20 条/页</option>
@@ -327,9 +329,11 @@
         <tbody></tbody>
       </table>
       <div class="log-pager" id="node-pager" style="display:none">
+        <button class="btn btn-sm btn-outline" id="node-first" onclick="gotoNodeEdgePage(false)">首页</button>
         <button class="btn btn-sm btn-outline" id="node-prev" onclick="changeNodePage(-1)">上一页</button>
         <span class="log-page-info" id="node-page-info"></span>
         <button class="btn btn-sm btn-outline" id="node-next" onclick="changeNodePage(1)">下一页</button>
+        <button class="btn btn-sm btn-outline" id="node-last" onclick="gotoNodeEdgePage(true)">尾页</button>
         <select id="node-page-size" class="pager-size-select" onchange="onNodePageSizeChange()">
           <option value="10">10 条/页</option>
           <option value="20" selected>20 条/页</option>
@@ -355,9 +359,11 @@
         <tbody></tbody>
       </table>
       <div class="log-pager" id="sub-pager" style="display:none">
+        <button class="btn btn-sm btn-outline" id="sub-first" onclick="gotoChainListEdgePage('sub', false)">首页</button>
         <button class="btn btn-sm btn-outline" id="sub-prev" onclick="changeChainListPage('sub', -1)">上一页</button>
         <span class="log-page-info" id="sub-page-info"></span>
         <button class="btn btn-sm btn-outline" id="sub-next" onclick="changeChainListPage('sub', 1)">下一页</button>
+        <button class="btn btn-sm btn-outline" id="sub-last" onclick="gotoChainListEdgePage('sub', true)">尾页</button>
         <select id="sub-page-size" class="pager-size-select" onchange="onChainListPageSizeChange('sub')">
           <option value="10">10 条/页</option>
           <option value="20" selected>20 条/页</option>
@@ -380,9 +386,11 @@
         <tbody></tbody>
       </table>
       <div class="log-pager" id="root-pager" style="display:none">
+        <button class="btn btn-sm btn-outline" id="root-first" onclick="gotoChainListEdgePage('root', false)">首页</button>
         <button class="btn btn-sm btn-outline" id="root-prev" onclick="changeChainListPage('root', -1)">上一页</button>
         <span class="log-page-info" id="root-page-info"></span>
         <button class="btn btn-sm btn-outline" id="root-next" onclick="changeChainListPage('root', 1)">下一页</button>
+        <button class="btn btn-sm btn-outline" id="root-last" onclick="gotoChainListEdgePage('root', true)">尾页</button>
         <select id="root-page-size" class="pager-size-select" onchange="onChainListPageSizeChange('root')">
           <option value="10">10 条/页</option>
           <option value="20" selected>20 条/页</option>

@@ -927,8 +927,10 @@ function renderNodePager(total) {
   pager.style.display = 'flex';
   document.getElementById('node-page-info').textContent =
     '第 ' + _nodePage + ' / ' + totalPages + ' 页（共 ' + total + ' 条）';
+  document.getElementById('node-first').disabled = _nodePage <= 1;
   document.getElementById('node-prev').disabled = _nodePage <= 1;
   document.getElementById('node-next').disabled = _nodePage >= totalPages;
+  document.getElementById('node-last').disabled = _nodePage >= totalPages;
 }
 
 // 切换 Nodes 页码（基于当前筛选结果）
@@ -937,6 +939,15 @@ function changeNodePage(delta) {
   const newPage = _nodePage + delta;
   if (newPage < 1 || newPage > totalPages) return;
   _nodePage = newPage;
+  renderNodeTable();
+}
+
+// 跳到 Nodes 首页（toLast=false）或尾页（toLast=true），基于当前筛选结果
+function gotoNodeEdgePage(toLast) {
+  const totalPages = Math.max(1, Math.ceil(applyNodeListFilter().length / _nodePageSize));
+  const target = toLast ? totalPages : 1;
+  if (target === _nodePage) return;
+  _nodePage = target;
   renderNodeTable();
 }
 
@@ -2880,8 +2891,10 @@ function renderActivityPager(total) {
   pager.style.display = 'flex';
   document.getElementById('act-page-info').textContent =
     '第 ' + _actPage + ' / ' + totalPages + ' 页（共 ' + total + ' 条）';
+  document.getElementById('act-first').disabled = _actPage <= 1;
   document.getElementById('act-prev').disabled = _actPage <= 1;
   document.getElementById('act-next').disabled = _actPage >= totalPages;
+  document.getElementById('act-last').disabled = _actPage >= totalPages;
 }
 
 // 切换 Activities 页码（基于当前标签筛选后的结果）
@@ -2891,6 +2904,16 @@ function changeActivityPage(delta) {
   const newPage = _actPage + delta;
   if (newPage < 1 || newPage > totalPages) return;
   _actPage = newPage;
+  renderActivityTable(list);
+}
+
+// 跳到 Activities 首页（toLast=false）或尾页（toLast=true），基于当前标签筛选后的结果
+function gotoActivityEdgePage(toLast) {
+  const list = applyActivityTagFilter(window._activityCache);
+  const totalPages = Math.max(1, Math.ceil((list || []).length / _actPageSize));
+  const target = toLast ? totalPages : 1;
+  if (target === _actPage) return;
+  _actPage = target;
   renderActivityTable(list);
 }
 
@@ -6223,8 +6246,10 @@ function renderChainListPager(key, total) {
   pager.style.display = 'flex';
   document.getElementById(key + '-page-info').textContent =
     '第 ' + st.page + ' / ' + totalPages + ' 页（共 ' + total + ' 条）';
+  document.getElementById(key + '-first').disabled = st.page <= 1;
   document.getElementById(key + '-prev').disabled = st.page <= 1;
   document.getElementById(key + '-next').disabled = st.page >= totalPages;
+  document.getElementById(key + '-last').disabled = st.page >= totalPages;
 }
 
 // 搜索关键字变化：结果集改变，回到第一页
@@ -6240,6 +6265,16 @@ function changeChainListPage(key, delta) {
   const newPage = st.page + delta;
   if (newPage < 1 || newPage > totalPages) return;
   st.page = newPage;
+  renderChainList(key);
+}
+
+// 跳到子链 / 根链列表首页（toLast=false）或尾页（toLast=true），基于当前筛选结果
+function gotoChainListEdgePage(key, toLast) {
+  const st = _chainListPagers[key];
+  const totalPages = Math.max(1, Math.ceil(filterChainListRows(key).length / st.size));
+  const target = toLast ? totalPages : 1;
+  if (target === st.page) return;
+  st.page = target;
   renderChainList(key);
 }
 
