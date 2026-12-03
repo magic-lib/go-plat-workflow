@@ -511,6 +511,8 @@ path.orch-trace-edge { stroke: #ef4444 !important; stroke-width: 3.5px !importan
 .log-node-name { color: #1d4ed8; font-weight: 600; }
 .log-node-id { color: #0f766e; font-weight: 600; font-family: var(--font-mono); }
 .log-relation { color: #7c3aed; font-weight: 600; }
+#all-log-list .log-trace-id { cursor: pointer; color: var(--primary); text-decoration: underline dotted; }
+#all-log-list .log-trace-id:hover { color: var(--primary-hover); text-decoration-style: solid; }
 .log-json { background: #0f172a; color: #e2e8f0; border-radius: 6px; padding: 8px; margin-top: 6px; font-family: 'SF Mono','Fira Code',monospace; font-size: .72rem; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow-y: auto; }
 .log-json .k { color: #93c5fd; }
 .log-empty { text-align: center; padding: 32px; color: var(--text-muted); font-size: .85rem; }
