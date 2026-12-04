@@ -892,8 +892,97 @@
     </div>
   </div>
 </div>
+<!-- 用户管理弹窗（仅 admin） -->
+<div class="modal-overlay" id="user-modal-overlay" onclick="if(event.target===this)closeUserModal()">
+  <div class="modal" style="width:680px">
+    <h2>用户管理<button class="modal-close" onclick="closeUserModal()" title="关闭">&times;</button></h2>
+    <div style="margin-bottom:12px">
+      <button class="btn btn-primary btn-sm" onclick="openUserEdit('')">+ 新建用户</button>
+    </div>
+    <div id="user-list" style="max-height:55vh;overflow-y:auto"></div>
+  </div>
+</div>
+
+<!-- 用户编辑弹窗 -->
+<div class="modal-overlay" id="user-edit-overlay" onclick="if(event.target===this)closeUserEdit()">
+  <div class="modal" style="width:560px">
+    <h2 id="user-edit-title">编辑用户<button class="modal-close" onclick="closeUserEdit()" title="关闭">&times;</button></h2>
+    <input type="hidden" id="user-edit-id">
+    <div class="form-row">
+      <div class="form-group">
+        <label>用户名 *</label>
+        <input id="user-edit-username" placeholder="登录用户名" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label>昵称</label>
+        <input id="user-edit-nickname" placeholder="显示昵称" autocomplete="off">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>密码</label>
+        <input id="user-edit-password" type="password" placeholder="请输入密码" autocomplete="new-password">
+      </div>
+      <div class="form-group">
+        <label>角色</label>
+        <select id="user-edit-role">
+          <option value="viewer">普通用户（仅授权项目）</option>
+          <option value="admin">管理员（全部项目）</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>状态</label>
+      <select id="user-edit-status">
+        <option value="1">启用</option>
+        <option value="0">禁用</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>授权项目（普通用户可访问的项目；管理员忽略此项，拥有全部）</label>
+      <div class="chk-grid" id="user-edit-projects"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeUserEdit()">取消</button>
+      <button class="btn btn-primary" onclick="saveUserEdit()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 修改密码弹窗（当前登录用户自助修改） -->
+<div class="modal-overlay" id="pwd-modal-overlay" onclick="if(event.target===this)closePwdModal()">
+  <div class="modal" style="width:440px">
+    <h2>修改密码<button class="modal-close" onclick="closePwdModal()" title="关闭">&times;</button></h2>
+    <div class="form-row">
+      <div class="form-group">
+        <label>旧密码 *</label>
+        <input id="pwd-old" type="password" placeholder="请输入当前密码" autocomplete="current-password">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>新密码 *</label>
+        <input id="pwd-new" type="password" placeholder="至少 6 位" autocomplete="new-password">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>确认新密码 *</label>
+        <input id="pwd-confirm" type="password" placeholder="再次输入新密码" autocomplete="new-password">
+      </div>
+    </div>
+    <div class="login-err" id="pwd-err"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closePwdModal()">取消</button>
+      <button class="btn btn-primary" onclick="doChangePwd()">保存</button>
+    </div>
+  </div>
+</div>
+
 <script src="/assets/common.js"></script>
 <script>
+// 本页编排数据只在加载时初始化一次：登出后在本页重新登录，由 doLogin 刷新页面重新初始化
+window.orchReloadOnLogin = true;
 // 子链编排独立页初始化：/orch?target=sub&chain_id=xxx
 window.addEventListener('DOMContentLoaded', async function () {
   // 等待鉴权与项目列表加载完成（common.js 已自动 bootstrapAuth）

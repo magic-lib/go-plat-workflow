@@ -11662,6 +11662,8 @@ async function doLogin() {
     });
     if (res.ok) {
       const u = await res.json();
+      // 编排独立页（orch.html）只在页面加载时按登录态初始化一次，登出后重新登录需刷新页面重新初始化
+      if (window.orchReloadOnLogin) { location.reload(); return; }
       onLoginSuccess(u);
     } else {
       const t = await res.json().catch(() => ({}));
