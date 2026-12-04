@@ -898,11 +898,11 @@ function renderNodeTable() {
         <td>${esc(n.name)}<span style="margin-left:4px">${nodeHeartbeatIconHtml(n.node_heartbeats)}</span>${nodeRouteBadge(n)}${n.published_in_root_chain ? publishedLockBadge('已发布') : ''}</td>
         <td><span class="code-cell">${esc(n.type)}</span></td>
         <td data-kind="${esc(nodeKindMeta(n.kind).kind)}"><span class="badge ${nodeKindMeta(n.kind).cls}">${nodeKindMeta(n.kind).label}</span></td>
-        <td>${renderTagChipsHtml(n.tags)}</td>
         <td>${esc(n.namespace || '-')}</td>
         ${nodeParamCountCell(n)}
         ${nodeOutputCountCell(n)}
         <td class="pubref-count" data-chains="${publishedRefsJsonAttr(n)}" data-empty="${(n.published_root_chains && n.published_root_chains.length) ? '' : '1'}">${publishedRefsCountHtml(n)}</td>
+        <td class="subref-count" data-subs="${refSubChainsJsonAttr(n)}" data-empty="${nodeRefSubChains(n).length ? '' : '1'}">${refSubChainsCountHtml(n)}</td>
         <td>
           <div class="actions">
             <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑', n.published_in_root_chain, '已发布到根链，禁止编辑')} onclick="editNodeByIndex(${i})">${actionIconSvg('edit')}</button>
@@ -11007,6 +11007,20 @@ function publishedRefsCountHtml(n) {
   return '<span class="pubref-num">' + list.length + '</span>';
 }
 
+// ===== Nodes 列表「子链引用」列 =====
+// 展示直接引用该节点的子链数量；悬停列出子链（ID / 名称）。数据源为后端列表回填的 ref_sub_chains。
+function nodeRefSubChains(n) {
+  return (n && Array.isArray(n.ref_sub_chains)) ? n.ref_sub_chains : [];
+}
+function refSubChainsJsonAttr(n) {
+  try { return escAttr(JSON.stringify(nodeRefSubChains(n))); } catch (e) { return '[]'; }
+}
+function refSubChainsCountHtml(n) {
+  const list = nodeRefSubChains(n);
+  if (!list.length) return '<span style="color:var(--text-muted)">-</span>';
+  return '<span class="pubref-num">' + list.length + '</span>';
+}
+
 // ===== Activities 列表「引用 Nodes」列 =====
 // 与「已发布引用」是不同维度：这里是直接使用了该 activity 的 Node（影响面），
 // 已发布则是最终生效的根链。修改 activity 前据此评估影响范围。
@@ -11307,6 +11321,22 @@ attachCountPopover({
         '</div>';
     }).join('');
     return html;
+  }
+});
+
+// Nodes 列表「子链引用」列：悬停列出直接引用该节点的全部子链
+attachCountPopover({
+  popId: 'subref-popover',
+  selector: 'td.subref-count',
+  dataAttr: 'data-subs',
+  buildContent: function(subs) {
+    if (!subs || !subs.length) {
+      return '<div class="ap-none">未被任何子链引用</div>';
+    }
+    return '<div class="ap-title">引用该节点的子链（' + subs.length + '）</div>' + subs.map(function(c) {
+      return '<div class="ap-item"><span class="ap-key">' + escHtml(c.chain_id || '-') + '</span>' +
+        (c.name ? '<span class="ap-label">' + escHtml(c.name) + '</span>' : '') + '</div>';
+    }).join('');
   }
 });
 
