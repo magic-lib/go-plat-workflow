@@ -47,6 +47,8 @@ var (
 	ErrActivityNotFound = fmt.Errorf("workflow: activity not found")
 	// ErrNodePublishedInRootChain 节点已被发布到根链（生产快照引用），禁止编辑/删除
 	ErrNodePublishedInRootChain = fmt.Errorf("workflow: node already published in root chain, cannot edit or delete")
+	// ErrNodeReferencedBySubChain 节点被子链引用，删除后子链执行会出错，禁止删除（管理员同样禁止）
+	ErrNodeReferencedBySubChain = fmt.Errorf("workflow: node referenced by sub chain, cannot delete")
 	// ErrSubChainReferencedByRootChain 子链被未停用的根链引用（直接或经嵌套子链），禁止删除/停用
 	ErrSubChainReferencedByRootChain = fmt.Errorf("workflow: sub chain referenced by enabled root chain, cannot delete or disable")
 	// ErrSubChainPublishedNeedConfirm 子链被根链的当前发布版本引用（直接或经嵌套子链），修改后需重新保存并发布根链才生效，需调用方确认后再保存
@@ -163,6 +165,14 @@ type PublishedRootChainRef struct {
 	Version int `json:"version"`
 }
 
+// SubChainRef 子链引用简要信息，用于列表展示某记录被哪些子链引用。
+type SubChainRef struct {
+	// ChainID 子链 ID
+	ChainID string `json:"chain_id"`
+	// Name 子链名称
+	Name string `json:"name,omitempty"`
+}
+
 type NodeDef struct {
 	// Project 所属项目，用于多项目隔离
 	Project string `json:"project"`
@@ -210,6 +220,9 @@ type NodeDef struct {
 	// 由列表接口按发布快照实时计算填充，不入库；
 	// 前端据此在 Nodes 列表展示「已发布引用」数量，并在悬停时列出全部根链，便于人工处理。
 	PublishedRootChains []*PublishedRootChainRef `json:"published_root_chains,omitempty"`
+	// RefSubChains 直接引用了该节点的子链列表（按当前子链配置，含已禁用的子链）。
+	// 由列表接口实时计算填充，不入库；前端据此禁用节点删除按钮。
+	RefSubChains []*SubChainRef `json:"ref_sub_chains,omitempty"`
 	// HasSwitchCondition 节点是否配置了路由条件 switch_condition，为 true 表示该节点带路由分支功能。
 	// 由列表/详情接口按节点配置实时计算填充，不入库。
 	HasSwitchCondition bool `json:"has_switch_condition,omitempty"`
@@ -320,6 +333,9 @@ type SubChainDef struct {
 	NodeNameOverrides string `json:"node_name_overrides,omitempty"`
 	// NodeCollapseOverrides 每节点实例参数配置区收起状态 JSON（map[instanceId]bool，true=收起），仅前端展示用
 	NodeCollapseOverrides string `json:"node_collapse_overrides,omitempty"`
+	// PublishedRootChains 引用了该子链（含子链嵌套传递引用）且已发布（当前生效版本）的根链明细列表。
+	// 由列表接口按发布快照实时计算填充，不入库；前端据此禁用子链删除按钮。
+	PublishedRootChains []*PublishedRootChainRef `json:"published_root_chains,omitempty"`
 }
 
 // RootChainDef 根规则链定义。

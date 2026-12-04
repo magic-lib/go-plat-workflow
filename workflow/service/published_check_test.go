@@ -2,6 +2,8 @@ package service
 
 import (
 	"testing"
+
+	"github.com/magic-lib/go-plat-workflow/workflow"
 )
 
 // 构造一个发布 DSL：含两个活动节点（带实例后缀 id）、一个 flow 子链引用节点。
@@ -102,5 +104,36 @@ func TestSplitCSV(t *testing.T) {
 	got := splitCSV(" a , b ,,c ")
 	if len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "c" {
 		t.Fatalf("unexpected split result: %v", got)
+	}
+}
+
+// 子链 → 节点引用：按 DSL 节点去实例后缀统计，按子链 ID 排序；DSL 非法时回退 node_ids。
+func TestSubChainNodeRefs(t *testing.T) {
+	chains := []*workflow.SubChainDef{
+		{ChainID: "F2", Name: "子链2", DSLJSON: `{"metadata":{"nodes":[{"id":"N1__ab12c","type":"custom/Activity"},{"id":"N2","type":"custom/Activity"}]}}`},
+		{ChainID: "F1", Name: "子链1", DSLJSON: `{"metadata":{"nodes":[{"id":"N1__zz9","type":"custom/Activity"},{"id":"N1__yy8","type":"custom/Activity"}]}}`},
+		{ChainID: "F3", Name: "子链3", DSLJSON: `{`, NodeIDs: "N3__x1, N1"},
+		nil,
+		{ChainID: "", DSLJSON: `{"metadata":{"nodes":[{"id":"N9"}]}}`},
+	}
+	refs := subChainNodeRefs(chains)
+	got := func(id string) []string {
+		var out []string
+		for _, r := range refs[id] {
+			out = append(out, r.ChainID+"/"+r.Name)
+		}
+		return out
+	}
+	if g := got("N1"); len(g) != 3 || g[0] != "F1/子链1" || g[1] != "F2/子链2" || g[2] != "F3/子链3" {
+		t.Fatalf("N1 refs=%v", g)
+	}
+	if g := got("N2"); len(g) != 1 || g[0] != "F2/子链2" {
+		t.Fatalf("N2 refs=%v", g)
+	}
+	if g := got("N3"); len(g) != 1 || g[0] != "F3/子链3" {
+		t.Fatalf("N3 refs=%v", g)
+	}
+	if g := got("N9"); len(g) != 0 {
+		t.Fatalf("N9 refs=%v", g)
 	}
 }

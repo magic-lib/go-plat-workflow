@@ -908,7 +908,7 @@ function renderNodeTable() {
             <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑', n.published_in_root_chain, '已发布到根链，禁止编辑')} onclick="editNodeByIndex(${i})">${actionIconSvg('edit')}</button>
             <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="openTestNodeModal('${esc(n.node_id)}')">${actionIconSvg('test')}</button>
             <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('日志')} onclick="openNodeLogModal('${esc(n.node_id)}')">${actionIconSvg('log')}</button>
-            <button class="btn btn-sm btn-danger btn-icon edit-only" ${actionIconAttrs('删除', n.published_in_root_chain, '已发布到根链，禁止删除')} onclick="deleteNode('${esc(n.node_id)}')">${actionIconSvg('delete')}</button>
+            <button class="btn btn-sm btn-danger btn-icon edit-only" ${nodeDeleteBtnAttrs(n)} onclick="deleteNode('${esc(n.node_id)}')">${actionIconSvg('delete')}</button>
           </div>
         </td>
       </tr>`).join('');
@@ -2602,15 +2602,9 @@ async function editNodeByIndex(i) {
 
 async function deleteNode(id) {
   const n = (window._nodesForEdit || []).find(x => x.node_id === id);
-  if (n && n.published_in_root_chain) {
-    if (isAdmin()) {
-      if (!confirm('该节点已发布到根链（线上生效版本引用），删除可能影响线上调用。\n\n确认要删除吗？')) return;
-    } else {
-      showPublishedLockedToast('该节点'); return;
-    }
-  } else {
-    if (!confirm('确定删除节点 ' + id + ' 吗？')) return;
-  }
+  const lockReason = nodeDeleteLockReason(n);
+  if (lockReason) { showToast(lockReason, 'error'); return; }
+  if (!confirm('确定删除节点 ' + id + ' 吗？')) return;
   try {
     await api('/api/nodes/' + encodeURIComponent(id), { method: 'DELETE' });
     showToast('节点已删除', 'success');
@@ -2872,7 +2866,7 @@ function renderActivityTable(list) {
         <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="openTestActivityModal('${escHtml(a.activity_id)}')">${actionIconSvg('test')}</button>
         <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('监听代码')} onclick="showActivityListenerCode('${escHtml(a.activity_id)}')">${actionIconSvg('code')}</button>
         <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('日志')} onclick="openActivityLogsModal('${escHtml(a.activity_id)}', '${escHtml(a.act_name)}')">${actionIconSvg('log')}</button>
-        <button class="btn btn-sm btn-danger btn-icon edit-only" ${actionIconAttrs('删除', a.published_in_root_chain, '已发布到根链，禁止删除')} onclick="deleteActivityById('${escHtml(a.activity_id)}')">${actionIconSvg('delete')}</button>
+        <button class="btn btn-sm btn-danger btn-icon edit-only" ${activityDeleteBtnAttrs(a)} onclick="deleteActivityById('${escHtml(a.activity_id)}')">${actionIconSvg('delete')}</button>
       </div></td>
     </tr>`;
   }).join('');
@@ -3711,15 +3705,9 @@ function closeActivityListenerCode() {
 // 删除 activity
 async function deleteActivityById(activityID) {
   const a = (window._activityCache || []).find(x => x.activity_id === activityID);
-  if (a && a.published_in_root_chain) {
-    if (isAdmin()) {
-      if (!confirm('该 activity 已发布到根链（线上生效版本引用），删除可能影响线上调用。\n\n确认要删除吗？')) return;
-    } else {
-      showPublishedLockedToast('该 activity'); return;
-    }
-  } else {
-    if (!confirm('确定删除 activity ' + activityID + ' 吗？')) return;
-  }
+  const lockReason = activityDeleteLockReason(a);
+  if (lockReason) { showToast(lockReason, 'error'); return; }
+  if (!confirm('确定删除 activity ' + activityID + ' 吗？')) return;
   const p = getProject();
   if (!p) { showToast('请先选择项目', 'error'); return; }
   try {
@@ -6323,7 +6311,7 @@ function subChainRowHtml(c, i) {
           <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="orchOpenInPage('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
           <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑 DSL')} onclick="editSubChainByIndex(${i})">${actionIconSvg('code')}</button>
           <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeSubChain('${esc(c.chain_id)}')">${actionIconSvg('test')}</button>
-          <button class="btn btn-sm btn-danger btn-icon edit-only" ${actionIconAttrs('删除')} onclick="deleteSubChain('${esc(c.chain_id)}')">${actionIconSvg('delete')}</button>
+          <button class="btn btn-sm btn-danger btn-icon edit-only" ${subChainDeleteBtnAttrs(c)} onclick="deleteSubChain('${esc(c.chain_id)}')">${actionIconSvg('delete')}</button>
         </td>
       </tr>`;
 }
@@ -6381,6 +6369,8 @@ async function executeSubChain(chainId) {
 }
 
 async function deleteSubChain(id) {
+  const lockReason = subChainDeleteLockReason((window._subChainsForEdit || []).find(x => x.chain_id === id));
+  if (lockReason) { showToast(lockReason, 'error'); return; }
   if (!confirm('确定删除子链 ' + id + ' 吗？')) return;
   try {
     await api('/api/sub-chains/' + encodeURIComponent(id), { method: 'DELETE' });
@@ -11022,6 +11012,51 @@ function publishedRefsCountHtml(n) {
 // 已发布则是最终生效的根链。修改 activity 前据此评估影响范围。
 function activityRefNodes(a) {
   return (a && Array.isArray(a.ref_nodes)) ? a.ref_nodes : [];
+}
+// Activity 禁止删除的原因：被已发布根链引用或被 Nodes 引用时返回提示文案，否则返回空串（管理员同样禁止）
+function activityDeleteLockReason(a) {
+  if (!a) return '';
+  const pubCount = Array.isArray(a.published_root_chains) ? a.published_root_chains.length : 0;
+  const nodeCount = activityRefNodes(a).length;
+  const reasons = [];
+  if (pubCount > 0) reasons.push('被 ' + pubCount + ' 个已发布根链引用');
+  else if (a.published_in_root_chain) reasons.push('已发布到根链');
+  if (nodeCount > 0) reasons.push('被 ' + nodeCount + ' 个 Node 引用');
+  return reasons.length ? '该 activity ' + reasons.join('、') + '，禁止删除' : '';
+}
+// 节点禁止删除的原因：被已发布根链引用或被子链引用时返回提示文案，否则返回空串（管理员同样禁止）
+function nodeDeleteLockReason(n) {
+  if (!n) return '';
+  const pubCount = nodePublishedRootChains(n).length;
+  const subs = Array.isArray(n.ref_sub_chains) ? n.ref_sub_chains : [];
+  const reasons = [];
+  if (pubCount > 0) reasons.push('被 ' + pubCount + ' 个已发布根链引用');
+  else if (n.published_in_root_chain) reasons.push('已发布到根链');
+  if (subs.length > 0) reasons.push('被 ' + subs.length + ' 个子链引用（' + subs.map(s => s.chain_id).join('、') + '）');
+  return reasons.length ? '该节点' + reasons.join('、') + '，禁止删除' : '';
+}
+// 子链禁止删除的原因：被已发布根链（含子链嵌套传递引用）使用时返回提示文案，否则返回空串
+function subChainDeleteLockReason(c) {
+  const pubCount = (c && Array.isArray(c.published_root_chains)) ? c.published_root_chains.length : 0;
+  return pubCount > 0 ? '该子链被 ' + pubCount + ' 个已发布根链引用，禁止删除' : '';
+}
+// SubChains 列表删除按钮属性：被已发布根链引用时置灰禁用，悬停显示原因
+function subChainDeleteBtnAttrs(c) {
+  const reason = subChainDeleteLockReason(c);
+  if (!reason) return actionIconAttrs('删除');
+  return 'aria-label="删除" disabled title="' + esc('删除：' + reason) + '"';
+}
+// Nodes 列表删除按钮属性：有引用时置灰禁用，悬停显示原因
+function nodeDeleteBtnAttrs(n) {
+  const reason = nodeDeleteLockReason(n);
+  if (!reason) return actionIconAttrs('删除');
+  return 'aria-label="删除" disabled title="' + esc('删除：' + reason) + '"';
+}
+// Activities 列表删除按钮属性：有引用时置灰禁用，悬停显示原因
+function activityDeleteBtnAttrs(a) {
+  const reason = activityDeleteLockReason(a);
+  if (!reason) return actionIconAttrs('删除');
+  return 'aria-label="删除" disabled title="' + esc('删除：' + reason) + '"';
 }
 function refNodesJsonAttr(a) {
   try { return escAttr(JSON.stringify(activityRefNodes(a))); } catch (e) { return '[]'; }

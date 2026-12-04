@@ -887,7 +887,7 @@ func (ws *WebServer) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 	isAdmin := ws.currentUserIsAdmin(r)
 	if err := ws.svc.DeleteNode(r.Context(), project, nodeID, isAdmin); err != nil {
-		if errors.Is(err, workflow.ErrNodePublishedInRootChain) {
+		if errors.Is(err, workflow.ErrNodePublishedInRootChain) || errors.Is(err, workflow.ErrNodeReferencedBySubChain) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
