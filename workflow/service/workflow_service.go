@@ -528,6 +528,15 @@ func (s *WorkflowService) ListNodes(ctx context.Context, project, namespace, tag
 			// 同时带上明细列表（含根链 ID/名称/版本），供列表展示引用数量与悬停明细
 			n.PublishedRootChains = sortedRefs(idx.nodeChains, n.NodeID)
 		}
+		// 标注被子链引用：前端据此禁用节点删除按钮
+		subs, err := s.subChainRepo.List(ctx, project, false)
+		if err != nil {
+			return nil, fmt.Errorf("list sub chains: %w", err)
+		}
+		subRefs := subChainNodeRefs(subs)
+		for _, n := range all {
+			n.RefSubChains = subRefs[n.NodeID]
+		}
 	}
 	return all, nil
 }
@@ -659,6 +668,18 @@ func (s *WorkflowService) DeleteNode(ctx context.Context, project, nodeID string
 	if published && !isAdmin {
 		return workflow.ErrNodePublishedInRootChain
 	}
+	// 被子链引用的节点删除后，子链执行会找不到节点而出错，任何角色都禁止删除
+	subs, err := s.subChainRepo.List(ctx, project, false)
+	if err != nil {
+		return fmt.Errorf("list sub chains: %w", err)
+	}
+	if refs := subChainNodeRefs(subs)[nodeID]; len(refs) > 0 {
+		ids := make([]string, 0, len(refs))
+		for _, r := range refs {
+			ids = append(ids, r.ChainID)
+		}
+		return fmt.Errorf("%w: %s", workflow.ErrNodeReferencedBySubChain, strings.Join(ids, ","))
+	}
 	return s.nodeRepo.Delete(ctx, project, nodeID)
 }
 
@@ -697,7 +718,21 @@ func (s *WorkflowService) GetSubChain(ctx context.Context, project, chainID stri
 // ListSubChains 列出指定项目下的子链。
 // onlyEnabled=true 时仅返回启用状态（用于编排选择），false 时返回全部（含禁用，用于管理列表）。
 func (s *WorkflowService) ListSubChains(ctx context.Context, project string, onlyEnabled bool) ([]*workflow.SubChainDef, error) {
-	return s.subChainRepo.List(ctx, project, onlyEnabled)
+	chains, err := s.subChainRepo.List(ctx, project, onlyEnabled)
+	if err != nil || len(chains) == 0 {
+		return chains, err
+	}
+	// 标注已发布引用：被已发布根链（当前生效版本，含子链嵌套传递引用）使用的子链，前端据此禁用删除按钮。
+	idx, err := s.buildPublishedRefIndex(ctx, project)
+	if err != nil {
+		return nil, fmt.Errorf("build published ref index: %w", err)
+	}
+	for _, c := range chains {
+		if c != nil {
+			c.PublishedRootChains = sortedRefs(idx.subChainChains, c.ChainID)
+		}
+	}
+	return chains, nil
 }
 
 // UpdateSubChain 更新子链配置。被未停用的根链引用时不允许停用。

@@ -35,6 +35,9 @@ type publishedRefIndex struct {
 	nodeChains map[string]map[string]*workflow.PublishedRootChainRef
 	// activityChains activity 键 →（根链 ChainID → 根链信息），语义同 nodeChains。
 	activityChains map[string]map[string]*workflow.PublishedRootChainRef
+	// subChainChains 子链 ID →（根链 ChainID → 根链信息），含子链嵌套传递引用，语义同 nodeChains。
+	// 用于 SubChains 列表判断子链是否被已发布根链使用（禁止删除）。
+	subChainChains map[string]map[string]*workflow.PublishedRootChainRef
 }
 
 // addRef 记录某次引用：键 → 根链。keyType 由调用方保证一致性（节点 ID 或 activity 键）。
@@ -147,6 +150,7 @@ func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project st
 		activities:     make(map[string]struct{}),
 		nodeChains:     make(map[string]map[string]*workflow.PublishedRootChainRef),
 		activityChains: make(map[string]map[string]*workflow.PublishedRootChainRef),
+		subChainChains: make(map[string]map[string]*workflow.PublishedRootChainRef),
 	}
 	releases, err := s.releaseRepo.ListCurrentByProject(ctx, project)
 	if err != nil {
@@ -168,6 +172,7 @@ func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project st
 			return
 		}
 		visited[vk] = true
+		addRef(idx.subChainChains, sid, cur)
 		sc, err := s.subChainRepo.GetByID(ctx, project, sid)
 		if err != nil || sc == nil {
 			return
@@ -217,6 +222,7 @@ func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project st
 				continue
 			}
 			visited[vk] = true
+			addRef(idx.subChainChains, ft.SubChainID, cur)
 			visit(string(sub), "", "", embedded, cur)
 		}
 	}
@@ -231,6 +237,35 @@ func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project st
 		visit(rel.DSLJSON, rel.NodeIDs, rel.SubChainIDs, embedded, cur)
 	}
 	return idx, nil
+}
+
+// subChainNodeRefs 统计子链直接引用的节点：节点定义 ID（去实例后缀）→ 引用它的子链列表（按子链 ID 排序、去重）。
+// 节点取子链 DSL 中的节点；DSL 解析失败时回退溯源字段 node_ids。
+func subChainNodeRefs(chains []*workflow.SubChainDef) map[string][]*workflow.SubChainRef {
+	sorted := make([]*workflow.SubChainDef, 0, len(chains))
+	for _, c := range chains {
+		if c != nil && c.ChainID != "" {
+			sorted = append(sorted, c)
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ChainID < sorted[j].ChainID })
+	out := make(map[string][]*workflow.SubChainRef)
+	for _, c := range sorted {
+		nodeIDs, _, _, ok := parseReleasedDSL(c.DSLJSON)
+		if !ok {
+			nodeIDs = make(map[string]struct{})
+			for _, id := range splitCSV(c.NodeIDs) {
+				if base := baseNodeID(id); base != "" {
+					nodeIDs[base] = struct{}{}
+				}
+			}
+		}
+		ref := &workflow.SubChainRef{ChainID: c.ChainID, Name: c.Name}
+		for id := range nodeIDs {
+			out[id] = append(out[id], ref)
+		}
+	}
+	return out
 }
 
 // nodeActivityRefs 解析节点配置中引用的 activity 列表，返回 [namespace, name] 对。
