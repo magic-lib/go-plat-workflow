@@ -508,6 +508,7 @@ func (e *MQExecutor) testNodeForCondSwitch(ctx context.Context, payload *TestNod
 	var (
 		relationTypeString string
 		execErr            error
+		resultParam        *paramx.FlowContext
 	)
 	flowCtx := paramx.NewFlowContext(ruleNode.Id, id.NewUUID(), payload.InputParams)
 
@@ -519,6 +520,7 @@ func (e *MQExecutor) testNodeForCondSwitch(ctx context.Context, payload *TestNod
 		EndFunc: func(_ context.Context, relationType string, param *paramx.FlowContext, err error) {
 			relationTypeString = relationType
 			execErr = err
+			resultParam = param
 		},
 	}
 
@@ -549,9 +551,16 @@ func (e *MQExecutor) testNodeForCondSwitch(ctx context.Context, payload *TestNod
 	if execErr != nil {
 		return nil, execErr
 	}
+	// 节点配置了返回值定义时返回计算出的返回值；未配置时沿用路由结果
+	var response any = relationTypeString
+	if resultParam != nil {
+		if resp, ok := resultParam.GetStepResponse(paramx.StepId(ruleNode.Id)); ok && resp != nil {
+			response = resp
+		}
+	}
 	return &TestNodeResultData{
 		Arguments:    payload.InputParams,
-		Response:     relationTypeString,
+		Response:     response,
 		RelationType: relationTypeString,
 		TraceID:      metaData.TraceId,
 		DurationMs:   execMs,

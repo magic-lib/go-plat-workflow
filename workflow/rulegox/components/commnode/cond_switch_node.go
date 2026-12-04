@@ -104,13 +104,15 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 
 	condStr := x.switchCondition
 	if condStr == "" {
-		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParams, nil, nil, nil)
-		if cliErr == nil && x.nodeLogCli == nil {
-			x.nodeLogCli = nodeCli
-		}
+		var nodeResp map[string]any
 		if argErr == nil {
 			allParams.SetStepArguments(currNodeId, nodeParams)
+			nodeResp = x.applyNodeResponses(allParams, currNodeId)
 			msg.SetData(conv.String(allParams))
+		}
+		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParams, nodeParams, nodeResp, nil)
+		if cliErr == nil && x.nodeLogCli == nil {
+			x.nodeLogCli = nodeCli
 		}
 		ctx.TellNext(msg) //结束流程了
 		return
@@ -124,6 +126,8 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		return
 	}
 	allParams.SetStepArguments(currNodeId, nodeParams)
+	// 返回值在路由判断之前算好，路由条件里可以用 [responses.<返回值键>] 引用
+	x.applyNodeResponses(allParams, currNodeId)
 	stepDataMap, _ := allParams.StepMaps(currNodeId)
 
 	relationType, conResult, err := routeByCondition(x.ruleObj, condStr, stepDataMap)
@@ -146,6 +150,19 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	msg.SetData(conv.String(allParams))
 
 	ctx.TellNext(msg, relationType)
+}
+
+// applyNodeResponses 按节点的返回值定义（Configuration.responses）求值并写入本节点的返回值：
+// 求值上下文是本节点的 step 数据（arguments 为本节点参数），formula 类型按公式计算，与 Activity 节点一致。
+// 未配置返回值定义时不写入，返回 nil。
+func (x *CondSwitchNode) applyNodeResponses(allParams *paramx.FlowContext, currNodeId paramx.StepId) map[string]any {
+	if x.Configuration == nil || len(x.Configuration.Responses) == 0 {
+		return nil
+	}
+	stepDataMap, _ := allParams.StepMaps(currNodeId)
+	resp := replaceBindConfig(x.ruleObj, stepDataMap, x.Configuration.Responses)
+	allParams.SetStepResponse(currNodeId, resp)
+	return resp
 }
 
 // applyInputDefaults 处理本链定义的参数，与参数输入节点的语义一致：
