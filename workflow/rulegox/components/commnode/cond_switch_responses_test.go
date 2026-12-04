@@ -71,7 +71,8 @@ func runCondSwitchResp(t *testing.T, switchCondition string, input map[string]an
 	_ = conv.Unmarshal(data, out)
 	resp, ok := out.GetStepResponse("N000103__c")
 	if !ok {
-		t.Fatalf("step missing: relation=%s data=%s", relation, data)
+		// 走 Failure 时消息体不带本节点 step，只返回路由结果
+		return relation, nil
 	}
 	respMap := make(map[string]any)
 	_ = conv.Unmarshal(conv.String(resp), &respMap)
@@ -93,5 +94,19 @@ func TestCondSwitchNode_ResponsesUsedByCondition(t *testing.T) {
 	relation, _ = runCondSwitchResp(t, "[responses.double] > 40", map[string]any{"a": 1})
 	if relation != "False" {
 		t.Fatalf("condition on responses: relation=%s", relation)
+	}
+}
+
+func TestCondSwitchNode_NoConditionGoesSuccess(t *testing.T) {
+	relation, _ := runCondSwitchResp(t, "", map[string]any{"a": 21})
+	if relation != types.Success {
+		t.Fatalf("no condition should route Success, got relation=%s", relation)
+	}
+}
+
+func TestCondSwitchNode_ConditionErrorGoesFailure(t *testing.T) {
+	relation, _ := runCondSwitchResp(t, "[arguments.a] >> > (", map[string]any{"a": 21})
+	if relation != types.Failure {
+		t.Fatalf("condition error should route Failure, got relation=%s", relation)
 	}
 }

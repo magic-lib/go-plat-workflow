@@ -102,21 +102,7 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		nodeParams = x.applyInputDefaults(allParams, nodeParams)
 	}
 
-	condStr := x.switchCondition
-	if condStr == "" {
-		var nodeResp map[string]any
-		if argErr == nil {
-			allParams.SetStepArguments(currNodeId, nodeParams)
-			nodeResp = x.applyNodeResponses(allParams, currNodeId)
-			msg.SetData(conv.String(allParams))
-		}
-		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParams, nodeParams, nodeResp, nil)
-		if cliErr == nil && x.nodeLogCli == nil {
-			x.nodeLogCli = nodeCli
-		}
-		ctx.TellNext(msg) //结束流程了
-		return
-	}
+	// 参数解析失败：与 Activity 节点一致，走 Failure 分支
 	if argErr != nil {
 		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "fail", "error", types.Failure, allParams, nil, nil, argErr)
 		if cliErr == nil && x.nodeLogCli == nil {
@@ -127,7 +113,19 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	}
 	allParams.SetStepArguments(currNodeId, nodeParams)
 	// 返回值在路由判断之前算好，路由条件里可以用 [responses.<返回值键>] 引用
-	x.applyNodeResponses(allParams, currNodeId)
+	nodeResp := x.applyNodeResponses(allParams, currNodeId)
+
+	condStr := x.switchCondition
+	if condStr == "" {
+		// 未配置路由条件：与 Activity 节点一致，默认走 Success 分支
+		msg.SetData(conv.String(allParams))
+		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParams, nodeParams, nodeResp, nil)
+		if cliErr == nil && x.nodeLogCli == nil {
+			x.nodeLogCli = nodeCli
+		}
+		ctx.TellSuccess(msg)
+		return
+	}
 	stepDataMap, _ := allParams.StepMaps(currNodeId)
 
 	relationType, conResult, err := routeByCondition(x.ruleObj, condStr, stepDataMap)
