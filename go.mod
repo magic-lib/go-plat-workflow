@@ -8,7 +8,7 @@ require (
 	github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202181906-908852104b4a
 	github.com/magic-lib/go-plat-retry v1.20261016.1
 	github.com/magic-lib/go-plat-startupcfg v1.20260210.2-0.20261017135711-8445ab97b410
-	github.com/magic-lib/go-plat-utils v1.20261102.2-0.20261119094635-be57ae120f21
+	github.com/magic-lib/go-plat-utils v1.20261102.2-0.20261204184209-cc7bfadb74f9
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/redis/go-redis/v9 v9.22.0
 	github.com/rs/zerolog v1.35.1
