@@ -74,3 +74,52 @@ func TestNilReturnPlaceholder(t *testing.T) {
 		})
 	}
 }
+
+// 返回值 key 支持 "." 嵌套路径：顶层同名字段为零值时，按路径从嵌套对象取值并按类型转换、重命名输出；
+// 完整 key 本身存在时优先取完整 key；路径不存在时按类型补零值。
+func TestExecActivityResponse_NestedKeyPath(t *testing.T) {
+	w := &MQWorker{}
+	resp := map[string]any{
+		"group_code": "",
+		"member_id":  0,
+		"group_info": map[string]any{"group_code": "PMEC"},
+		"member":     map[string]any{"member_id": 4396893},
+		"a.b":        "flat",
+		"a":          map[string]any{"b": "nested"},
+		"is_member":  false,
+	}
+	rvs := []*config.ReturnValue{
+		{Name: "group_code", Key: "group_info.group_code", Type: "string"},
+		{Name: "member_id", Key: "member.member_id", Type: "int64"},
+		{Name: "flat_first", Key: "a.b", Type: "string"},
+		{Name: "missing", Key: "group_info.not_exist", Type: "string"},
+		{Name: "not_object", Key: "is_member.x", Type: "int64"},
+		{Name: "is_member", Key: "is_member", Type: "bool"},
+	}
+	data, err := w.execActivityResponse("ns/act", resp, nil, rvs, "trace", false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	m, ok := data.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map, got %T(%v)", data, data)
+	}
+	if m["group_code"] != "PMEC" {
+		t.Errorf("group_code want PMEC, got %#v", m["group_code"])
+	}
+	if v := reflect.ValueOf(m["member_id"]); !v.IsValid() || v.Convert(reflect.TypeOf(int64(0))).Int() != 4396893 {
+		t.Errorf("member_id want 4396893, got %#v", m["member_id"])
+	}
+	if m["flat_first"] != "flat" {
+		t.Errorf("flat_first want flat, got %#v", m["flat_first"])
+	}
+	if m["missing"] != "" {
+		t.Errorf("missing want empty string, got %#v", m["missing"])
+	}
+	if v := reflect.ValueOf(m["not_object"]); !v.IsValid() || v.Convert(reflect.TypeOf(int64(0))).Int() != 0 {
+		t.Errorf("not_object want 0, got %#v", m["not_object"])
+	}
+	if m["is_member"] != false {
+		t.Errorf("is_member want false, got %#v", m["is_member"])
+	}
+}
