@@ -7379,10 +7379,18 @@ function renderOrchNodeListPage() {
   }).join('');
 
   if (pager) {
+    const atFirst = _orchNodeListPage <= 1;
+    const atLast = _orchNodeListPage >= totalPages;
     pager.innerHTML = `
-      <button class="btn btn-sm btn-outline" type="button" ${_orchNodeListPage<=1?'disabled':''} onclick="orchNodeListGoPage(${_orchNodeListPage-1})">上一页</button>
+      <span class="orch-pager-group">
+        <button class="btn btn-sm btn-outline" type="button" ${atFirst?'disabled':''} onclick="orchNodeListGoPage(1)">首页</button>
+        <button class="btn btn-sm btn-outline" type="button" ${atFirst?'disabled':''} onclick="orchNodeListGoPage(${_orchNodeListPage-1})">上一页</button>
+      </span>
       <span class="orch-pager-info">第 ${_orchNodeListPage}/${totalPages} 页 · 共 ${total} 个</span>
-      <button class="btn btn-sm btn-outline" type="button" ${_orchNodeListPage>=totalPages?'disabled':''} onclick="orchNodeListGoPage(${_orchNodeListPage+1})">下一页</button>`;
+      <span class="orch-pager-group">
+        <button class="btn btn-sm btn-outline" type="button" ${atLast?'disabled':''} onclick="orchNodeListGoPage(${_orchNodeListPage+1})">下一页</button>
+        <button class="btn btn-sm btn-outline" type="button" ${atLast?'disabled':''} onclick="orchNodeListGoPage(${totalPages})">尾页</button>
+      </span>`;
   }
 }
 
