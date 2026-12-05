@@ -1414,9 +1414,14 @@ const NODE_TYPE_HIDDEN_FIELD_IDS = {
   'custom/ParamInput': NODE_COMMON_HIDDEN_FIELD_IDS.concat(['node-params-group', 'node-outputs-group', 'node-description-group']),
 };
 const NODE_TOGGLEABLE_FIELD_IDS = NODE_TYPE_HIDDEN_FIELD_IDS['custom/ParamInput'];
+// 所有节点类型的新增/编辑页都暂时隐藏的字段：分类、版本与状态、Configuration、执行条件（enable_condition）、Additional Info。
+// 只隐藏界面，已有值保存时原样保留；以后需要时从这里去掉对应 id 即可重新显示。
+const NODE_ALWAYS_HIDDEN_FIELD_IDS = [
+  'node-category-group', 'node-version-row', 'node-configuration-group', 'node-condition-section', 'node-additional-info-group',
+];
 
 function toggleNodeTypeHiddenFields(type) {
-  const hidden = NODE_TYPE_HIDDEN_FIELD_IDS[type] || [];
+  const hidden = (NODE_TYPE_HIDDEN_FIELD_IDS[type] || []).concat(NODE_ALWAYS_HIDDEN_FIELD_IDS);
   NODE_TOGGLEABLE_FIELD_IDS.forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = hidden.includes(id) ? 'none' : '';
@@ -2471,6 +2476,8 @@ async function saveNode() {
   };
   // 状态字段被隐藏的节点类型一律保存为启用
   if ((NODE_TYPE_HIDDEN_FIELD_IDS[body.type] || []).includes('node-version-row')) body.status = 1;
+  // 状态字段对所有类型隐藏时：新增节点无法选择状态，保存为启用；编辑保持节点原状态
+  else if (!isEdit && NODE_ALWAYS_HIDDEN_FIELD_IDS.includes('node-version-row')) body.status = 1;
   // Parse JSON fields
   try {
     body.configuration = JSON.parse(document.getElementById('node-configuration').value || '{}');
