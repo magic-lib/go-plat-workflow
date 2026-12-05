@@ -180,15 +180,27 @@
     return all;
   }
 
+  // 日志时间（毫秒）：优先 created_at，解析不了时用秒级 timestamp
+  function logTimeMs(r) {
+    const ms = Date.parse(r.created_at || '');
+    return isNaN(ms) ? (Number(r.timestamp) || 0) * 1000 : ms;
+  }
+
   // 去掉汇总行，按执行时间正序
   function sortTraceLogs(all) {
     all = (all || []).filter(r => r && r.node_id && r.level !== 'flow_total');
-    const t = r => {
-      const ms = Date.parse(r.created_at || '');
-      return isNaN(ms) ? (Number(r.timestamp) || 0) * 1000 : ms;
-    };
-    all.sort((a, b) => (t(a) - t(b)) || ((a.id || 0) - (b.id || 0)));
+    all.sort((a, b) => (logTimeMs(a) - logTimeMs(b)) || ((a.id || 0) - (b.id || 0)));
     return all;
+  }
+
+  // 流程执行时间：该 traceId 第一个节点日志的时间（logs 已按时间正序），格式 yyyy-MM-dd HH:mm:ss，取不到返回空串
+  function traceStartText(logs) {
+    const ms = logs && logs.length ? logTimeMs(logs[0]) : 0;
+    if (!ms) return '';
+    const d = new Date(ms);
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
   // 整条执行总耗时（毫秒），算不出返回 -1（与 flow_image.go 的 flowTraceTotalMs 口径一致）：
@@ -463,7 +475,7 @@
     window.addEventListener('mouseup', () => { drag = null; stage.classList.remove('panning'); });
   }
 
-  function renderInfo(chain, trace, logsCount, totalMs) {
+  function renderInfo(chain, trace, logsCount, totalMs, startText) {
     const parts = ['<b>' + esc(chain.name || chain.chain_id) + '</b>', esc(chain.chain_id)];
     if (traceId) {
       parts.push('traceId: ' + esc(traceId));
@@ -472,8 +484,9 @@
       else if (!trace.steps.length) parts.push('<span class="err">查到日志，但节点都不在当前图中</span>');
       else {
         const errCount = Object.values(trace.nodes).filter(n => n.error).length;
+        const startPart = startText ? '，执行时间 ' + esc(startText) : '';
         const totalText = totalMs >= 0 ? '，总耗时 ' + fmtMs(totalMs) : '';
-        parts.push('执行 ' + trace.steps.length + ' 步' + totalText + (errCount ? '，<span class="err">' + errCount + ' 个节点报错</span>' : ''));
+        parts.push('执行 ' + trace.steps.length + ' 步' + startPart + totalText + (errCount ? '，<span class="err">' + errCount + ' 个节点报错</span>' : ''));
       }
     }
     const info = $('fv-info');
@@ -546,7 +559,7 @@
       fitScale();
       showMsg('');
       applyTraceHighlight(trace);
-      renderInfo(chain, trace, logs.length, traceTotalMs(rawLogs, trace));
+      renderInfo(chain, trace, logs.length, traceTotalMs(rawLogs, trace), traceStartText(logs));
       showImageLink();
     } catch (e) {
       if (e.share) {
