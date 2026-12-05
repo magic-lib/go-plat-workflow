@@ -335,6 +335,7 @@ body.orch-left-collapsed .orch-left-rail { display: flex; flex-direction: column
 .orch-pager .btn { font-size: .75rem; padding: 4px 12px; }
 .orch-pager .btn:disabled { opacity: .45; cursor: not-allowed; }
 .orch-pager-info { font-size: .72rem; color: var(--text-muted); white-space: nowrap; }
+.orch-pager-group { display: flex; gap: 4px; }
 /* 编排页 root/sub 模式内容区分：默认隐藏，由 setOrchTarget 控制显隐 */
 .root-only, .sub-only { display: none; }
 /* 流程图只读预览模式：隐藏左侧编辑面板，Live Preview 全宽展示 */
