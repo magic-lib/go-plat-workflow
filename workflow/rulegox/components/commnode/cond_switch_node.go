@@ -102,19 +102,7 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		nodeParams = x.applyInputDefaults(allParams, nodeParams)
 	}
 
-	condStr := x.switchCondition
-	if condStr == "" {
-		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParams, nil, nil, nil)
-		if cliErr == nil && x.nodeLogCli == nil {
-			x.nodeLogCli = nodeCli
-		}
-		if argErr == nil {
-			allParams.SetStepArguments(currNodeId, nodeParams)
-			msg.SetData(conv.String(allParams))
-		}
-		ctx.TellNext(msg) //结束流程了
-		return
-	}
+	// 参数解析失败：与 Activity 节点一致，走 Failure 分支
 	if argErr != nil {
 		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "fail", "error", types.Failure, allParams, nil, nil, argErr)
 		if cliErr == nil && x.nodeLogCli == nil {
@@ -124,6 +112,20 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		return
 	}
 	allParams.SetStepArguments(currNodeId, nodeParams)
+	// 返回值在路由判断之前算好，路由条件里可以用 [responses.<返回值键>] 引用
+	nodeResp := x.applyNodeResponses(allParams, currNodeId)
+
+	condStr := x.switchCondition
+	if condStr == "" {
+		// 未配置路由条件：与 Activity 节点一致，默认走 Success 分支
+		msg.SetData(conv.String(allParams))
+		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParams, nodeParams, nodeResp, nil)
+		if cliErr == nil && x.nodeLogCli == nil {
+			x.nodeLogCli = nodeCli
+		}
+		ctx.TellSuccess(msg)
+		return
+	}
 	stepDataMap, _ := allParams.StepMaps(currNodeId)
 
 	relationType, conResult, err := routeByCondition(x.ruleObj, condStr, stepDataMap)
@@ -146,6 +148,19 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	msg.SetData(conv.String(allParams))
 
 	ctx.TellNext(msg, relationType)
+}
+
+// applyNodeResponses 按节点的返回值定义（Configuration.responses）求值并写入本节点的返回值：
+// 求值上下文是本节点的 step 数据（arguments 为本节点参数），formula 类型按公式计算，与 Activity 节点一致。
+// 未配置返回值定义时不写入，返回 nil。
+func (x *CondSwitchNode) applyNodeResponses(allParams *paramx.FlowContext, currNodeId paramx.StepId) map[string]any {
+	if x.Configuration == nil || len(x.Configuration.Responses) == 0 {
+		return nil
+	}
+	stepDataMap, _ := allParams.StepMaps(currNodeId)
+	resp := replaceBindConfig(x.ruleObj, stepDataMap, x.Configuration.Responses)
+	allParams.SetStepResponse(currNodeId, resp)
+	return resp
 }
 
 // applyInputDefaults 处理本链定义的参数，与参数输入节点的语义一致：
