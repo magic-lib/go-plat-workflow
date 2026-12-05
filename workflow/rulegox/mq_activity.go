@@ -511,7 +511,7 @@ func (w *MQWorker) execActivityResponse(actKey string, respData any, respConfig 
 		// 字段转换
 		lo.ForEach(returnValues, func(returnValue *config.ReturnValue, index int) {
 			var oneValue any
-			if one, ok := argMap[returnValue.Key]; ok {
+			if one, ok := lookupReturnPath(argMap, returnValue.Key); ok {
 				oneValue = one
 				if returnValue.Type != "" {
 					one2, ok2 := conv.ConvertForTypeString(returnValue.Type, one)
@@ -557,6 +557,28 @@ func (w *MQWorker) execActivityResponse(actKey string, respData any, respConfig 
 		}
 		return newData, nil
 	}
+}
+
+// lookupReturnPath 按返回值 key 在活动返回对象中取值：先按完整 key 取（兼容 key 本身就含 "." 的平铺写法），
+// 取不到再按 "." 分隔逐层向下查找嵌套对象，如 group_info.group_code、member.member_id。
+func lookupReturnPath(m map[string]any, path string) (any, bool) {
+	if v, ok := m[path]; ok {
+		return v, true
+	}
+	if !strings.Contains(path, ".") {
+		return nil, false
+	}
+	var cur any = m
+	for _, part := range strings.Split(path, ".") {
+		next, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = next[part]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
 }
 
 // nilReturnPlaceholder 允许返回 nil 时的替代值：
