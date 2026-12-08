@@ -123,7 +123,8 @@ func (ws *WebServer) projectSecretKeys(ctx context.Context, project string) ([]s
 }
 
 // handleCreateFlowShare 生成 /flow-view 只读分享链接：仅 admin 与该项目的 editor（管理）可生成，viewer（只读）只能查看不能分享。
-// 请求体：{ chain_id, trace_id, bind_trace, expire_hours }，expire_hours 默认与最大均为 2160（90 天）。
+// 请求体：{ chain_id, sub_chain_id, trace_id, bind_trace, expire_hours }，expire_hours 默认与最大均为 2160（90 天）。
+// sub_chain_id 可选：只拼进返回的链接地址（打开后画该子链的节点图），token 仍按根链签发，须是该根链用到的子链。
 // 默认按根链分享：trace_id 只拼进返回的链接地址方便直接打开，不写进 token，换成该根链下其它 trace_id 同样可看；
 // bind_trace=true 时把 trace_id 绑进 token，只能看这一次执行。
 func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +145,7 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 	}
 	var req struct {
 		ChainID     string `json:"chain_id"`
+		SubChainID  string `json:"sub_chain_id"`
 		TraceID     string `json:"trace_id"`
 		BindTrace   bool   `json:"bind_trace"`
 		ExpireHours int    `json:"expire_hours"`
@@ -153,6 +155,7 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	req.ChainID = strings.TrimSpace(req.ChainID)
+	req.SubChainID = strings.TrimSpace(req.SubChainID)
 	req.TraceID = strings.TrimSpace(req.TraceID)
 	if req.ChainID == "" {
 		writeError(w, http.StatusBadRequest, "chain_id is required")
@@ -166,13 +169,28 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("有效期最长 %d 小时", int(flowShareMaxTTL.Hours())))
 		return
 	}
-	if _, err := ws.svc.GetRootChain(r.Context(), project, req.ChainID); err != nil {
+	rootChain, err := ws.svc.GetRootChain(r.Context(), project, req.ChainID)
+	if err != nil {
 		if errors.Is(err, workflow.ErrRootChainNotFound) {
 			writeError(w, http.StatusNotFound, "root chain not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.SubChainID != "" {
+		_, err := findFlowShareSubChain(r.Context(), rootChain.SubChainIDs, req.SubChainID,
+			func(ctx context.Context, id string) (*workflow.SubChainDef, error) {
+				return ws.svc.GetSubChain(ctx, project, id)
+			})
+		if err != nil {
+			if errors.Is(err, workflow.ErrSubChainNotFound) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("子链 %s 不在根链 %s 下", req.SubChainID, req.ChainID))
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	secrets, err := ws.projectSecretKeys(r.Context(), project)
 	if err != nil {
@@ -200,6 +218,9 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 	q := url.Values{}
 	q.Set("project", project)
 	q.Set("chain_id", req.ChainID)
+	if req.SubChainID != "" {
+		q.Set("sub_chain_id", req.SubChainID)
+	}
 	if req.TraceID != "" {
 		q.Set("trace_id", req.TraceID)
 	}
@@ -208,7 +229,7 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 	if u := ws.currentUserSafe(r); u != nil {
 		username = u.Username
 	}
-	log.Info().Str("project", project).Str("chain_id", req.ChainID).Str("trace_id", req.TraceID).
+	log.Info().Str("project", project).Str("chain_id", req.ChainID).Str("sub_chain_id", req.SubChainID).Str("trace_id", req.TraceID).
 		Bool("bind_trace", req.BindTrace).Str("user", username).Time("expires_at", expiresAt).Msg("flow-view share link created")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":      token,
@@ -311,12 +332,62 @@ func resolveFlowShareTraceID(p flowSharePayload, queryTraceID string) (string, e
 	return t, nil
 }
 
+// flowShareMaxSubChainDepth 查找子链是否属于根链时最多向下展开的嵌套层数，防止子链互相引用时无限查找。
+const flowShareMaxSubChainDepth = 10
+
+// findFlowShareSubChain 从根链引用的子链（rootSubChainIDs，逗号分隔）开始逐层展开嵌套子链，
+// 找到 target 时返回它的定义；target 不在该根链下（含嵌套）时返回 workflow.ErrSubChainNotFound。
+// 按根链分享的 token 只允许看该根链用到的子链，避免凭一个根链的链接看到项目里其它子链。
+func findFlowShareSubChain(ctx context.Context, rootSubChainIDs, target string,
+	get func(ctx context.Context, chainID string) (*workflow.SubChainDef, error)) (*workflow.SubChainDef, error) {
+	visited := map[string]bool{}
+	level := splitCommaIDs(rootSubChainIDs)
+	for depth := 0; depth < flowShareMaxSubChainDepth && len(level) > 0; depth++ {
+		var next []string
+		for _, id := range level {
+			if visited[id] {
+				continue
+			}
+			visited[id] = true
+			def, err := get(ctx, id)
+			if err != nil {
+				if errors.Is(err, workflow.ErrSubChainNotFound) {
+					continue
+				}
+				return nil, fmt.Errorf("get sub chain %s: %w", id, err)
+			}
+			if def == nil {
+				continue
+			}
+			if id == target {
+				return def, nil
+			}
+			next = append(next, splitCommaIDs(def.SubChainIDs)...)
+		}
+		level = next
+	}
+	return nil, workflow.ErrSubChainNotFound
+}
+
+// splitCommaIDs 拆分逗号分隔的 ID 列表，去掉空白与空项。
+func splitCommaIDs(s string) []string {
+	var out []string
+	for _, id := range strings.Split(s, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // flowShareData 凭分享 token 取到的画图数据：分享取数接口直接返回 JSON，图片接口据此生成流程图。
 type flowShareData struct {
 	Project string
 	TraceID string
 	// TraceBound 为 true 表示链接只能看绑定的这一次执行，地址里改 trace_id 不生效
 	TraceBound bool
+	// SubChainID 非空表示画的是根链下的这条子链（Chain 为子链结构，Logs 只含该子链里节点的执行记录）
+	SubChainID string
 	Chain      flowShareChain
 	Nodes      []flowShareNode
 	Logs       []flowShareLog
@@ -353,10 +424,45 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 		}
 		return nil, http.StatusInternalServerError, err
 	}
+	view := flowShareChain{
+		ChainID:             chain.ChainID,
+		Name:                chain.Name,
+		NodeIDs:             chain.NodeIDs,
+		SubChainIDs:         chain.SubChainIDs,
+		ConnectionsData:     chain.ConnectionsData,
+		NodeNameOverrides:   chain.NodeNameOverrides,
+		NodeSwitchOverrides: chain.NodeSwitchOverrides,
+		DSLJSON:             slimFlowDSL(chain.DSLJSON),
+	}
+
+	// 带 sub_chain_id 时改画该子链的节点图，执行记录也只取该子链里节点的；子链必须是这个根链用到的（含嵌套）
+	subChainID := strings.TrimSpace(r.URL.Query().Get("sub_chain_id"))
+	if subChainID != "" {
+		sub, err := findFlowShareSubChain(r.Context(), chain.SubChainIDs, subChainID,
+			func(ctx context.Context, id string) (*workflow.SubChainDef, error) {
+				return ws.svc.GetSubChain(ctx, p.Project, id)
+			})
+		if err != nil {
+			if errors.Is(err, workflow.ErrSubChainNotFound) {
+				return nil, http.StatusNotFound, fmt.Errorf("子链 %s 不在根链 %s 下", subChainID, chain.ChainID)
+			}
+			return nil, http.StatusInternalServerError, err
+		}
+		view = flowShareChain{
+			ChainID:             sub.ChainID,
+			Name:                sub.Name,
+			NodeIDs:             sub.NodeIDs,
+			SubChainIDs:         sub.SubChainIDs,
+			ConnectionsData:     sub.ConnectionsData,
+			NodeNameOverrides:   sub.NodeNameOverrides,
+			NodeSwitchOverrides: sub.NodeSwitchOverrides,
+			DSLJSON:             slimFlowDSL(sub.DSLJSON),
+		}
+	}
 
 	// 只返回本链引用到的节点定义
 	used := map[string]bool{}
-	for _, id := range strings.Split(chain.NodeIDs, ",") {
+	for _, id := range strings.Split(view.NodeIDs, ",") {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			continue
@@ -386,6 +492,7 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 			list, total, err := ws.svc.ListNodeLogsGlobal(r.Context(), p.Project, &workflow.NodeLogFilter{
 				TraceID:     traceID,
 				RootChainID: p.ChainID,
+				ChainID:     subChainID,
 				Limit:       pageSize,
 				Offset:      offset,
 			})
@@ -421,19 +528,11 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 		Project:    p.Project,
 		TraceID:    traceID,
 		TraceBound: p.TraceID != "",
-		Chain: flowShareChain{
-			ChainID:             chain.ChainID,
-			Name:                chain.Name,
-			NodeIDs:             chain.NodeIDs,
-			SubChainIDs:         chain.SubChainIDs,
-			ConnectionsData:     chain.ConnectionsData,
-			NodeNameOverrides:   chain.NodeNameOverrides,
-			NodeSwitchOverrides: chain.NodeSwitchOverrides,
-			DSLJSON:             slimFlowDSL(chain.DSLJSON),
-		},
-		Nodes:     nodes,
-		Logs:      logs,
-		ExpiresAt: p.ExpiresAt,
+		SubChainID: subChainID,
+		Chain:      view,
+		Nodes:      nodes,
+		Logs:       logs,
+		ExpiresAt:  p.ExpiresAt,
 	}, http.StatusOK, nil
 }
 
@@ -448,10 +547,11 @@ func (ws *WebServer) handleGetFlowShare(w http.ResponseWriter, r *http.Request) 
 		"project":  data.Project,
 		"trace_id": data.TraceID,
 		// trace_bound 为 true 表示链接只能看绑定的这一次执行，地址里改 trace_id 不生效
-		"trace_bound": data.TraceBound,
-		"chain":       data.Chain,
-		"nodes":       data.Nodes,
-		"logs":        data.Logs,
-		"expires_at":  time.Unix(data.ExpiresAt, 0).Format(time.RFC3339),
+		"trace_bound":  data.TraceBound,
+		"sub_chain_id": data.SubChainID,
+		"chain":        data.Chain,
+		"nodes":        data.Nodes,
+		"logs":         data.Logs,
+		"expires_at":   time.Unix(data.ExpiresAt, 0).Format(time.RFC3339),
 	})
 }

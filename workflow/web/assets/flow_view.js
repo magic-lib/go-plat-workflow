@@ -1,5 +1,6 @@
-// 流程执行路径查看页（/flow-view）：只渲染根链流程图，并按 trace_id 高亮执行路径。
+// 流程执行路径查看页（/flow-view）：渲染根链流程图，并按 trace_id 高亮执行路径。
 // 用法：/flow-view?project=yangloan&chain_id=R000012&trace_id=xxx
+// 带 sub_chain_id 时改画该子链的节点图，执行路径只看该子链里节点的日志：/flow-view?project=xx&chain_id=R000012&sub_chain_id=S000003&trace_id=xxx
 // 免登录嵌入：在编排页生成分享链接，地址里带 share=<只读分享 token>，此时只走 /api/flow-view/shared 一个接口。
 // 按根链分享的 token 不绑 trace，地址里的 trace_id 可换成该根链下任意一次执行；早期按单次执行分享的 token 仍只看绑定的那条。
 // 独立轻量实现，不依赖 common.js；节点配色、标签、路径高亮规则与编排页 Live Preview 保持一致。
@@ -9,6 +10,7 @@
   const params = new URLSearchParams(location.search);
   const project = (params.get('project') || '').trim();
   const chainId = (params.get('chain_id') || '').trim();
+  const subChainId = (params.get('sub_chain_id') || '').trim();
   let traceId = (params.get('trace_id') || '').trim();
   const shareToken = (params.get('share') || '').trim();
 
@@ -171,7 +173,9 @@
     const pageSize = 200;
     let all = [];
     for (let page = 1; page <= 5; page++) {
-      const q = new URLSearchParams({ trace_id: traceId, root_chain_id: chainId, page: String(page), page_size: String(pageSize) });
+      const q = new URLSearchParams({ trace_id: traceId, page: String(page), page_size: String(pageSize) });
+      if (chainId) q.set('root_chain_id', chainId);
+      if (subChainId) q.set('chain_id', subChainId);
       const resp = await api('/api/node-logs?' + q.toString());
       const list = (resp && resp.list) || [];
       all = all.concat(list);
@@ -480,7 +484,7 @@
     if (traceId) {
       parts.push('traceId: ' + esc(traceId));
       if (!trace) parts.push('执行路径查询中…');
-      else if (!logsCount) parts.push('<span class="err">该 traceId 在当前根链下没有节点日志</span>');
+      else if (!logsCount) parts.push('<span class="err">该 traceId 在当前' + (subChainId ? '子链' : '根链') + '下没有节点日志</span>');
       else if (!trace.steps.length) parts.push('<span class="err">查到日志，但节点都不在当前图中</span>');
       else {
         const errCount = Object.values(trace.nodes).filter(n => n.error).length;
@@ -499,6 +503,7 @@
     if (shareToken) {
       const q = new URLSearchParams({ share: shareToken });
       if (traceId) q.set('trace_id', traceId);
+      if (subChainId) q.set('sub_chain_id', subChainId);
       const res = await fetch('/api/flow-view/shared?' + q.toString(), { credentials: 'omit' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
@@ -513,7 +518,7 @@
       return { chain: data.chain, nodeDefs: data.nodes || [], logsPromise: Promise.resolve(data.logs || []) };
     }
     const [chain, nodeDefs] = await Promise.all([
-      api('/api/root-chains/' + encodeURIComponent(chainId)),
+      subChainId ? api('/api/sub-chains/' + encodeURIComponent(subChainId)) : api('/api/root-chains/' + encodeURIComponent(chainId)),
       api('/api/nodes'),
     ]);
     return { chain: chain, nodeDefs: nodeDefs, logsPromise: null };
@@ -525,12 +530,13 @@
     if (!btn || !shareToken) return;
     const q = new URLSearchParams({ share: shareToken });
     if (traceId) q.set('trace_id', traceId);
+    if (subChainId) q.set('sub_chain_id', subChainId);
     btn.href = '/api/flow-view/image?' + q.toString();
     btn.style.display = '';
   }
 
   async function main() {
-    if (!shareToken && (!project || !chainId)) {
+    if (!shareToken && (!project || (!chainId && !subChainId))) {
       showMsg('缺少参数：请在地址中带上 project 和 chain_id，例如 /flow-view?project=xxx&chain_id=R000001&trace_id=xxx');
       return;
     }
@@ -542,7 +548,7 @@
     try {
       const data = await loadData();
       const chain = data.chain;
-      if (!chain) { showMsg('未找到根链：' + esc(chainId)); return; }
+      if (!chain) { showMsg(subChainId ? '未找到子链：' + esc(subChainId) : '未找到根链：' + esc(chainId)); return; }
       // 先取执行记录算出路径，再画图：耗时要写进节点标签
       const rawLogs = await (data.logsPromise || (traceId ? fetchTraceLogs() : Promise.resolve([])));
       const logs = sortTraceLogs(rawLogs);

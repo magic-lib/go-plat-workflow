@@ -1,11 +1,15 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/magic-lib/go-plat-workflow/workflow"
 )
 
 func TestFlowShareTokenRoundTrip(t *testing.T) {
@@ -141,5 +145,42 @@ func TestCreateFlowShareRequiresEditor(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "只读权限不能生成分享链接") {
 		t.Fatalf("unexpected body: %s", rec.Body.String())
+	}
+}
+
+func TestFindFlowShareSubChain(t *testing.T) {
+	defs := map[string]*workflow.SubChainDef{
+		"S1": {ChainID: "S1", SubChainIDs: "S2"},
+		"S2": {ChainID: "S2", SubChainIDs: "S1, S3"},
+		"S3": {ChainID: "S3"},
+		"S9": {ChainID: "S9"},
+	}
+	get := func(_ context.Context, id string) (*workflow.SubChainDef, error) {
+		if d, ok := defs[id]; ok {
+			return d, nil
+		}
+		return nil, workflow.ErrSubChainNotFound
+	}
+	ctx := context.Background()
+
+	// 直接引用与嵌套引用都能找到；子链互相引用不会死循环
+	for _, id := range []string{"S1", "S2", "S3"} {
+		def, err := findFlowShareSubChain(ctx, " S1 ,SX", id, get)
+		if err != nil || def == nil || def.ChainID != id {
+			t.Fatalf("find %s: def=%v err=%v", id, def, err)
+		}
+	}
+	// 项目里存在但不属于该根链的子链不可见
+	if _, err := findFlowShareSubChain(ctx, "S1", "S9", get); !errors.Is(err, workflow.ErrSubChainNotFound) {
+		t.Fatalf("S9 should be not found, got %v", err)
+	}
+	if _, err := findFlowShareSubChain(ctx, "", "S1", get); !errors.Is(err, workflow.ErrSubChainNotFound) {
+		t.Fatalf("empty root should be not found, got %v", err)
+	}
+	// 查询出错时返回错误，不当作找不到
+	boom := errors.New("db down")
+	_, err := findFlowShareSubChain(ctx, "S1", "S1", func(context.Context, string) (*workflow.SubChainDef, error) { return nil, boom })
+	if !errors.Is(err, boom) {
+		t.Fatalf("want wrapped db error, got %v", err)
 	}
 }

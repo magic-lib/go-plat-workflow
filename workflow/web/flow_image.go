@@ -526,7 +526,7 @@ func renderFlowDot(ctx context.Context, src, format string) ([]byte, error) {
 }
 
 // handleFlowShareImage 免登录接口：凭分享 token 生成流程执行路径图片。
-// GET /api/flow-view/image?share=<token>&trace_id=<trace_id>&format=png|svg（format 默认 png）
+// GET /api/flow-view/image?share=<token>&trace_id=<trace_id>&sub_chain_id=<子链ID，可选>&format=png|svg（format 默认 png）
 func (ws *WebServer) handleFlowShareImage(w http.ResponseWriter, r *http.Request) {
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	if format == "" {

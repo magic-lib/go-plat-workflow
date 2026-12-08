@@ -4471,8 +4471,9 @@ async function loadAllLogs() {
     }
     box.innerHTML = data.map(_allLogType === 'activity' ? renderLogItem : renderNodeLogItemWithActs).join('');
     renderAllLogPager(total);
-    // 选了根链且按 trace_id 查到结果时，提供「查看流程图」入口（按本次搜索条件，而非输入框里后来改动的值）
-    if (rootChainId && trace) setAllLogFlowTarget({ chainId: rootChainId, traceId: trace });
+    // 选了根链或子链且按 trace_id 查到结果时，提供「查看流程图」入口（按本次搜索条件，而非输入框里后来改动的值）；
+    // 选了子链时流程图画该子链的节点图
+    if ((rootChainId || chainId) && trace) setAllLogFlowTarget({ chainId: rootChainId, subChainId: chainId, traceId: trace });
   } catch (e) {
     box.innerHTML = '<div class="log-empty">加载日志失败: ' + esc(e.message) + '</div>';
   }
@@ -4486,17 +4487,20 @@ function setAllLogFlowTarget(target) {
   if (btn) btn.style.display = target ? '' : 'none';
 }
 
-// 新页面打开 /flow-view，显示该根链流程图并标出这次 trace 的执行路径。
-//   - 管理员 / 项目管理角色：先生成按根链分享的 token，地址带 share，复制给未登录的人也能看；
-//   - 只读用户：不能生成分享，地址不带 share，别人打开需要登录。
+// 新页面打开 /flow-view，显示该根链（选了子链时为该子链）的流程图并标出这次 trace 的执行路径。
+//   - 管理员 / 项目管理角色且选了根链：先生成按根链分享的 token，地址带 share，复制给未登录的人也能看；
+//   - 只读用户或只选了子链没选根链：不生成分享，地址不带 share，别人打开需要登录。
 // 生成 token 是异步的，先同步打开空白页再跳转，避免被浏览器当作弹窗拦截。
 async function openAllLogFlowView() {
   const t = _allLogFlowTarget;
   if (!t) return;
   const project = getProject();
-  const q = new URLSearchParams({ project: project, chain_id: t.chainId, trace_id: t.traceId });
+  const q = new URLSearchParams({ project: project });
+  if (t.chainId) q.set('chain_id', t.chainId);
+  if (t.subChainId) q.set('sub_chain_id', t.subChainId);
+  q.set('trace_id', t.traceId);
   const loginUrl = '/flow-view?' + q.toString();
-  if (!document.body.classList.contains('is-project-editor')) {
+  if (!t.chainId || !document.body.classList.contains('is-project-editor')) {
     window.open(loginUrl, '_blank', 'noopener');
     return;
   }
@@ -4506,7 +4510,7 @@ async function openAllLogFlowView() {
   try {
     const res = await api('/api/flow-view/share', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chain_id: t.chainId, trace_id: t.traceId }),
+      body: JSON.stringify({ chain_id: t.chainId, sub_chain_id: t.subChainId || '', trace_id: t.traceId }),
     });
     if (res && res.url) url = res.url;
   } catch (e) {
