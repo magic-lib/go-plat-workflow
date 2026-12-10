@@ -753,8 +753,7 @@ func NewWfWorkerFromRedisConfigAPI(ctx context.Context, project, env string, dom
 	if resp.Error != nil {
 		return nil, resp.Error
 	}
-	respData := new(httputil.CommResponse)
-	err = conv.Unmarshal(resp.Response, respData)
+	respData, err := parseCommResponse(resp, "get redis config")
 	if err != nil {
 		return nil, err
 	}
@@ -789,6 +788,41 @@ type InvokeRequest struct {
 type InvokeMetadata struct {
 	TraceID string `json:"trace_id"`
 	IsAsync bool   `json:"is_async"`
+}
+
+// parseCommResponse 校验 workflow 平台接口（执行流程、取 Redis 配置）的应答：HTTP 状态码须为 2xx，响应体须是带 code 字段的 JSON。
+// 直接 conv.Unmarshal 到结构体时，空串不报错、缺 code 时停在默认值 0，会被当成成功（如网关返回 502 页面），所以这里逐项校验。
+// apiName 用于错误信息，标明是哪个接口。
+func parseCommResponse(resp *curl.Response, apiName string) (*httputil.CommResponse, error) {
+	body := strings.TrimSpace(resp.Response)
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("%s http status %d: %s", apiName, resp.StatusCode, truncateForErr(body, 200))
+	}
+	if body == "" {
+		return nil, fmt.Errorf("%s 响应体为空", apiName)
+	}
+	// 先解析到 map：非 JSON 会报错，且能区分 code 字段是否存在（直接解析到结构体时缺 code 与 code=0 分不出来）
+	probe := map[string]any{}
+	if err := conv.Unmarshal(body, &probe); err != nil {
+		return nil, fmt.Errorf("%s 响应解析失败: %w, body: %s", apiName, err, truncateForErr(body, 200))
+	}
+	if _, ok := probe["code"]; !ok {
+		return nil, fmt.Errorf("%s 响应缺少 code 字段: %s", apiName, truncateForErr(body, 200))
+	}
+	respData := new(httputil.CommResponse)
+	if err := conv.Unmarshal(probe, respData); err != nil {
+		return nil, fmt.Errorf("%s 响应解析失败: %w", apiName, err)
+	}
+	return respData, nil
+}
+
+// truncateForErr 截断写进错误信息的响应体，避免整页 HTML 进日志。
+func truncateForErr(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
 }
 
 // InvokeWorkerFlowAPI 直接执行流程
@@ -839,12 +873,11 @@ func InvokeWorkerFlowAPI(ctx context.Context, project, env string, domain string
 	if resp.Error != nil {
 		return nil, resp.Error
 	}
-	respData := new(httputil.CommResponse)
-	err = conv.Unmarshal(resp.Response, respData)
-	respData.Time = costTime
+	respData, err := parseCommResponse(resp, "invoke workflow")
 	if err != nil {
 		return nil, err
 	}
+	respData.Time = costTime
 	if respData.Code != 0 {
 		return nil, fmt.Errorf("%s", respData.Message)
 	}
