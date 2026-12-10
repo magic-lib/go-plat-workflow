@@ -139,19 +139,24 @@ func (s *WorkflowService) ListPublishedActivities(ctx context.Context, project s
 	return out, nil
 }
 
-// buildPublishedRefIndex 构建指定项目下「当前生效发布引用集合」：
-// 仅遍历 is_current=true（当前生产生效）的发布快照 DSL，收集直接引用的节点与 activity，
-// 并对快照中引用的子链做深度遍历（子链内容取快照里嵌入的，未嵌入的旧数据实时读取，同样计入线上内容）。
-//
-// 注意：以「当前生效版本」为准，历史版本（仅回滚候选，未上线）不计入。
-func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project string) (*publishedRefIndex, error) {
-	idx := &publishedRefIndex{
+// newRefIndex 创建空的引用索引。
+func newRefIndex() *publishedRefIndex {
+	return &publishedRefIndex{
 		nodes:          make(map[string]struct{}),
 		activities:     make(map[string]struct{}),
 		nodeChains:     make(map[string]map[string]*workflow.PublishedRootChainRef),
 		activityChains: make(map[string]map[string]*workflow.PublishedRootChainRef),
 		subChainChains: make(map[string]map[string]*workflow.PublishedRootChainRef),
 	}
+}
+
+// buildPublishedRefIndex 构建指定项目下「当前生效发布引用集合」：
+// 仅遍历 is_current=true（当前生产生效）的发布快照 DSL，收集直接引用的节点与 activity，
+// 并对快照中引用的子链做深度遍历（子链内容取快照里嵌入的，未嵌入的旧数据实时读取，同样计入线上内容）。
+//
+// 注意：以「当前生效版本」为准，历史版本（仅回滚候选，未上线）不计入。
+func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project string) (*publishedRefIndex, error) {
+	idx := newRefIndex()
 	releases, err := s.releaseRepo.ListCurrentByProject(ctx, project)
 	if err != nil {
 		return nil, err
@@ -336,6 +341,15 @@ func nodeActivityRefs(cfgJSON json.RawMessage) [][2]string {
 	return out
 }
 
+// nodeDefActivityRefs 返回节点实际调用的 activity（namespace, name）列表。
+// 只有 Activity 类型节点才会调用 activity；其他类型配置里残留的旧 activities 不算引用。
+func nodeDefActivityRefs(n *workflow.NodeDef) [][2]string {
+	if n == nil || !isActivityNodeType(n.Type) {
+		return nil
+	}
+	return nodeActivityRefs(n.Configuration)
+}
+
 // buildActivityRefNodes 构建「activity → 引用它的 Node 列表」索引。
 // key 为 act_namespace + "\x00" + act_name，与 publishedRefIndex.activities 一致。
 // idx 用于标注每个节点自身是否已发布到根链，从而区分影响面是线上还是草稿。
@@ -353,7 +367,7 @@ func (s *WorkflowService) buildActivityRefNodes(ctx context.Context, project str
 		if n == nil {
 			continue
 		}
-		for _, pair := range nodeActivityRefs(n.Configuration) {
+		for _, pair := range nodeDefActivityRefs(n) {
 			aKey := pair[0] + "\x00" + pair[1]
 			bucket, ok := byActivity[aKey]
 			if !ok {

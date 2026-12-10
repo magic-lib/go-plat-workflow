@@ -901,7 +901,7 @@ function renderNodeTable() {
         <td>${esc(n.namespace || '-')}</td>
         ${nodeParamCountCell(n)}
         ${nodeOutputCountCell(n)}
-        <td class="pubref-count" data-chains="${publishedRefsJsonAttr(n)}" data-empty="${(n.published_root_chains && n.published_root_chains.length) ? '' : '1'}">${publishedRefsCountHtml(n)}</td>
+        <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(n)}" data-empty="${rootChainRefs(n).length ? '' : '1'}">${rootChainRefsCountHtml(n)}</td>
         <td class="subref-count" data-subs="${refSubChainsJsonAttr(n)}" data-empty="${nodeRefSubChains(n).length ? '' : '1'}">${refSubChainsCountHtml(n)}</td>
         <td>
           <div class="actions">
@@ -2865,7 +2865,7 @@ function renderActivityTable(list) {
       <td class="act-ns-name"><div class="code-cell act-ns" title="命名空间：${escAttr(a.act_namespace)}">${escHtml(a.act_namespace)}</div><div class="code-cell" title="活动名称：${escAttr(a.act_name)}">${escHtml(a.act_name)}</div></td>
       <td class="arg-count" data-args="${argJson}" ${argCount ? '' : 'data-empty="1"'}>${argCount || '0'}</td>
       <td class="arg-count output-count" data-outputs="${escAttr(JSON.stringify(outData))}" ${outData.length ? '' : 'data-empty="1"'}>${outData.length}</td>
-      <td class="pubref-count" data-chains="${publishedRefsJsonAttr(a)}" data-empty="${(a.published_root_chains && a.published_root_chains.length) ? '' : '1'}">${publishedRefsCountHtml(a)}</td>
+      <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(a)}" data-empty="${rootChainRefs(a).length ? '' : '1'}">${rootChainRefsCountHtml(a)}</td>
       <td class="noderef-count" data-nodes="${refNodesJsonAttr(a)}" data-empty="${activityRefNodes(a).length ? '' : '1'}">${refNodesCountHtml(a)}</td>
       <td class="act-col-time">${escHtml(a.created_at ? a.created_at.substring(0,10) : '-')}</td>
       <td class="act-col-ops"><div class="actions">
@@ -6309,18 +6309,15 @@ async function loadSubChains() {
 
 // 子链列表单行（i 为 _subChainsForEdit 中的原始下标）
 function subChainRowHtml(c, i) {
-  let dslSize = '-';
-  try { dslSize = (c.dsl_json || '').length + ' chars'; } catch(e){}
   return `
       <tr>
         <td class="code-cell" title="${esc(c.chain_id)}">${esc(c.chain_id)}</td>
         <td>${esc(c.name)}</td>
         <td title="${esc(c.description||'')}">${esc(trunc(c.description, 40))}</td>
         <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
-        <td class="code-cell">${dslSize}</td>
+        <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
         <td class="actions">
-          <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="orchOpenInPage('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
-          <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑 DSL')} onclick="editSubChainByIndex(${i})">${actionIconSvg('code')}</button>
+          <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="if(subChainEditConfirm(window._subChainsForEdit[${i}]))orchOpenInPage('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
           <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeSubChain('${esc(c.chain_id)}')">${actionIconSvg('test')}</button>
           <button class="btn btn-sm btn-danger btn-icon edit-only" ${subChainDeleteBtnAttrs(c)} onclick="deleteSubChain('${esc(c.chain_id)}')">${actionIconSvg('delete')}</button>
         </td>
@@ -6367,7 +6364,28 @@ async function saveSubChain() {
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
 }
 
-function editSubChainByIndex(i) { openSubChainModal(window._subChainsForEdit[i]); }
+// Nodes / SubChains / Activities 列表「Root 引用」列：显示引用该记录的根链总数（已发布 + 草稿，含子链嵌套传递引用），
+// 悬停列出根链 ID / 名称 / 最新版本号 / 已发布或草稿。数据源为后端回填的 root_chain_refs。
+function rootChainRefs(c) {
+  return (c && Array.isArray(c.root_chain_refs)) ? c.root_chain_refs : [];
+}
+function rootChainRefsJsonAttr(c) {
+  try { return escAttr(JSON.stringify(rootChainRefs(c))); } catch (e) { return '[]'; }
+}
+function rootChainRefsCountHtml(c) {
+  const list = rootChainRefs(c);
+  if (!list.length) return '<span style="color:var(--text-muted)">-</span>';
+  return '<span class="pubref-num">' + list.length + '</span>';
+}
+
+// 编辑子链前的提示：被已发布根链引用时提示修改可能影响线上调用，确认后才继续编辑
+function subChainEditConfirm(c) {
+  if (!c) return false;
+  const pubs = Array.isArray(c.published_root_chains) ? c.published_root_chains : [];
+  if (!pubs.length) return true;
+  const names = pubs.map(function(p) { return (p.name || p.chain_id) + (p.version ? ' v' + p.version : ''); }).join('、');
+  return confirm('该子链被已发布根链引用：' + names + '\n修改后保存可能影响线上调用。\n\n确认要继续编辑吗？');
+}
 
 // 子链测试：与根链 Execute 同一个执行弹窗（自动列出调用传入参数、选执行环境、展示执行结果），
 // 执行走 /api/sub-chains/{id}/execute，返回结构与根链测试执行一致。
@@ -11009,24 +11027,12 @@ function publishedLockBadge(title) {
   return ' <span class="published-lock" title="' + esc(title || '已发布') + '">🔒</span>';
 }
 
-// ===== Nodes 列表「已发布引用」列 =====
-// 展示该节点被多少条「当前已发布」的根链引用；悬停列出全部根链（ID / 名称 / 版本），
-// 便于人工定位需要处理的根链。数据源为后端列表回填的 published_root_chains。
+// 引用该节点且「当前已发布」的根链列表（ID / 名称 / 版本），数据源为后端列表回填的 published_root_chains。
 function nodePublishedRootChains(n) {
   return (n && Array.isArray(n.published_root_chains)) ? n.published_root_chains : [];
 }
-// 列单元格 JSON 属性（供悬停 pop 层读取，避免闭包串行化整个节点对象）
-function publishedRefsJsonAttr(n) {
-  try { return escAttr(JSON.stringify(nodePublishedRootChains(n))); } catch (e) { return '[]'; }
-}
-// 列单元格展示：有引用显示数量（可悬停），无引用显示淡灰 "-"
-function publishedRefsCountHtml(n) {
-  const list = nodePublishedRootChains(n);
-  if (!list.length) return '<span style="color:var(--text-muted)">-</span>';
-  return '<span class="pubref-num">' + list.length + '</span>';
-}
 
-// ===== Nodes 列表「子链引用」列 =====
+// ===== Nodes 列表「Sub 引用」列 =====
 // 展示直接引用该节点的子链数量；悬停列出子链（ID / 名称）。数据源为后端列表回填的 ref_sub_chains。
 function nodeRefSubChains(n) {
   return (n && Array.isArray(n.ref_sub_chains)) ? n.ref_sub_chains : [];
@@ -11040,8 +11046,8 @@ function refSubChainsCountHtml(n) {
   return '<span class="pubref-num">' + list.length + '</span>';
 }
 
-// ===== Activities 列表「引用 Nodes」列 =====
-// 与「已发布引用」是不同维度：这里是直接使用了该 activity 的 Node（影响面），
+// ===== Activities 列表「Nodes 引用」列 =====
+// 与「Root 引用」是不同维度：这里是直接使用了该 activity 的 Node（影响面），
 // 已发布则是最终生效的根链。修改 activity 前据此评估影响范围。
 function activityRefNodes(a) {
   return (a && Array.isArray(a.ref_nodes)) ? a.ref_nodes : [];
@@ -11273,7 +11279,7 @@ try {
 
 // ============================================================
 // 列表「数量 + 悬停明细」通用浮层
-// 复用 .arg-popover 样式。各类「计数列」（已发布引用、引用 Nodes）共用同一套
+// 复用 .arg-popover 样式。各类「计数列」（Root 引用、Nodes 引用等）共用同一套
 // 定位/显示/隐藏逻辑，仅内容渲染函数不同，避免重复实现。
 // opts: { popId, selector, dataAttr, buildContent }
 // ============================================================
@@ -11319,31 +11325,28 @@ function attachCountPopover(opts) {
   window.addEventListener('scroll', () => pop.classList.remove('show'), true);
 }
 
-// Nodes 列表「已发布引用」列：悬停列出引用该节点的全部已发布根链
+// Nodes / SubChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
 attachCountPopover({
-  popId: 'pubref-popover',
-  selector: 'td.pubref-count',
-  dataAttr: 'data-chains',
-  buildContent: function(chains) {
-    if (!chains || !chains.length) {
-      return '<div class="ap-none">未被任何已发布根链引用</div>';
+  popId: 'rootref-popover',
+  selector: 'td.rootref-count',
+  dataAttr: 'data-roots',
+  buildContent: function(refs) {
+    if (!refs || !refs.length) {
+      return '<div class="ap-none">未被任何根链引用</div>';
     }
-    let html = '<div class="ap-title">已发布引用根链（' + chains.length + '）</div>';
-    html += chains.map(function(c) {
-      const cid = escHtml(c.chain_id || '-');
-      const name = c.name ? escHtml(c.name) : '';
-      const ver = (c.version === 0 || c.version) ? ('v' + c.version) : '';
-      return '<div class="ap-item">' +
-        '<span class="ap-key">' + cid + '</span>' +
-        (name ? '<span class="ap-label">' + name + '</span>' : '') +
-        (ver ? '<span class="ap-label" style="color:#9ca3af">' + ver + '</span>' : '') +
-        '</div>';
+    return '<div class="ap-title">引用的根链（' + refs.length + '）</div>' + refs.map(function(r) {
+      const ver = r.latest_version ? 'v' + escHtml(String(r.latest_version)) : '未发布';
+      const status = r.published
+        ? '<span class="ap-label" style="color:#ef4444">🔒已发布</span>'
+        : '<span class="ap-label" style="color:#9ca3af">草稿</span>';
+      return '<div class="ap-item"><span class="ap-key">' + escHtml(r.chain_id || '-') + '</span>' +
+        '<span class="ap-label">' + escHtml(r.name || '-') + '</span>' +
+        '<span class="ap-label" style="color:#6b7280">' + ver + '</span>' + status + '</div>';
     }).join('');
-    return html;
   }
 });
 
-// Nodes 列表「子链引用」列：悬停列出直接引用该节点的全部子链
+// Nodes 列表「Sub 引用」列：悬停列出直接引用该节点的全部子链
 attachCountPopover({
   popId: 'subref-popover',
   selector: 'td.subref-count',
@@ -11359,7 +11362,7 @@ attachCountPopover({
   }
 });
 
-// Activities 列表「引用 Nodes」列：悬停列出使用该 activity 的全部节点，
+// Activities 列表「Nodes 引用」列：悬停列出使用该 activity 的全部节点，
 // 并标注节点是否已发布（🔒）以区分线上还是草稿影响面。
 // Nodes 列表「返回值数」悬停明细（样式同参数数浮层）
 attachCountPopover({

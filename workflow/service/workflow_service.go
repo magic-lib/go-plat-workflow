@@ -376,6 +376,10 @@ func (s *WorkflowService) GetProjectRedisConfig(ctx context.Context, project, en
 
 // RegisterNode 注册节点到数据库。
 func (s *WorkflowService) RegisterNode(ctx context.Context, def *workflow.NodeDef) error {
+	// 非 Activity 类型节点不应带 Activity 编排，清掉改类型后残留的旧配置，避免被误算为引用
+	if err := stripNonActivityNodeConfig(def); err != nil {
+		log.Warn().Err(err).Str("node_id", def.NodeID).Msg("stripNonActivityNodeConfig skipped due to error")
+	}
 	// 保存前为 activities 缺失的 arg_template / ret_template 补齐元定义数据，避免落库后运行时解析参数出错
 	if err := s.fillNodeActivityTemplates(ctx, def); err != nil {
 		log.Warn().Err(err).Str("node_id", def.NodeID).Msg("fillNodeActivityTemplates skipped due to error")
@@ -521,12 +525,19 @@ func (s *WorkflowService) ListNodes(ctx context.Context, project, namespace, tag
 		if err != nil {
 			return nil, err
 		}
+		// 根链草稿引用 + 最新版本号，用于「Root 引用」列；仅为展示参考，构建失败时降级为只展示已发布引用。
+		usage, uerr := s.buildRootChainUsage(ctx, project)
+		if uerr != nil {
+			log.Warn().Err(uerr).Str("project", project).Msg("Build root chain usage failed, node root_chain_refs only has published refs")
+			usage = &rootChainUsage{draft: newRefIndex()}
+		}
 		for _, n := range all {
 			if _, ok := idx.nodes[n.NodeID]; ok {
 				n.PublishedInRootChain = true
 			}
 			// 同时带上明细列表（含根链 ID/名称/版本），供列表展示引用数量与悬停明细
 			n.PublishedRootChains = sortedRefs(idx.nodeChains, n.NodeID)
+			n.RootChainRefs = usage.merge(n.PublishedRootChains, usage.draft.nodeChains[n.NodeID])
 		}
 		// 标注被子链引用：前端据此禁用节点删除按钮
 		subs, err := s.subChainRepo.List(ctx, project, false)
@@ -551,6 +562,10 @@ func (s *WorkflowService) UpdateNode(ctx context.Context, def *workflow.NodeDef,
 	if published && !isAdmin {
 		return workflow.ErrNodePublishedInRootChain
 	}
+	// 非 Activity 类型节点不应带 Activity 编排，清掉改类型后残留的旧配置，避免被误算为引用
+	if err := stripNonActivityNodeConfig(def); err != nil {
+		log.Warn().Err(err).Str("node_id", def.NodeID).Msg("stripNonActivityNodeConfig skipped due to error")
+	}
 	// 保存前为 activities 缺失的 arg_template / ret_template 补齐元定义数据，避免落库后运行时解析参数出错
 	if err := s.fillNodeActivityTemplates(ctx, def); err != nil {
 		log.Warn().Err(err).Str("node_id", def.NodeID).Msg("fillNodeActivityTemplates skipped due to error")
@@ -573,6 +588,47 @@ func isEmptyTemplateValue(v any) bool {
 		return len(t) == 0
 	}
 	return false
+}
+
+// isActivityNodeType 判断节点类型是否为 Activity 节点（含旧类型名 activity）。
+func isActivityNodeType(nodeType string) bool {
+	return nodeType == common.ActivityNodeTypeName || nodeType == "activity"
+}
+
+// stripNonActivityNodeConfig 节点类型不是 Activity 时，从配置里删掉 Activity 专用字段：
+// node_config.activities / stages / act_namespace / act_name 以及顶层 activities。
+// 节点从 Activity 改成别的类型保存时，这些旧配置会原样留下，被「引用 Nodes」误算为引用，导致 activity 无法删除。
+// 其他字段（参数、返回值、路由条件等）保留不动；没有需要删的字段时不改写配置。
+func stripNonActivityNodeConfig(def *workflow.NodeDef) error {
+	if def == nil || len(def.Configuration) == 0 || isActivityNodeType(def.Type) {
+		return nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(def.Configuration, &cfg); err != nil {
+		return fmt.Errorf("unmarshal node configuration: %w", err)
+	}
+	changed := false
+	if _, ok := cfg["activities"]; ok {
+		delete(cfg, "activities")
+		changed = true
+	}
+	if nc, ok := cfg["node_config"].(map[string]any); ok {
+		for _, k := range []string{"activities", "stages", "act_namespace", "act_name"} {
+			if _, has := nc[k]; has {
+				delete(nc, k)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("marshal node configuration: %w", err)
+	}
+	def.Configuration = raw
+	return nil
 }
 
 // fillNodeActivityTemplates 在保存节点前，为 node_config.activities 中缺失 arg_template /
@@ -727,9 +783,14 @@ func (s *WorkflowService) ListSubChains(ctx context.Context, project string, onl
 	if err != nil {
 		return nil, fmt.Errorf("build published ref index: %w", err)
 	}
+	usage, err := s.buildRootChainUsage(ctx, project)
+	if err != nil {
+		return nil, fmt.Errorf("build root chain usage: %w", err)
+	}
 	for _, c := range chains {
 		if c != nil {
 			c.PublishedRootChains = sortedRefs(idx.subChainChains, c.ChainID)
+			c.RootChainRefs = usage.merge(c.PublishedRootChains, usage.draft.subChainChains[c.ChainID])
 		}
 	}
 	return chains, nil
@@ -2800,6 +2861,13 @@ func (s *WorkflowService) ListActivities(ctx context.Context, project string, ta
 			log.Warn().Err(berr).Str("project", project).Msg("Build activity ref node index failed, skip ref_nodes")
 		}
 
+		// 根链草稿引用 + 最新版本号，用于「Root 引用」列；仅为展示参考，构建失败时降级为只展示已发布引用。
+		usage, uerr := s.buildRootChainUsage(ctx, project)
+		if uerr != nil {
+			log.Warn().Err(uerr).Str("project", project).Msg("Build root chain usage failed, root_chain_refs only has published refs")
+			usage = &rootChainUsage{draft: newRefIndex()}
+		}
+
 		for _, a := range activities {
 			key := a.ActNamespace + "\x00" + a.ActName
 			if _, ok := idx.activities[key]; ok {
@@ -2809,6 +2877,7 @@ func (s *WorkflowService) ListActivities(ctx context.Context, project string, ta
 			a.PublishedRootChains = sortedRefs(idx.activityChains, key)
 			// 引用该 activity 的节点明细（含节点是否已在发布链中）
 			a.RefNodes = refNodeMap[key]
+			a.RootChainRefs = usage.merge(a.PublishedRootChains, usage.draft.activityChains[key])
 		}
 	}
 	return activities, nil

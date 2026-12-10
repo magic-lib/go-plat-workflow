@@ -125,6 +125,28 @@ func (r *RootChainReleaseRepo) HasReleasesMap(ctx context.Context, project strin
 	return result, nil
 }
 
+// LatestVersionMap 查询项目下每条根链最新的发布版本号（不含已删除版本），单次查询返回 chainID->版本号。
+func (r *RootChainReleaseRepo) LatestVersionMap(ctx context.Context, project string) (map[string]int, error) {
+	var rows []struct {
+		ChainID string
+		Version int
+	}
+	err := r.db.WithContext(ctx).
+		Model(&models.RootChainReleaseModel{}).
+		Select("chain_id, MAX(version) AS version").
+		Where("project = ?", project).
+		Group("chain_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(rows))
+	for _, row := range rows {
+		out[row.ChainID] = row.Version
+	}
+	return out, nil
+}
+
 // MaxVersion 查询指定根链的最大发布版本号（无记录返回 0）。
 // 注意：必须使用 Unscoped 统计“包含软删除”的所有行，否则删除最大版本号后会复用该版本号，
 // 与 uk_project_chain_version 唯一索引冲突导致新发布插入失败。

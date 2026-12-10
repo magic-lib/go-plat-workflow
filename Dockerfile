@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git make && rm 
 
 WORKDIR /src
 
-ENV GOPROXY="https://goproxy.io,direct"
+ENV GOPROXY="https://goproxy.io|https://goproxy.cn|https://proxy.golang.org,direct"
 ENV GOSUMDB="off"
 ENV GOFLAGS="-mod=mod"
 ENV CGO_ENABLED=0
@@ -32,8 +32,7 @@ COPY . .
 # 每次构建都把 magic-lib 内部库更新到 master 最新（go mod tidy 依赖源码，只能放在 COPY . . 之后）。
 # 必须同样挂 id=gomod：cache mount 的内容不会留在镜像层里，不挂的话这一步看到的 /go/pkg/mod 是空的，
 #   又会把全部模块重新下载一遍；挂上后只需拉取有变化的内部库。
-RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
-    make gen-update-package
+#RUN --mount=type=cache,id=gomod,target=/go/pkg/mod make gen-update-package
 
 # 编译静态二进制（-o 输出到 /src/server）
 RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \

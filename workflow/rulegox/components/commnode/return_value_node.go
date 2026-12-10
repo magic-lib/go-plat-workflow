@@ -1,6 +1,8 @@
 package commnode
 
 import (
+	"strings"
+
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/templates"
@@ -71,6 +73,7 @@ func (x *ReturnValueNode) Init(_ types.Config, configuration types.Configuration
 }
 
 // OnMsg 反序列化运行上下文，按本节点 arguments（返回值 Key->取值表达式）解析每个 Key，
+// 再把所在链返回值定义里本节点未配置的 Key 按类型零值补齐，
 // 写入 FlowContext.Responses 后重新序列化并 TellSuccess。
 func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	metaDataAny := msg.GetMetadata()
@@ -100,12 +103,16 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		ctx.TellSuccess(msg)
 		return
 	}
-	if len(x.Configuration.Arguments) == 0 {
+	defs := chainResponseDefs(ctx)
+	if len(x.Configuration.Arguments) == 0 && len(defs) == 0 {
 		ctx.TellSuccess(msg)
 		return
 	}
-	allDataMap, _ := allParam.ToMaps()
-	resolved := replaceBindConfig(x.ruleObj, allDataMap, x.Configuration.Arguments)
+	var resolved map[string]any
+	if len(x.Configuration.Arguments) > 0 {
+		allDataMap, _ := allParam.ToMaps()
+		resolved = replaceBindConfig(x.ruleObj, allDataMap, x.Configuration.Arguments)
+	}
 
 	responses := map[string]any{}
 	if existing, ok := allParam.GetResponses().(map[string]any); ok && existing != nil {
@@ -118,6 +125,7 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 			responses[k] = v
 		}
 	}
+	fillMissingResponses(responses, defs)
 
 	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParam,
 		allParam.Arguments, responses, nil)
@@ -128,6 +136,74 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	allParam.SetResponses(responses)
 	msg.SetData(conv.String(allParam))
 	ctx.TellSuccess(msg)
+}
+
+// chainResponseDefsKey 链 DSL 中返回值定义的存放键（ruleChain.additionalInfo.root_responses，根链与子链相同）。
+const chainResponseDefsKey = "root_responses"
+
+// chainResponseDef 返回值定义项中补零值用到的字段。
+type chainResponseDef struct {
+	Key  string `json:"key"`
+	Type string `json:"type"`
+}
+
+// chainResponseDefs 读取当前节点所在链（根链或子链）DSL 中的返回值定义，取不到时返回 nil。
+func chainResponseDefs(ctx types.RuleContext) []chainResponseDef {
+	if ctx == nil {
+		return nil
+	}
+	chainCtx, ok := ctx.RuleChain().(interface{ Definition() *types.RuleChain })
+	if !ok || chainCtx == nil {
+		return nil
+	}
+	def := chainCtx.Definition()
+	if def == nil || def.RuleChain.AdditionalInfo == nil {
+		return nil
+	}
+	raw, ok := def.RuleChain.AdditionalInfo[chainResponseDefsKey]
+	if !ok || raw == nil {
+		return nil
+	}
+	defs := make([]chainResponseDef, 0)
+	if err := conv.Unmarshal(raw, &defs); err != nil {
+		return nil
+	}
+	return defs
+}
+
+// fillMissingResponses 返回值定义里有、responses 中还没有的 Key，按定义类型的零值补上，
+// 使走任一分支的返回值节点返回的字段都与定义一致。
+func fillMissingResponses(responses map[string]any, defs []chainResponseDef) {
+	for _, d := range defs {
+		key := strings.TrimSpace(d.Key)
+		if key == "" {
+			continue
+		}
+		if _, ok := responses[key]; ok {
+			continue
+		}
+		responses[key] = responseZeroValue(strings.TrimSpace(d.Type))
+	}
+}
+
+// responseZeroValue 返回值定义类型对应的零值；不转换（空）与 formula 没有确定类型，返回 nil。
+func responseZeroValue(typ string) any {
+	switch typ {
+	case "string":
+		return ""
+	case "int64":
+		return int64(0)
+	case "float64":
+		return float64(0)
+	case "bool":
+		return false
+	case "slice":
+		return []any{}
+	case "map":
+		return map[string]any{}
+	default:
+		return nil
+	}
 }
 
 func init() {

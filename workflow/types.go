@@ -218,8 +218,11 @@ type NodeDef struct {
 	PublishedInRootChain bool `json:"published_in_root_chain,omitempty"`
 	// PublishedRootChains 引用了该节点且已发布（当前生效版本）的根链明细列表，含 ID、名称与版本号。
 	// 由列表接口按发布快照实时计算填充，不入库；
-	// 前端据此在 Nodes 列表展示「已发布引用」数量，并在悬停时列出全部根链，便于人工处理。
+	// 前端据此给出节点禁止删除的原因；列表「Root 引用」列见 RootChainRefs。
 	PublishedRootChains []*PublishedRootChainRef `json:"published_root_chains,omitempty"`
+	// RootChainRefs 引用了该节点的全部根链（已发布 + 草稿，含子链嵌套传递引用），含最新版本号与是否已发布。
+	// 由列表接口实时计算填充，不入库；前端据此展示 Nodes 列表「Root 引用」列。
+	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
 	// RefSubChains 直接引用了该节点的子链列表（按当前子链配置，含已禁用的子链）。
 	// 由列表接口实时计算填充，不入库；前端据此禁用节点删除按钮。
 	RefSubChains []*SubChainRef `json:"ref_sub_chains,omitempty"`
@@ -336,6 +339,21 @@ type SubChainDef struct {
 	// PublishedRootChains 引用了该子链（含子链嵌套传递引用）且已发布（当前生效版本）的根链明细列表。
 	// 由列表接口按发布快照实时计算填充，不入库；前端据此禁用子链删除按钮。
 	PublishedRootChains []*PublishedRootChainRef `json:"published_root_chains,omitempty"`
+	// RootChainRefs 引用了该子链（含子链嵌套传递引用）的全部根链，标明已发布还是仅草稿引用。
+	// 由列表接口实时计算填充，不入库；用于 SubChains 列表「Root 引用」列展示。
+	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
+}
+
+// RootChainUsageRef 引用某条记录（节点 / 子链 / activity）的根链信息，用于列表「Root 引用」列展示。
+type RootChainUsageRef struct {
+	// ChainID 根链 ID
+	ChainID string `json:"chain_id"`
+	// Name 根链名称（优先取根链当前名称）
+	Name string `json:"name,omitempty"`
+	// Published true=当前生效发布版本引用了该记录（已发布）；false=只在根链草稿里引用（草稿）
+	Published bool `json:"published"`
+	// LatestVersion 根链最新的发布版本号，未发布过为 0
+	LatestVersion int `json:"latest_version,omitempty"`
 }
 
 // RootChainDef 根规则链定义。
@@ -941,6 +959,9 @@ type ActivityDef struct {
 	// 与 PublishedRootChains 是不同维度：后者是「最终的根链」，这里是「直接使用的节点」，
 	// 用于修改 activity 前评估影响面。由列表接口实时计算填充，不入库。
 	RefNodes []*RefNodeInfo `json:"ref_nodes,omitempty"`
+	// RootChainRefs 引用了该 activity（含子链传递引用）的全部根链，标明已发布还是仅草稿引用。
+	// 由列表接口实时计算填充，不入库；用于 Activities 列表「Root 引用」列展示。
+	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
 	// CreatedAt 创建时间
 	CreatedAt time.Time `json:"created_at"`
 	// UpdatedAt 更新时间
