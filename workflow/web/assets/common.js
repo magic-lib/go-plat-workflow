@@ -2049,7 +2049,7 @@ function prevActivitiesBefore(row) {
     if (act && act.return_values) {
       try { returnValues = (typeof act.return_values === 'string') ? JSON.parse(act.return_values || '[]') : (act.return_values || []); } catch(e) { returnValues = []; }
     }
-    return { id: id, act_name: name, ns: ns, params: Array.isArray(params) ? params : [], returnValues: Array.isArray(returnValues) ? returnValues : [] };
+    return { id: id, act_name: name, ns: ns, params: Array.isArray(params) ? params : [], returnValues: withNilExistsReturnValue(act, returnValues) };
   });
 }
 
@@ -2860,7 +2860,7 @@ function renderActivityTable(list) {
     }
     return `<tr>
       <td class="act-col-id"><span class="code-cell">${escHtml(a.activity_id)}</span></td>
-      <td>${testIcon}${escHtml(a.name)}<span style="margin-left:4px">${hasActivityEnvSelected ? heartbeatIconHtml(a.heartbeat) : ''}</span>${a.published_in_root_chain ? publishedLockBadge('已发布') : ''}${a.allow_nil_return ? '<span class="badge" title="允许返回空：活动返回 nil 时按空对象/零值处理，不报错" style="margin-left:4px;background:#fef3c7;color:#92400e;font-size:.7rem">可空</span>' : ''}</td>
+      <td>${testIcon}${escHtml(a.name)}<span style="margin-left:4px">${hasActivityEnvSelected ? heartbeatIconHtml(a.heartbeat) : ''}</span>${a.published_in_root_chain ? publishedLockBadge('已发布') : ''}${a.allow_nil_return ? '<span class="badge" title="允许返回空：活动返回 nil 时按空对象/零值处理，不报错；对象返回附带 _exists 表示是否存在" style="margin-left:4px;background:#fef3c7;color:#92400e;font-size:.7rem">可空</span>' : ''}</td>
       <td class="act-col-tag">${tagsHtml}</td>
       <td class="act-ns-name"><div class="code-cell act-ns" title="命名空间：${escAttr(a.act_namespace)}">${escHtml(a.act_namespace)}</div><div class="code-cell" title="活动名称：${escAttr(a.act_name)}">${escHtml(a.act_name)}</div></td>
       <td class="arg-count" data-args="${argJson}" ${argCount ? '' : 'data-empty="1"'}>${argCount || '0'}</td>
@@ -5463,7 +5463,7 @@ function outputAllActivities() {
     if (act && act.return_values) {
       try { returnValues = (typeof act.return_values === 'string') ? JSON.parse(act.return_values || '[]') : (act.return_values || []); } catch(e) { returnValues = []; }
     }
-    return { id: id, act_name: name, ns: ns, params: Array.isArray(params) ? params : [], returnValues: Array.isArray(returnValues) ? returnValues : [] };
+    return { id: id, act_name: name, ns: ns, params: Array.isArray(params) ? params : [], returnValues: withNilExistsReturnValue(act, returnValues) };
   });
 }
 
@@ -11422,6 +11422,16 @@ function argParseRefPath(ref) {
   if (rest.startsWith('arguments.')) return { refId: refId, refType: 'arguments', refField: rest.slice('arguments.'.length) };
   return { refId: refId, refType: 'responses', refField: rest };
 }
+// 开启「允许返回空」且为对象返回（有带 key 的返回值）的 Activity，后端会在返回值里附带 _exists（是否存在），
+// 这里补到返回值列表末尾，供「返回值.字段」直接选择引用。
+const NIL_RETURN_EXISTS_KEY = '_exists';
+function withNilExistsReturnValue(act, returnValues) {
+  const rvs = Array.isArray(returnValues) ? returnValues : [];
+  if (!act || !act.allow_nil_return || !rvs.some(r => r && r.key)) return rvs;
+  if (rvs.some(r => r && (r.name || r.key) === NIL_RETURN_EXISTS_KEY)) return rvs;
+  return rvs.concat([{ name: NIL_RETURN_EXISTS_KEY, key: NIL_RETURN_EXISTS_KEY, type: 'bool', label: '是否存在' }]);
+}
+
 // 根据联动控件拼出最终引用路径
 function argBuildRefPath(refId, refType, refField) {
   if (!refId) return '';

@@ -123,3 +123,40 @@ func TestExecActivityResponse_NestedKeyPath(t *testing.T) {
 		t.Errorf("is_member want false, got %#v", m["is_member"])
 	}
 }
+
+// 允许返回空时，对象返回值附带 _exists：返回 nil 为 false，正常返回为 true；未开启时不附带。
+func TestExecActivityResponse_NilReturnExists(t *testing.T) {
+	w := &MQWorker{}
+	rvs := []*config.ReturnValue{{Key: "user_id", Type: "int64"}}
+
+	data, err := w.execActivityResponse("ns/act", nil, nil, rvs, "trace", true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if m, _ := data.(map[string]any); m[NilReturnExistsKey] != false {
+		t.Errorf("nil return: %s want false, got %#v", NilReturnExistsKey, data)
+	}
+
+	data, err = w.execActivityResponse("ns/act", map[string]any{"user_id": 7, NilReturnExistsKey: "x"}, nil, rvs, "trace", true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if m, _ := data.(map[string]any); m[NilReturnExistsKey] != true {
+		t.Errorf("object return: %s want true, got %#v", NilReturnExistsKey, data)
+	}
+
+	data, err = w.execActivityResponse("ns/act", map[string]any{"user_id": 7}, nil, rvs, "trace", false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if m, _ := data.(map[string]any); m != nil {
+		if _, ok := m[NilReturnExistsKey]; ok {
+			t.Errorf("allow nil off: %s should not be added, got %#v", NilReturnExistsKey, data)
+		}
+	}
+
+	data, err = w.execActivityResponse("ns/act", nil, nil, []*config.ReturnValue{{Key: "", Type: "bool"}}, "trace", true)
+	if err != nil || data != false {
+		t.Errorf("scalar return should stay scalar, got %#v err=%v", data, err)
+	}
+}
