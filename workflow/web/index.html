@@ -190,7 +190,7 @@
           <input type="checkbox" id="act-allow-nil-return" style="width:16px;height:16px;padding:0;margin:2px 0 0;flex-shrink:0;cursor:pointer;accent-color:var(--primary)">
           <label for="act-allow-nil-return" style="display:block;margin:0;cursor:pointer">
             <span style="font-size:.85rem;font-weight:600;color:var(--text)">允许返回空</span>
-            <span style="display:block;margin-top:2px;font-size:.78rem;font-weight:400;line-height:1.5;color:var(--text-muted)">活动返回 nil 时不报错：对象返回 new 一个空对象并按返回值类型补零值，单值返回取类型零值。仅建议"查不到属正常业务"的活动开启。</span>
+            <span style="display:block;margin-top:2px;font-size:.78rem;font-weight:400;line-height:1.5;color:var(--text-muted)">活动返回 nil 时不报错：对象返回 new 一个空对象并按返回值类型补零值，单值返回取类型零值。对象返回会附带 <code>_exists</code>（是否存在，返回 nil 时为 false），下游可用 <code>[responses._exists]</code> 判断。仅建议"查不到属正常业务"的活动开启。</span>
           </label>
         </div>
       </div>

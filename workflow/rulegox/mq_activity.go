@@ -484,6 +484,8 @@ func (w *MQWorker) execActivityResponse(actKey string, respData any, respConfig 
 	if len(returnValues) == 0 {
 		return data, nil
 	}
+	// returnedNil 记录活动是否返回 nil，允许返回空时写入对象返回值的 _exists 字段
+	returnedNil := data == nil
 	if data == nil && allowNil {
 		// 允许返回 nil：new 一个空对象（或按返回值类型的零值）替代 nil，后续按返回值定义补齐字段零值，
 		// 下游可通过零值（如 user_id == 0）判断"无数据"。
@@ -533,6 +535,14 @@ func (w *MQWorker) execActivityResponse(actKey string, respData any, respConfig 
 				}
 			}
 		})
+		if allowNil {
+			// 允许返回空的对象返回值附带 _exists：活动有返回为 true，返回 nil 用空对象代替时为 false，
+			// 下游用 [responses._exists] 判断是否查到数据；活动自身返回的同名字段会被覆盖。
+			if old, ok := argMap[NilReturnExistsKey]; ok {
+				log.Printf("mq_worker: activity %s response field %s=%v overwritten, traceId=%s", actKey, NilReturnExistsKey, old, traceID)
+			}
+			argMap[NilReturnExistsKey] = !returnedNil
+		}
 		return argMap, nil
 	} else {
 		var newData = data //可能需要转换格式
@@ -580,6 +590,9 @@ func lookupReturnPath(m map[string]any, path string) (any, bool) {
 	}
 	return cur, true
 }
+
+// NilReturnExistsKey 允许返回空的活动，对象返回值里自动附带的「是否存在」字段名。
+const NilReturnExistsKey = "_exists"
 
 // nilReturnPlaceholder 允许返回 nil 时的替代值：
 // 返回值定义中有具名 key（对象返回）时 new 一个空对象，由后续逻辑按类型补齐各字段零值；
