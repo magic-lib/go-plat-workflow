@@ -1483,7 +1483,7 @@ function renderCondVarSnippets() {
   }
   const rows = items.map(it => {
     const meta = [it.label, it.type].filter(Boolean).join(' / ');
-    return '<div class="cond-var-snippet" onclick="copyToClipboard(' + JSON.stringify(it.ref) + ')" title="点击复制" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px 0;padding:3px 8px;border:1px solid var(--border);border-radius:4px;font-family:monospace;font-size:.74rem;color:var(--accent);background:#f3f6fb">' +
+    return '<div class="cond-var-snippet" data-clip="' + escAttr(it.ref) + '" onclick="copyOrchVarSnippet(this)" title="点击复制" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin:0 6px 6px 0;padding:3px 8px;border:1px solid var(--border);border-radius:4px;font-family:monospace;font-size:.74rem;color:var(--accent);background:#f3f6fb">' +
       '<span>' + escHtml(it.ref) + '</span>' +
       (meta ? '<span style="color:var(--text-muted);font-size:.7rem;font-family:inherit">' + escHtml(meta) + '</span>' : '') +
       '</div>';
@@ -5590,7 +5590,7 @@ function outputRefSnippetHTML() {
   });
   if (items.length === 0) return '';
   const rows = items.map(it =>
-    '<div class="output-ref-snippet" onclick="copyToClipboard(' + JSON.stringify(it.ref) + ')" title="点击复制" style="cursor:pointer;display:flex;justify-content:space-between;gap:8px;padding:3px 6px;border-radius:4px;font-family:monospace;font-size:.74rem;color:var(--accent);background:#f3f6fb">' +
+    '<div class="output-ref-snippet" data-clip="' + escAttr(it.ref) + '" onclick="copyOrchVarSnippet(this)" title="点击复制" style="cursor:pointer;display:flex;justify-content:space-between;gap:8px;padding:3px 6px;border-radius:4px;font-family:monospace;font-size:.74rem;color:var(--accent);background:#f3f6fb">' +
       '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escHtml(it.ref) + '</span>' +
       '<span style="flex:0 0 auto;color:var(--text-muted);font-size:.7rem">' + escHtml(it.label) + '</span>' +
     '</div>'
@@ -9692,7 +9692,7 @@ function orchSwitchVarSnippetHtml(ref, meta) {
     '</div>';
 }
 
-// 读取 data-clip 属性中的值并复制到剪贴板（供 Live Preview 编辑节点弹窗的变量小块使用）
+// 读取 data-clip 属性中的值并复制到剪贴板（供各处「点击复制」的小块使用：编辑节点弹窗、节点编辑页可用变量、上游 Activity 返回值引用路径）
 function copyOrchVarSnippet(el) {
   const t = el.getAttribute('data-clip');
   if (t != null && t !== '') copyToClipboard(t);
