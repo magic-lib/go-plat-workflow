@@ -76,9 +76,9 @@ func NewWebServer(db *gorm.DB) (*WebServer, error) {
 	return ws, nil
 }
 
-// Handler 返回 HTTP Handler（外层包上鉴权中间件）。
+// Handler 返回 HTTP Handler（外层包上 /api JSON 压缩与鉴权中间件）。
 func (ws *WebServer) Handler() http.Handler {
-	return ws.authMiddleware(ws.mux)
+	return apiGzipMiddleware(ws.authMiddleware(ws.mux))
 }
 
 // Shutdown 关闭工作流引擎与收集器，释放资源。
