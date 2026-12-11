@@ -6565,8 +6565,9 @@ function closeReleaseModal() {
 
 async function loadReleaseTable() {
   const tbody = document.querySelector('#release-table tbody');
-  tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">加载中...</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">加载中...</td></tr>';
   window._releaseList = [];
+  window._releaseSelected = new Set();
   try {
     const releases = await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases');
     window._releaseList = releases || [];
@@ -6575,7 +6576,7 @@ async function loadReleaseTable() {
     window._releaseList.forEach(r => { window._releasesCache[r.version] = r; });
     renderReleaseRows();
   } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="5" style="color:#ef4444">加载失败: ' + esc(e.message) + '</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="color:#ef4444">加载失败: ' + esc(e.message) + '</td></tr>';
   }
 }
 
@@ -6584,14 +6585,21 @@ function renderReleaseRows() {
   const tbody = document.querySelector('#release-table tbody');
   if (!tbody) return;
   const all = window._releaseList || [];
+  const selected = window._releaseSelected || (window._releaseSelected = new Set());
   if (!all.length) {
-    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="icon">🚀</div><p>暂无发布记录，点击行内"发布"按钮创建第一个版本</p></div></td></tr>';
+    selected.clear();
+    updateReleaseBatchState([]);
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="icon">🚀</div><p>暂无发布记录，点击行内"发布"按钮创建第一个版本</p></div></td></tr>';
     return;
   }
   const onlyStable = !!(document.getElementById('release-only-stable') || {}).checked;
   const releases = onlyStable ? all.filter(r => r.is_stable || r.is_current) : all;
+  // 只保留当前可见且可批量删除的勾选，避免筛选隐藏的行被一起删掉
+  const deletable = releases.filter(releaseBatchDeletable).map(r => r.version);
+  for (const v of Array.from(selected)) { if (!deletable.includes(v)) selected.delete(v); }
+  updateReleaseBatchState(deletable);
   if (!releases.length) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">暂无稳定版本，可在版本行点击"标记稳定"</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">暂无稳定版本，可在版本行点击"标记稳定"</td></tr>';
     return;
   }
   // 当前生效版本只有在它是仅剩的一条发布记录时才可删除（删除后该链下线，后台同时清空该链缓存）
@@ -6607,6 +6615,9 @@ function renderReleaseRows() {
       : `<button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('标记稳定')} onclick="setReleaseStable(${r.version}, true)">${actionIconSvg('star')}</button>`;
     return `
       <tr${r.is_stable ? ' style="background:#f0fdf4"' : ''}>
+        <td>${releaseBatchDeletable(r)
+          ? `<input type="checkbox" aria-label="选择 v${r.version}" ${selected.has(r.version) ? 'checked' : ''} onchange="toggleReleaseSelect(${r.version}, this.checked)">`
+          : `<input type="checkbox" disabled title="${r.is_current ? '当前生效版本不能删除' : '稳定版本不能删除'}" aria-label="v${r.version} 不能删除">`}</td>
         <td><b>v${r.version}</b></td>
         <td>${esc(r.name)}</td>
         <td style="white-space:nowrap">${esc(fmtTime(r.published_at))}</td>
@@ -6620,6 +6631,60 @@ function renderReleaseRows() {
         </div></td>
       </tr>`;
   }).join('');
+}
+
+// 批量删除只允许历史版本：稳定版本、当前生效版本都不能删
+function releaseBatchDeletable(r) {
+  return !r.is_stable && !r.is_current;
+}
+
+function toggleReleaseSelect(version, checked) {
+  const selected = window._releaseSelected || (window._releaseSelected = new Set());
+  if (checked) selected.add(version); else selected.delete(version);
+  const onlyStable = !!(document.getElementById('release-only-stable') || {}).checked;
+  const visible = (window._releaseList || []).filter(r => !onlyStable || r.is_stable || r.is_current);
+  updateReleaseBatchState(visible.filter(releaseBatchDeletable).map(r => r.version));
+}
+
+function toggleReleaseSelectAll(checked) {
+  const onlyStable = !!(document.getElementById('release-only-stable') || {}).checked;
+  const visible = (window._releaseList || []).filter(r => !onlyStable || r.is_stable || r.is_current);
+  const selected = window._releaseSelected || (window._releaseSelected = new Set());
+  visible.filter(releaseBatchDeletable).forEach(r => { if (checked) selected.add(r.version); else selected.delete(r.version); });
+  renderReleaseRows();
+}
+
+// 同步全选框与「批量删除」按钮：按钮显示已选数量，没选时禁用
+function updateReleaseBatchState(deletable) {
+  const selected = window._releaseSelected || new Set();
+  const all = document.getElementById('release-select-all');
+  if (all) {
+    all.disabled = !deletable.length;
+    all.checked = deletable.length > 0 && deletable.every(v => selected.has(v));
+    all.indeterminate = selected.size > 0 && !all.checked;
+  }
+  const btn = document.getElementById('release-batch-delete');
+  if (btn) {
+    btn.disabled = selected.size === 0;
+    btn.textContent = selected.size ? '批量删除（' + selected.size + '）' : '批量删除';
+  }
+}
+
+async function batchDeleteReleases() {
+  const versions = Array.from(window._releaseSelected || []).sort((a, b) => a - b);
+  if (!versions.length) return;
+  const list = versions.map(v => 'v' + v).join('、');
+  if (!confirm('确定删除以下 ' + versions.length + ' 个发布版本吗？\n' + list + '\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。')) return;
+  try {
+    await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/batch-delete', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ versions: versions }),
+    });
+    showToast('已删除 ' + versions.length + ' 个版本：' + list, 'success');
+    loadReleaseTable();
+    loadRootChains();
+  } catch (e) { showToast('批量删除失败（未删除任何版本）: ' + e.message, 'error'); }
 }
 
 // 标记 / 取消稳定版本；标记时可填写备注（如上线时间、验证情况）
