@@ -791,6 +791,13 @@ func (s *WorkflowService) ListSubChains(ctx context.Context, project string, onl
 		if c != nil {
 			c.PublishedRootChains = sortedRefs(idx.subChainChains, c.ChainID)
 			c.RootChainRefs = usage.merge(c.PublishedRootChains, usage.draft.subChainChains[c.ChainID])
+			// 与根链列表一致：解析 dsl_json，提取节点中引用的 {{arguments.xxx}} 入参，供前端展示必需参数。
+			var rc types.RuleChain
+			if c.DSLJSON != "" {
+				if err := json.Unmarshal([]byte(c.DSLJSON), &rc); err == nil {
+					c.MustInputParams = builder.CollectRequiredInputArguments(rc.Metadata.Nodes)
+				}
+			}
 		}
 	}
 	return chains, nil

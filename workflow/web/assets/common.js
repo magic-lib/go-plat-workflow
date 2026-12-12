@@ -6164,7 +6164,7 @@ function clearActParamRows() {
 // rows 为最近一次接口返回的全量列表；搜索在前端按字段匹配，筛选/翻页时保留原始下标（编辑等按钮按下标取数据）。
 // project 记录 rows 所属项目，切换项目后回到第 1 页。
 const _chainListPagers = {
-  sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 6, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
+  sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
   root: { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#root-table tbody', search: '#tab-root-chains .search-box', storageKey: 'wf_root_page_size' },
 };
 
@@ -6207,8 +6207,8 @@ function chainListSearchText(key, c) {
   if (key === 'root') {
     const curVer = _rootCurVerMap[c.chain_id];
     fields.push(c.chain_key, curVer ? 'v' + curVer : '未发布');
-    fields.push.apply(fields, c.must_input_params || []);
   }
+  fields.push.apply(fields, c.must_input_params || []);
   return fields.filter(Boolean).join(' ');
 }
 
@@ -6298,7 +6298,7 @@ async function loadSubChains() {
     const tbody = document.querySelector('#sub-table tbody');
     if (!chains.length) {
       _chainListPagers.sub.rows = [];
-      tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="icon">🔗</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无子链数据</p></div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="icon">🔗</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无子链数据</p></div></td></tr>';
       renderChainListPager('sub', 0);
       return;
     }
@@ -6316,6 +6316,7 @@ function subChainRowHtml(c, i) {
         <td title="${esc(c.description||'')}">${esc(trunc(c.description, 40))}</td>
         <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
         <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
+        <td>${mustInputParamsHtml(c.must_input_params)}</td>
         <td class="actions">
           <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="if(subChainEditConfirm(window._subChainsForEdit[${i}]))orchOpenInPage('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
           <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeSubChain('${esc(c.chain_id)}')">${actionIconSvg('test')}</button>
@@ -6432,33 +6433,36 @@ async function loadRootChains() {
   } catch (e) { showToast('加载根链失败: ' + e.message, 'error'); }
 }
 
+// 根链 / 子链列表「必需参数」单元格
+function mustInputParamsHtml(params) {
+  // 必需入参：与 Activity 列表展示参数方式一致，用芯片展示每个 {{arguments.xxx}} 的参数名
+  // 最多显示 2 个，多余数量用 "+N" 触发泡泡窗（复用 showHbPop/moveHbPop/hideHbPop 浮层）列出全部
+  params = params || [];
+  if (!params.length) {
+    return '<span style="color:var(--text-muted);font-size:.78rem">无</span>';
+  }
+  const shown = params.slice(0, 2);
+  const chip = k => '<span style="font-family:monospace;font-size:.74rem;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:6px;padding:2px 6px;white-space:nowrap">' + esc(k) + '</span>';
+  // 列表里的参数名可能是多级私有参数（如 N000002__fim5n.N000001__eka03.phone），过长时截断显示，悬停看全名，
+  // 避免撑宽「必需参数」列把名称、描述挤成竖排；泡泡窗里仍用完整芯片列出全部参数
+  const shortChip = k => '<span title="' + esc(k) + '" style="display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;font-family:monospace;font-size:.74rem;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:6px;padding:2px 6px;white-space:nowrap">' + esc(k) + '</span>';
+  const shownHtml = shown.map(shortChip).join('');
+  const moreHtml = params.length > 2
+    ? '<span class="param-more" style="font-family:monospace;font-size:.74rem;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;white-space:nowrap;cursor:pointer" ' +
+      'onmouseenter="showHbPop(event,this)" onmousemove="moveHbPop(event)" onmouseleave="hideHbPop()">+' + (params.length - 2) + '</span>'
+    : '';
+  const popItems = params.map(k => '<div class="hb-pop-item">' + chip(k) + '</div>').join('');
+  const popHtml = '<div class="hb-pop-title">必需入参（共 ' + params.length + ' 个）</div>' + popItems;
+  return '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:4px 8px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:max-content;max-width:240px">' +
+    shownHtml + moreHtml +
+    (moreHtml ? '<span style="display:none" data-pop="' + encodeURIComponent(popHtml) + '"></span>' : '') +
+    '</div>';
+}
+
 // 根链列表单行（i 为 _rootChainsForEdit 中的原始下标）
 function rootChainRowHtml(c, i) {
   const curVer = _rootCurVerMap[c.chain_id];
-  // 必需入参：与 Activity 列表展示参数方式一致，用芯片展示每个 {{arguments.xxx}} 的参数名
-  // 最多显示 2 个，多余数量用 "+N" 触发泡泡窗（复用 showHbPop/moveHbPop/hideHbPop 浮层）列出全部
-  const params = c.must_input_params || [];
-  let paramsHtml;
-  if (!params.length) {
-    paramsHtml = '<span style="color:var(--text-muted);font-size:.78rem">无</span>';
-  } else {
-    const shown = params.slice(0, 2);
-    const chip = k => '<span style="font-family:monospace;font-size:.74rem;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:6px;padding:2px 6px;white-space:nowrap">' + esc(k) + '</span>';
-    // 列表里的参数名可能是多级私有参数（如 N000002__fim5n.N000001__eka03.phone），过长时截断显示，悬停看全名，
-    // 避免撑宽「必需参数」列把名称、描述挤成竖排；泡泡窗里仍用完整芯片列出全部参数
-    const shortChip = k => '<span title="' + esc(k) + '" style="display:inline-block;max-width:180px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;font-family:monospace;font-size:.74rem;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:6px;padding:2px 6px;white-space:nowrap">' + esc(k) + '</span>';
-    const shownHtml = shown.map(shortChip).join('');
-    const moreHtml = params.length > 2
-      ? '<span class="param-more" style="font-family:monospace;font-size:.74rem;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:6px;padding:2px 6px;white-space:nowrap;cursor:pointer" ' +
-        'onmouseenter="showHbPop(event,this)" onmousemove="moveHbPop(event)" onmouseleave="hideHbPop()">+' + (params.length - 2) + '</span>'
-      : '';
-    const popItems = params.map(k => '<div class="hb-pop-item">' + chip(k) + '</div>').join('');
-    const popHtml = '<div class="hb-pop-title">必需入参（共 ' + params.length + ' 个）</div>' + popItems;
-    paramsHtml = '<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:4px 8px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:max-content;max-width:240px">' +
-      shownHtml + moreHtml +
-      (moreHtml ? '<span style="display:none" data-pop="' + encodeURIComponent(popHtml) + '"></span>' : '') +
-      '</div>';
-  }
+  const paramsHtml = mustInputParamsHtml(c.must_input_params);
   return `
   <tr>
     <td class="code-cell" title="${esc(c.chain_id)}">${esc(c.chain_id)}</td>
