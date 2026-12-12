@@ -3,6 +3,9 @@ package repo
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -189,6 +192,49 @@ func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, cha
 			return workflow.ErrReleaseStable
 		}
 		return tx.Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
+			Delete(&models.RootChainReleaseModel{}).Error
+	})
+}
+
+// DeleteByVersions 在一个事务里批量删除指定发布版本，全部成功或全部不删：
+// 任一版本不存在返回 ErrReleaseNotFound，含稳定版本返回 ErrReleaseStable，含当前生效版本返回 ErrReleaseInUse
+// （批量删除不处理生效版本，仅剩一条生效版本时走单条删除）。错误信息里带上违规的版本号。
+func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, chainID string, versions []int) error {
+	if len(versions) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var list []models.RootChainReleaseModel
+		if err := tx.Where("project = ? AND chain_id = ? AND version IN ?", project, chainID, versions).
+			Find(&list).Error; err != nil {
+			return err
+		}
+		found := make(map[int]models.RootChainReleaseModel, len(list))
+		for _, m := range list {
+			found[m.Version] = m
+		}
+		var missing, stable, current []string
+		for _, v := range versions {
+			m, ok := found[v]
+			switch {
+			case !ok:
+				missing = append(missing, "v"+strconv.Itoa(v))
+			case m.IsStable:
+				stable = append(stable, "v"+strconv.Itoa(v))
+			case m.IsCurrent:
+				current = append(current, "v"+strconv.Itoa(v))
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("%w: %s", workflow.ErrReleaseNotFound, strings.Join(missing, ", "))
+		}
+		if len(stable) > 0 {
+			return fmt.Errorf("%w: %s", workflow.ErrReleaseStable, strings.Join(stable, ", "))
+		}
+		if len(current) > 0 {
+			return fmt.Errorf("%w: %s", workflow.ErrReleaseInUse, strings.Join(current, ", "))
+		}
+		return tx.Where("project = ? AND chain_id = ? AND version IN ?", project, chainID, versions).
 			Delete(&models.RootChainReleaseModel{}).Error
 	})
 }

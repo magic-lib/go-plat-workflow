@@ -1262,6 +1262,35 @@ func (s *WorkflowService) DeleteRootChainRelease(ctx context.Context, project, c
 	return nil
 }
 
+// BatchDeleteRootChainReleases 批量删除根链的发布版本（逻辑删除，全部成功或全部不删）。
+// 稳定版本、当前生效版本不允许批量删除，校验在仓储层事务内完成；版本号去重，非正数直接拒绝。
+func (s *WorkflowService) BatchDeleteRootChainReleases(ctx context.Context, project, chainID string, versions []int) (int, error) {
+	seen := make(map[int]struct{}, len(versions))
+	uniq := make([]int, 0, len(versions))
+	for _, v := range versions {
+		if v <= 0 {
+			return 0, fmt.Errorf("invalid version: %d", v)
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		uniq = append(uniq, v)
+	}
+	if len(uniq) == 0 {
+		return 0, nil
+	}
+	if err := s.releaseRepo.DeleteByVersions(ctx, project, chainID, uniq); err != nil {
+		return 0, err
+	}
+	log.Ctx(ctx).Info().
+		Str("project", project).
+		Str("chain_id", chainID).
+		Ints("versions", uniq).
+		Msg("root chain releases batch deleted")
+	return len(uniq), nil
+}
+
 // clearOfflineRootChain 根链已没有生效的发布版本时，清理本进程的 DSL 缓存、引擎池实例与引擎加载的 chain，
 // 并广播给其他副本同步清理，避免之后的调用继续命中缓存里的旧版本。
 func (s *WorkflowService) clearOfflineRootChain(ctx context.Context, project, chainID string) {

@@ -274,6 +274,7 @@ func (ws *WebServer) registerRoutes() {
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/rollback", ws.handleRollbackRootChain)
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/set-current", ws.handleSetCurrentRelease)
 	ws.mux.HandleFunc("DELETE /api/root-chains/{chain_id}/releases/{version}", ws.handleDeleteRootChainRelease)
+	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/releases/batch-delete", ws.handleBatchDeleteRootChainReleases)
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/releases/{version}/stable", ws.handleSetRootChainReleaseStable)
 	ws.mux.HandleFunc("GET /api/releases/current", ws.handleListCurrentReleases)
 
@@ -1590,6 +1591,50 @@ func (ws *WebServer) handleDeleteRootChainRelease(w http.ResponseWriter, r *http
 	}
 	log.Info().Str("project", project).Str("chain_id", chainID).Int("version", version).Msg("root chain release deleted via web")
 	writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
+}
+
+type batchDeleteReleasesRequest struct {
+	Versions []int `json:"versions"`
+}
+
+// handleBatchDeleteRootChainReleases POST /api/root-chains/{chain_id}/releases/batch-delete
+// 批量删除发布版本：全部成功或全部不删；含稳定版本或当前生效版本时返回 409，版本不存在返回 404。
+func (ws *WebServer) handleBatchDeleteRootChainReleases(w http.ResponseWriter, r *http.Request) {
+	project := projectParam(r)
+	chainID := r.PathValue("chain_id")
+	if project == "" {
+		writeError(w, http.StatusBadRequest, "project query parameter is required")
+		return
+	}
+	var req batchDeleteReleasesRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if len(req.Versions) == 0 {
+		writeError(w, http.StatusBadRequest, "versions is required")
+		return
+	}
+	for _, v := range req.Versions {
+		if v <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid version")
+			return
+		}
+	}
+	deleted, err := ws.svc.BatchDeleteRootChainReleases(r.Context(), project, chainID, req.Versions)
+	if err != nil {
+		switch {
+		case errors.Is(err, workflow.ErrReleaseNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, workflow.ErrReleaseStable), errors.Is(err, workflow.ErrReleaseInUse):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	log.Info().Str("project", project).Str("chain_id", chainID).Ints("versions", req.Versions).Msg("root chain releases batch deleted via web")
+	writeJSON(w, http.StatusOK, map[string]any{"message": "deleted", "deleted": deleted})
 }
 
 // ============================================================
