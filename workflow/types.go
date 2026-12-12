@@ -342,6 +342,8 @@ type SubChainDef struct {
 	// RootChainRefs 引用了该子链（含子链嵌套传递引用）的全部根链，标明已发布还是仅草稿引用。
 	// 由列表接口实时计算填充，不入库；用于 SubChains 列表「Root 引用」列展示。
 	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
+	// MustInputParams 必须输入的参数列表（从 DSL 中 {{arguments.xxx}} 引用解析，不入库）
+	MustInputParams []string `json:"must_input_params"`
 }
 
 // RootChainUsageRef 引用某条记录（节点 / 子链 / activity）的根链信息，用于列表「Root 引用」列展示。
