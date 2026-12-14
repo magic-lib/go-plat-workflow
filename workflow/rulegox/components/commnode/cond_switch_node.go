@@ -140,7 +140,7 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 
 	durationMs := time.Now().UnixMilli() - startTime
 
-	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, durationMs, nodeStr, x.nodeName, "success", "info", relationType, allParams, nodeParams, conResult, nil)
+	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, durationMs, nodeStr, x.nodeName, "success", "info", relationType, allParams, nodeParams, condSwitchLogResult(nodeResp, conResult), nil)
 	if cliErr == nil && x.nodeLogCli == nil {
 		x.nodeLogCli = nodeCli
 	}
@@ -148,6 +148,15 @@ func (x *CondSwitchNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	msg.SetData(conv.String(allParams))
 
 	ctx.TellNext(msg, relationType)
+}
+
+// condSwitchLogResult 节点日志 result 记录的内容：配置了返回值时记录返回值（条件判断结果已体现在分支 True/False 上），
+// 未配置返回值时记录条件判断结果。
+func condSwitchLogResult(nodeResp map[string]any, conResult any) any {
+	if len(nodeResp) > 0 {
+		return nodeResp
+	}
+	return conResult
 }
 
 // applyNodeResponses 按节点的返回值定义（Configuration.responses）求值并写入本节点的返回值：
