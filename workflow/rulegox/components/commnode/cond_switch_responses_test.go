@@ -110,3 +110,17 @@ func TestCondSwitchNode_ConditionErrorGoesFailure(t *testing.T) {
 		t.Fatalf("condition error should route Failure, got relation=%s", relation)
 	}
 }
+
+// 节点日志 result：配置了返回值时记录返回值（条件结果已体现在分支上），未配置返回值时记录条件判断结果
+func TestCondSwitchLogResult(t *testing.T) {
+	resp := map[string]any{"retire_months": 286}
+	if got := condSwitchLogResult(resp, false); conv.String(got) != conv.String(resp) {
+		t.Fatalf("with responses should log responses, got %v", got)
+	}
+	if got := condSwitchLogResult(nil, false); got != false {
+		t.Fatalf("without responses should log condition result, got %v", got)
+	}
+	if got := condSwitchLogResult(map[string]any{}, true); got != true {
+		t.Fatalf("empty responses should log condition result, got %v", got)
+	}
+}
