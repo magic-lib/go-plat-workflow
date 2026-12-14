@@ -4383,7 +4383,9 @@ function renderLogItem(r) {
   const errStr = toStr(r.error_msg);
   if (errStr) segs.push('<div class="log-json" style="background:#3f1d1d;color:#fecaca">' + esc(errStr) + '</div>');
   if (payloadStr) segs.push('<div class="log-json"><span class="k">payload:</span> ' + esc(trunc(payloadStr, 2000000)) + '</div>');
-  if (resultStr) segs.push('<div class="log-json"><span class="k">result:</span> ' + esc(trunc(resultStr, 2000000)) + '</div>');
+  // 执行成功（无错误）时总显示 result：方法返回 null（如查无数据）也显示 null，避免看起来像没有记录结果
+  const showResult = resultStr || !errStr;
+  if (showResult) segs.push('<div class="log-json"><span class="k">result:</span> ' + esc(trunc(resultStr || 'null', 2000000)) + '</div>');
   const attrStr = toStr(r.attributes);
   if (attrStr) segs.push('<div class="log-json" style="background:#1e293b;color:#cbd5e1"><span class="k">attributes:</span> ' + esc(trunc(attrStr, 2000000)) + '</div>');
   return '<div class="log-item">' + segs.join('') + '</div>';
