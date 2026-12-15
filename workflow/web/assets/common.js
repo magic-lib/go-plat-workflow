@@ -10106,12 +10106,43 @@ function restoreOrchLeftPanel() {
 }
 
 function zoomOrchPreview(delta) {
-  _orchPreviewScale = Math.min(3, Math.max(0.3, _orchPreviewScale + delta));
+  // 取两位小数，避免 0.2 步长累加出 0.9999999 这类浮点误差（影响 100% 判断与缓存值）
+  _orchPreviewScale = Math.round(Math.min(3, Math.max(0.3, _orchPreviewScale + delta)) * 100) / 100;
   applyOrchPreviewScale();
+  saveOrchZoom();
 }
 
 function resetOrchPreview() {
   _orchPreviewScale = 1;
+  applyOrchPreviewScale();
+  saveOrchZoom();
+}
+
+// 编排页按「项目 + 编排目标 + 链 ID」记住缩放比，刷新后自动恢复；缩放回到 100% 时删除缓存。
+// 仅在 URL 带 chain_id 的编排页（/orch?target=root&chain_id=R000014&project=xxx）生效，新建未保存的链不记。
+function orchZoomStorageKey() {
+  const p = new URLSearchParams(location.search);
+  const chainId = p.get('chain_id') || '';
+  if (!chainId) return '';
+  return 'wf_orch_zoom:' + (p.get('project') || getProject() || '') + ':' + (p.get('target') || 'root') + ':' + chainId;
+}
+
+function saveOrchZoom() {
+  const key = orchZoomStorageKey();
+  if (!key) return;
+  try {
+    if (Math.round(_orchPreviewScale * 100) === 100) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(_orchPreviewScale));
+  } catch (e) { /* localStorage 不可用（隐私模式等）时不记忆缩放 */ }
+}
+
+function restoreOrchZoom() {
+  const key = orchZoomStorageKey();
+  if (!key) return;
+  let v = NaN;
+  try { v = parseFloat(localStorage.getItem(key)); } catch (e) { v = NaN; }
+  if (!(v >= 0.3 && v <= 3) || Math.round(v * 100) === 100) return;
+  _orchPreviewScale = v;
   applyOrchPreviewScale();
 }
 

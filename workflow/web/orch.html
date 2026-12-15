@@ -1020,6 +1020,8 @@ window.addEventListener('DOMContentLoaded', async function () {
       await loadOrchData();
     }
   } catch (e) { showToast('初始化编排失败: ' + e.message, 'error'); }
+  // 载入链后恢复该链上次的预览缩放比
+  restoreOrchZoom();
 });
 </script>
 </body>
