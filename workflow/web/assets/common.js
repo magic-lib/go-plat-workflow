@@ -10248,20 +10248,32 @@ async function renderOrchPreview() {
     if (el) {
       el.removeAttribute('data-processed');
       el.textContent = syntax;
+      // mermaid 按文字的屏幕尺寸计算节点框大小；若此时预览区带着缩放（放大后改连接重绘、刷新后恢复缓存的缩放比），
+      // 量出的文字尺寸会被放大，节点框随之变大而文字本身不变。渲染期间临时去掉缩放；
+      // 预览区 CSS 有 transform 过渡动画，需同时关掉过渡，否则量尺寸时仍处于放大状态。渲染后由 restoreOrchPreviewScaleAfterRender 恢复。
+      scaleBox.style.transition = 'none';
+      scaleBox.style.transform = 'none';
       await mermaid.run({ nodes: [el] });
       enhanceOrchPreviewNodes(el);
       enhanceOrchPreviewEdges(el);
       // 重绘后重新叠加 traceId 执行路径高亮（未查询时无操作）
       applyOrchTraceHighlight();
     }
-    applyOrchPreviewScale();
+    restoreOrchPreviewScaleAfterRender(scaleBox);
     // mermaid 内部布局可能稍晚稳定，延迟再居中一次确保内容位于视野中间
     setTimeout(centerOrchPreview, 60);
     // 图片尺寸在 mermaid 布局后才会最终确定，延迟再贴合一次高度
     setTimeout(syncOrchPreviewSize, 80);
   } catch(e) {
     scaleBox.innerHTML = '<div class="orch-preview-empty" style="color:#ef4444">渲染失败: ' + esc(e.message) + '</div><pre style="font-size:.7rem;margin-top:8px;white-space:pre-wrap;max-height:150px;overflow:auto">' + esc(syntax) + '</pre>';
+    restoreOrchPreviewScaleAfterRender(scaleBox);
   }
+}
+
+// 渲染结束后直接恢复缩放（不播放过渡动画，避免从 100% 闪到目标比例），下一帧再还原 CSS 过渡供手动缩放使用。
+function restoreOrchPreviewScaleAfterRender(scaleBox) {
+  applyOrchPreviewScale();
+  requestAnimationFrame(() => { scaleBox.style.transition = ''; });
 }
 
 // ============================================================
