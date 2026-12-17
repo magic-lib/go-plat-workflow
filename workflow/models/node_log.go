@@ -33,6 +33,9 @@ type NodeLogModel struct {
 	ChainID string `gorm:"column:chain_id;type:varchar(128);index;default:''" json:"chain_id"`
 	// CallPath 子链调用路径（调用子链的子链节点实例 ID，嵌套用 "/" 拼接）；主链节点为空。
 	CallPath string `gorm:"column:call_path;type:varchar(500);default:''" json:"call_path"`
+	// ExecID 本次执行的唯一 ID（每次流程启动生成），同一次执行的节点日志共用，统计按它划分执行；上线前的旧数据为空。
+	// 不建索引：正式库该表数百万行，AutoMigrate 启动时建索引耗时长；统计本身是全表扫描分组用不上索引。
+	ExecID string `gorm:"column:exec_id;type:varchar(64);default:''" json:"exec_id"`
 	// 索引说明（日志量大时的主要查询）：
 	//   idx_nl_created      每日按 created_at 清理过期日志
 	//   idx_nl_proj_created 按项目 + 日期统计访问量/错误量
@@ -68,6 +71,7 @@ func (m *NodeLogModel) ToDef() *workflow.NodeLogDef {
 		RelationType:       m.RelationType,
 		ChainID:            m.ChainID,
 		CallPath:           m.CallPath,
+		ExecID:             m.ExecID,
 		CreatedAt:          m.CreatedAt,
 	}
 }
@@ -93,4 +97,5 @@ func (m *NodeLogModel) FromDef(def *workflow.NodeLogDef) {
 	m.RelationType = def.RelationType
 	m.ChainID = def.ChainID
 	m.CallPath = def.CallPath
+	m.ExecID = def.ExecID
 }

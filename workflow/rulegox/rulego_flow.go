@@ -69,6 +69,9 @@ type ActivityMetaData struct {
 	ChainID string `json:"chain_id,omitempty"`
 	// CallPath 子链调用路径：由调用子链节点在进入子链前追加自身实例 ID（嵌套用 "/" 拼接），子链结束后恢复。
 	CallPath string `json:"call_path,omitempty"`
+	// ExecID 本次执行的唯一 ID：StartWorkFlow 每次启动都重新生成，同一次执行（含子链）的节点日志共用，
+	// 写入 wf_node_logs.exec_id，用于统计时准确划分「一次执行」（trace_id 按业务单号生成，会被多次执行复用）。
+	ExecID string `json:"exec_id,omitempty"`
 }
 
 func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData *ActivityMetaData) error {
@@ -85,6 +88,8 @@ func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData 
 		return fmt.Errorf("环境不能为空")
 	}
 	metaData.TraceId = id.GetUUID(metaData.TraceId)
+	// 每次启动都重新生成执行 ID，不沿用调用方传入的值（调用根链节点会以新的执行启动被调用的根链）。
+	metaData.ExecID = id.NewUUID()
 	metaData.RootChainID = actConfig.RootChainDSL.RuleChain.ID
 	metaData.RootChainName = actConfig.RootChainDSL.RuleChain.Name
 	actConfig.FlowContext.SetTraceId(metaData.TraceId)

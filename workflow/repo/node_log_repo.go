@@ -55,7 +55,7 @@ func (r *NodeLogRepo) ListByNode(ctx context.Context, project, nodeID string, li
 	return defs, total, nil
 }
 
-// StatsByDay 按 node + 天聚合统计每个 node 每天的访问量（总条数）与错误量（error_msg 非空条数）。
+// StatsByDay 按 node + 天聚合统计每个 node 每天的访问量（总条数）与错误量（error_msg 非空条数），只算发布版本的执行。
 // days 表示统计最近 N 天（基于 created_at）；env 为空表示不限定环境；nodeID 为空表示统计全部 node。
 // 返回结果按日期升序、node_id 升序排序，便于前端按日期横轴、node 分系列绘制。
 func (r *NodeLogRepo) StatsByDay(ctx context.Context, project, env, nodeID string, days int) ([]workflow.NodeLogDayStat, error) {
@@ -80,7 +80,8 @@ func (r *NodeLogRepo) StatsByDay(ctx context.Context, project, env, nodeID strin
 		Select("node_id, node_name, DATE_FORMAT(created_at, '%Y-%m-%d') as date, COUNT(*) as total, "+
 			"SUM(CASE WHEN error_msg <> '' THEN 1 ELSE 0 END) as errors").
 		// 按 ts（有索引，与 created_at 同一时刻写入）过滤，created_at 无索引
-		Where("project = ? AND ts >= ?", project, since.Unix())
+		Where("project = ? AND ts >= ?", project, since.Unix()).
+		Where(statsReleasedOnly)
 	if env != "" {
 		query = query.Where("env = ?", env)
 	}
@@ -126,6 +127,10 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
+// statsReleasedOnly 统计只算发布版本的执行：发布版本执行的日志 root_chain_release_id 形如 R000005@3，
+// 根链草稿调试执行（BuildLoadAndExecute）、节点单测等开发中的执行该字段为空，不计入统计。
+const statsReleasedOnly = "root_chain_release_id <> ''"
+
 // statsNodeLogTable 统计查询用的表名：忽略所有以 project 开头的联合索引。
 // 统计按「项目 + ts 时间范围」扫大量日志，这些索引都只能用上 project 一列，帮不了 ts 范围过滤，
 // 走它们会对每行回表随机读，正式库约 100 万行时比全表顺序扫描慢约一倍（30 天 8s vs 5.5s，7 天 4.3s vs 2.1s）。
@@ -137,20 +142,27 @@ func escapeLike(s string) string {
 // 改名或删除索引时要同步修改这里。新增以 project 开头的索引时也要考虑是否加进来。
 const statsNodeLogTable = "wf_node_logs IGNORE INDEX (idx_node_proj, idx_nl_proj_id, idx_nl_proj_created)"
 
+// statsExecKey 统计时划分「一次执行」的分组键（与 root_chain_id 一起分组）：
+//   - 有 exec_id（每次流程启动生成）时按 exec_id，准确区分同一业务单号的多次执行；
+//   - exec_id 为空（上线前的旧数据、未升级的 worker 上报）时回退为 trace_id + 10 分钟窗口（见 workflow.StatsExecWindow）。
+//     trace_id 按业务单号生成会被复用，窗口内的多次执行会被合并，耗时偏大。
+var statsExecKey = fmt.Sprintf("IF(exec_id <> '', exec_id, CONCAT(trace_id, '#', ts DIV %d))", workflow.StatsExecWindow)
+
 // ExecBuckets 按执行聚合 node 日志后，再按（根链、发布版本、耗时分桶）汇总执行次数、失败次数与耗时。
-// 一次执行 = 同一 trace_id + 根链 + 10 分钟窗口（见 workflow.StatsExecWindow）。
-// ts 为节点结束时间（秒），开始时间取 ts*1000 - duration_ms。未带 trace_id 的日志不计入。
+// 一次执行见 statsExecKey：有 exec_id 按 exec_id 划分，旧数据回退为同一 trace_id + 10 分钟窗口。
+// ts 为节点结束时间（秒），开始时间取 ts*1000 - duration_ms。exec_id、trace_id 都为空的日志不计入。
 // 只返回分桶汇总而不是逐次执行明细，避免大流量项目把几十万行搬到应用层。
 func (r *NodeLogRepo) ExecBuckets(ctx context.Context, project, env string, since time.Time) ([]workflow.StatsExecBucketRow, error) {
 	inner := r.db.WithContext(ctx).Table(statsNodeLogTable).
 		Select("root_chain_id, MAX(root_chain_release_id) as release_id, "+
 			"MAX(ts*1000) - MIN(ts*1000 - duration_ms) as dur, MAX(ts*1000) as end_ms, "+
 			"SUM(CASE WHEN error_msg <> '' THEN 1 ELSE 0 END) as errors").
-		Where("project = ? AND ts >= ? AND trace_id <> ''", project, since.Unix())
+		Where("project = ? AND ts >= ? AND (exec_id <> '' OR trace_id <> '')", project, since.Unix()).
+		Where(statsReleasedOnly)
 	if env != "" {
 		inner = inner.Where("env = ?", env)
 	}
-	inner = inner.Group(fmt.Sprintf("root_chain_id, trace_id, ts DIV %d", workflow.StatsExecWindow))
+	inner = inner.Group("root_chain_id, " + statsExecKey)
 	var rows []workflow.StatsExecBucketRow
 	err := r.db.WithContext(ctx).Table("(?) as t", inner).
 		Select("root_chain_id, release_id, FLOOR(LN(GREATEST(dur, 0) + 1) * 10) as bucket, COUNT(*) as count, " +
@@ -171,7 +183,8 @@ func (r *NodeLogRepo) NodeTotals(ctx context.Context, project, env string, since
 	}
 	query := r.db.WithContext(ctx).Table(statsNodeLogTable).
 		Select("COUNT(*) as total, COALESCE(SUM(CASE WHEN error_msg <> '' THEN 1 ELSE 0 END), 0) as errors").
-		Where("project = ? AND ts >= ?", project, since.Unix())
+		Where("project = ? AND ts >= ?", project, since.Unix()).
+		Where(statsReleasedOnly)
 	if env != "" {
 		query = query.Where("env = ?", env)
 	}
@@ -191,7 +204,8 @@ func (r *NodeLogRepo) ErrorGroups(ctx context.Context, project, env string, sinc
 	query := r.db.WithContext(ctx).Table(statsNodeLogTable).
 		Select("SUBSTRING_INDEX(node_id, '__', 1) as node_id, node_name, LEFT(error_msg, 300) as error_msg, "+
 			"COUNT(*) as count, MAX(ts) as last_ts, MAX(trace_id) as trace_id").
-		Where("project = ? AND ts >= ? AND error_msg <> ''", project, since.Unix())
+		Where("project = ? AND ts >= ? AND error_msg <> ''", project, since.Unix()).
+		Where(statsReleasedOnly)
 	if env != "" {
 		query = query.Where("env = ?", env)
 	}
