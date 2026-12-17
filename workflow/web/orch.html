@@ -260,6 +260,53 @@
       </div>
       <div id="node-chaincall-hint" style="font-size:.75rem;color:var(--text-muted);margin-top:6px">不选择时，在根链编排里添加该节点时再选择目标根链。</div>
     </div>
+    <div class="form-group" id="node-loop-section" style="display:none">
+      <label style="display:block">循环配置 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（编排时只需给参数 loop_items 配置数据来源；每一项执行一次循环体子链，返回值 result 与 loop_items 一一对应）</span></label>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="node-loop-body">循环体子链 *</label>
+          <select id="node-loop-body" onchange="onNodeLoopBodyChange()"></select>
+        </div>
+        <div class="form-group">
+          <label for="node-loop-items-type">循环数据类型 *</label>
+          <select id="node-loop-items-type" onchange="onNodeLoopItemsTypeChange()">
+            <option value="slice">slice（数组，按下标逐项执行，result 为等长数组）</option>
+            <option value="object">object（对象，按键逐项执行，result 为同键对象）</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <span>每一项的属性 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（执行前按定义校验必填、转换类型；不定义时每一项原样使用）</span></span>
+          <button type="button" class="btn btn-sm btn-outline" onclick="addNodeLoopFieldRow()">+ 添加属性</button>
+        </label>
+        <div id="node-loop-fields"></div>
+        <div id="node-loop-fields-empty" class="override-empty">未定义属性，每一项原样传给子链参数映射。</div>
+      </div>
+      <div class="form-group">
+        <label>子链参数映射 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（列出循环体子链的必需参数，每一轮按这里的取值传给子链；子链只拿到这些参数）</span></label>
+        <div id="node-loop-mapping"></div>
+        <datalist id="node-loop-mapping-options"></datalist>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="node-loop-max">最大循环次数</label>
+          <input type="number" id="node-loop-max" min="1" max="1000" value="100" oninput="syncNodeLoopConfig()">
+        </div>
+        <div class="form-group">
+          <label for="node-loop-concurrency">并发数</label>
+          <input type="number" id="node-loop-concurrency" min="1" max="20" value="1" oninput="syncNodeLoopConfig()">
+        </div>
+        <div class="form-group">
+          <label for="node-loop-fail">失败策略</label>
+          <select id="node-loop-fail" onchange="syncNodeLoopConfig()">
+            <option value="stop">任一项失败即停止，节点走失败分支</option>
+            <option value="continue">跳过失败的项继续执行</option>
+          </select>
+        </div>
+      </div>
+      <div style="font-size:.75rem;color:var(--text-muted)">失败或没有执行的项，在 result 里对应位置为 null；各项的失败原因记在节点日志的 loop_stats 里。</div>
+    </div>
     <div class="form-group" id="node-activity-section" style="display:none">
       <label style="display:block">
         <span>Activity 编排（二维数组：外层阶段<strong>串行</strong>执行，同阶段内活动<strong>并行</strong>执行）</span>

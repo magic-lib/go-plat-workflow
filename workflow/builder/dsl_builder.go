@@ -65,7 +65,7 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	}
 
 	// 2. 查询子链（仅当前项目，避免加载其他项目的子链）；循环节点的循环体子链也一并查询，用于嵌入
-	subChains, err := b.subChainStore.ListByIDs(ctx, req.Project, withLoopBodySubChainIDs(dedupBaseIDs(req.SubChainIDs), req.NodeParamOverrides))
+	subChains, err := b.subChainStore.ListByIDs(ctx, req.Project, withLoopBodySubChainIDs(dedupBaseIDs(req.SubChainIDs), req.NodeParamOverrides, nodes))
 	if err != nil {
 		return nil, fmt.Errorf("%w: query sub chains: %v", workflow.ErrDSLBuildFailed, err)
 	}
@@ -214,7 +214,7 @@ func (b *DSLBuilder) AssembleSubChain(ctx context.Context, req *workflow.BuildSu
 	}
 
 	// 查询嵌套子链（仅当前项目）；循环节点的循环体子链也一并查询，用于嵌入
-	subChains, err := b.subChainStore.ListByIDs(ctx, req.Project, withLoopBodySubChainIDs(dedupBaseIDs(req.SubChainIDs), req.NodeParamOverrides))
+	subChains, err := b.subChainStore.ListByIDs(ctx, req.Project, withLoopBodySubChainIDs(dedupBaseIDs(req.SubChainIDs), req.NodeParamOverrides, nodes))
 	if err != nil {
 		return nil, fmt.Errorf("%w: query sub chains: %v", workflow.ErrDSLBuildFailed, err)
 	}
@@ -646,7 +646,8 @@ func (b *DSLBuilder) buildRuleNodes(instances []instanceRef, defById map[string]
 		// 循环节点：循环配置（模式、数据来源、循环体等，JSON 对象）以保留 key 存在参数覆盖里，移到 configuration.loop，
 		// 不作为入参；其余覆盖参数是循环体为根链时传给目标根链的入参映射。
 		if node.Type == common.LoopNodeTypeName {
-			if raw, ok := frontendMap[common.LoopConfigKey]; ok {
+			// 节点定义里已配置循环（items_type + 循环体子链）时以节点定义为准，忽略实例上残留的循环配置
+			if raw, ok := frontendMap[common.LoopConfigKey]; ok && !isDefLoopConfig(config[common.LoopConfigField]) {
 				if loopCfg := parseLoopConfigOverride(raw); loopCfg != nil {
 					config[common.LoopConfigField] = loopCfg
 				}
@@ -867,7 +868,7 @@ func (b *DSLBuilder) buildRuleChain(req *workflow.BuildRequest, nodeDefs []*work
 			continue
 		}
 		loop, ok := n.Configuration[common.LoopConfigField].(map[string]any)
-		if !ok || conv.String(loop["body_type"]) != common.LoopBodySubChain {
+		if !ok || !isLoopSubChainBody(loop) {
 			continue
 		}
 		if eid, ok := embeddedIDs[strings.TrimSpace(conv.String(loop["body_id"]))]; ok {
@@ -1049,11 +1050,23 @@ func keepSubChainOverrides(out, pruned map[string]map[string]interface{}, subCha
 }
 
 // withLoopBodySubChainIDs 在子链 ID 列表后追加循环节点（循环体为子链）引用的子链 ID，去重。
-// 循环配置以保留 key 存在 node_param_overrides 里（{src, value} 或直接是配置），只有循环节点会有。
-func withLoopBodySubChainIDs(ids []string, overrides map[string]map[string]interface{}) []string {
+// 循环体来自两处：节点定义里配置的循环（configuration.loop）；按实例配置的循环，
+// 以保留 key 存在 node_param_overrides 里（{src, value} 或直接是配置）。
+func withLoopBodySubChainIDs(ids []string, overrides map[string]map[string]interface{}, nodes []*workflow.NodeDef) []string {
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		seen[id] = true
+	}
+	for _, n := range nodes {
+		if n == nil || n.Type != common.LoopNodeTypeName {
+			continue
+		}
+		if cfg := nodeDefLoopConfig(n); cfg != nil {
+			if id := strings.TrimSpace(conv.String(cfg["body_id"])); id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
 	}
 	instIDs := make([]string, 0, len(overrides))
 	for instID := range overrides {
@@ -1071,7 +1084,7 @@ func withLoopBodySubChainIDs(ids []string, overrides map[string]map[string]inter
 			}
 		}
 		cfg := parseLoopConfigOverride(raw)
-		if conv.String(cfg["body_type"]) != common.LoopBodySubChain {
+		if !isLoopSubChainBody(cfg) {
 			continue
 		}
 		if id := strings.TrimSpace(conv.String(cfg["body_id"])); id != "" && !seen[id] {
@@ -1080,4 +1093,38 @@ func withLoopBodySubChainIDs(ids []string, overrides map[string]map[string]inter
 		}
 	}
 	return ids
+}
+
+// nodeDefLoopConfig 节点定义里配置的循环（configuration.loop 且配置了 items_type 与循环体），没有时返回 nil。
+func nodeDefLoopConfig(n *workflow.NodeDef) map[string]any {
+	if n == nil || len(n.Configuration) == 0 {
+		return nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(n.Configuration, &cfg); err != nil {
+		return nil
+	}
+	loop, ok := cfg[common.LoopConfigField].(map[string]any)
+	if !ok || !isDefLoopConfig(loop) {
+		return nil
+	}
+	return loop
+}
+
+// isDefLoopConfig 循环配置是否为节点定义方式：配置了循环数据类型 items_type 与循环体。
+func isDefLoopConfig(raw any) bool {
+	loop, ok := raw.(map[string]any)
+	if !ok {
+		return false
+	}
+	return strings.TrimSpace(conv.String(loop["items_type"])) != "" && strings.TrimSpace(conv.String(loop["body_id"])) != ""
+}
+
+// isLoopSubChainBody 循环体是否为子链；节点定义方式没写 body_type 时默认子链。
+func isLoopSubChainBody(loop map[string]any) bool {
+	bodyType := strings.TrimSpace(conv.String(loop["body_type"]))
+	if bodyType == "" && strings.TrimSpace(conv.String(loop["items_type"])) != "" {
+		return true
+	}
+	return bodyType == common.LoopBodySubChain
 }

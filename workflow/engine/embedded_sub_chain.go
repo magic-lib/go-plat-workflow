@@ -122,7 +122,8 @@ func IsSubChainNode(n *types.RuleNode) bool {
 }
 
 // FlowTargets 返回节点列表里子链节点引用的子链（按出现顺序，按 TargetID 去重）。
-// 循环体为子链的循环节点（custom/Loop）也算：它每轮把执行上下文交给子链，与外层链共用入参（Scoped=false）。
+// 循环体为子链的循环节点（custom/Loop）也算：按实例配置的循环每轮把执行上下文交给子链，与外层链共用入参（Scoped=false）；
+// 在节点定义里配置的循环按参数映射传参，不共用（Scoped=true）。
 func FlowTargets(nodes []*types.RuleNode) []FlowTarget {
 	var out []FlowTarget
 	seen := make(map[string]bool)
@@ -165,6 +166,7 @@ func LoopSubChainTarget(n *types.RuleNode) (FlowTarget, bool) {
 		BodyType   string `json:"body_type"`
 		BodyID     string `json:"body_id"`
 		BodyTarget string `json:"body_target"`
+		ItemsType  string `json:"items_type"`
 	}
 	switch raw := n.Configuration[common.LoopConfigField].(type) {
 	case nil:
@@ -180,14 +182,21 @@ func LoopSubChainTarget(n *types.RuleNode) (FlowTarget, bool) {
 		}
 	}
 	subID := strings.TrimSpace(cfg.BodyID)
-	if strings.TrimSpace(cfg.BodyType) != common.LoopBodySubChain || subID == "" {
+	// 节点定义方式（配置了 items_type）不填 body_type 时默认子链
+	defMode := strings.TrimSpace(cfg.ItemsType) != ""
+	bodyType := strings.TrimSpace(cfg.BodyType)
+	if bodyType == "" && defMode {
+		bodyType = common.LoopBodySubChain
+	}
+	if bodyType != common.LoopBodySubChain || subID == "" {
 		return FlowTarget{}, false
 	}
 	target := stripProject(strings.TrimSpace(cfg.BodyTarget))
 	if target == "" {
 		target = subID
 	}
-	return FlowTarget{SubChainID: subID, TargetID: target}, true
+	// 节点定义方式每轮只把映射的参数传给子链（与调用子链节点一致），子链不与外层链共用入参
+	return FlowTarget{SubChainID: subID, TargetID: target, Scoped: defMode}, true
 }
 
 func stripProject(ref string) string {

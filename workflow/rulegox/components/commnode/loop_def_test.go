@@ -1,0 +1,179 @@
+package commnode
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/magic-lib/go-plat-utils/conv"
+	"github.com/magic-lib/go-plat-utils/plugins/paramx"
+	"github.com/rulego/rulego/api/types"
+)
+
+// loopDefResultOf 取节点定义方式循环节点的输出 result 与执行统计。
+func loopDefResultOf(t *testing.T, out *paramx.FlowContext) (any, map[string]any) {
+	t.Helper()
+	step := out.GetStep("N000020__loop")
+	if step == nil {
+		t.Fatalf("loop step missing")
+	}
+	resp, ok := step.Responses.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected responses: %s", conv.String(step.Responses))
+	}
+	if len(resp) != 1 {
+		t.Fatalf("responses should only have result: %s", conv.String(resp))
+	}
+	stats, _ := step.Arguments["loop_stats"].(map[string]any)
+	return resp["result"], stats
+}
+
+func TestLoopNodeDef_SliceWithSchemaAndMapping(t *testing.T) {
+	cfg := `{"items_type":"slice","body_id":"S000001",
+		"item_schema":[{"key":"id","type":"string","required":true},{"key":"age","type":"int64"}],
+		"arg_mapping":[{"key":"uid","value":"{{arguments._loop.item.id}}"}]}`
+	args := `[{"key":"loop_items","value":"[{\"id\":1,\"age\":\"20\"},{\"id\":2,\"age\":\"30\"}]","type":"slice"}]`
+	// 外层的 uid 不应传进子链：子链只拿到映射的参数
+	relation, out, err := runLoopChain(t, "loop_def_slice", cfg, args, map[string]any{"uid": "outer"})
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	result, stats := loopDefResultOf(t, out)
+	list, ok := result.([]any)
+	if !ok || len(list) != 2 {
+		t.Fatalf("result should be slice of 2: %s", conv.String(result))
+	}
+	for i, want := range []struct{ uid, age string }{{"1", "20"}, {"2", "30"}} {
+		m, _ := list[i].(map[string]any)
+		item, _ := m["item"].(map[string]any)
+		if conv.String(m["uid"]) != want.uid || conv.String(item["id"]) != want.uid || conv.String(item["age"]) != want.age {
+			t.Fatalf("result[%d]: %s", i, conv.String(list[i]))
+		}
+	}
+	if conv.String(stats["success"]) != "2" || conv.String(stats["failed"]) != "0" {
+		t.Fatalf("stats: %s", conv.String(stats))
+	}
+}
+
+func TestLoopNodeDef_ObjectResultKeyed(t *testing.T) {
+	cfg := `{"items_type":"object","body_type":"subchain","body_id":"S000001",
+		"arg_mapping":[{"key":"uid","value":"{{arguments._loop.key}}"}]}`
+	args := `[{"key":"loop_items","value":"{{steps.N000001__src.responses.obj}}","type":"map"}]`
+	_, out, err := runLoopChain(t, "loop_def_object", cfg, args, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ := loopDefResultOf(t, out)
+	m, ok := result.(map[string]any)
+	if !ok || len(m) != 2 {
+		t.Fatalf("result should be object of 2: %s", conv.String(result))
+	}
+	for k, want := range map[string]string{"x": "1", "y": "2"} {
+		r, _ := m[k].(map[string]any)
+		if conv.String(r["item"]) != want || conv.String(r["uid"]) != k {
+			t.Fatalf("result[%s]: %s", k, conv.String(m[k]))
+		}
+	}
+}
+
+func TestLoopNodeDef_NoMappingScoped(t *testing.T) {
+	cfg := `{"items_type":"slice","body_id":"S000001"}`
+	args := `[{"key":"loop_items","value":"[\"a\"]","type":"slice"}]`
+	_, out, err := runLoopChain(t, "loop_def_scoped", cfg, args, map[string]any{"uid": 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ := loopDefResultOf(t, out)
+	list, _ := result.([]any)
+	if len(list) != 1 {
+		t.Fatalf("result: %s", conv.String(result))
+	}
+	m, _ := list[0].(map[string]any)
+	if m["uid"] != nil || conv.String(m["item"]) != "a" {
+		t.Fatalf("outer argument leaked into sub chain: %s", conv.String(m))
+	}
+}
+
+func TestLoopNodeDef_ItemsTypeMismatch(t *testing.T) {
+	cfg := `{"items_type":"object","body_id":"S000001"}`
+	args := `[{"key":"loop_items","value":"{{steps.N000001__src.responses.list}}","type":"map"}]`
+	relation, _, err := runLoopChain(t, "loop_def_mismatch", cfg, args, nil)
+	if relation != types.Failure || err == nil || !strings.Contains(err.Error(), "loop_items 应为 object") {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+}
+
+func TestLoopNodeDef_ContinueKeepsPositions(t *testing.T) {
+	cfg := `{"items_type":"slice","body_id":"S000001","fail_policy":"continue",
+		"item_schema":[{"key":"id","type":"int64","required":true}]}`
+	args := `[{"key":"loop_items","value":"[{\"id\":1},{},{\"id\":\"x\"},{\"id\":3}]","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_continue", cfg, args, nil)
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	result, stats := loopDefResultOf(t, out)
+	list, _ := result.([]any)
+	if len(list) != 4 || list[0] == nil || list[1] != nil || list[2] != nil || list[3] == nil {
+		t.Fatalf("result: %s", conv.String(result))
+	}
+	errs := conv.String(stats["errors"])
+	if conv.String(stats["failed"]) != "2" || !strings.Contains(errs, "缺少必填属性 id") || !strings.Contains(errs, "属性 id") {
+		t.Fatalf("stats: %s", conv.String(stats))
+	}
+}
+
+func TestLoopNodeDef_StopFillsNull(t *testing.T) {
+	cfg := `{"items_type":"slice","body_id":"S000001"}`
+	args := `[{"key":"loop_items","value":"[\"a\",\"bad\",\"c\"]","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_stop", cfg, args, nil)
+	if relation != types.Failure || err == nil {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	result, _ := loopDefResultOf(t, out)
+	list, _ := result.([]any)
+	if len(list) != 3 || list[0] == nil || list[1] != nil || list[2] != nil {
+		t.Fatalf("result: %s", conv.String(result))
+	}
+}
+
+func TestLoopConfigNormalizeDef(t *testing.T) {
+	cases := []struct {
+		cfg     LoopConfig
+		wantErr string
+	}{
+		{LoopConfig{ItemsType: "slice", BodyID: "S1", Range: "[1]"}, ""},
+		{LoopConfig{ItemsType: "list", BodyID: "S1", Range: "[1]"}, "循环数据类型只能是"},
+		{LoopConfig{ItemsType: "slice", Mode: LoopModeWhile, Condition: "true", BodyID: "S1"}, "只支持遍历"},
+		{LoopConfig{ItemsType: "slice", BodyType: "rootchain", BodyID: "R1", Range: "[1]"}, "循环体只能是子链"},
+		{LoopConfig{ItemsType: "slice", BodyID: "S1", Range: "[1]", ItemSchema: []LoopItemField{{Key: "a"}, {Key: "a"}}}, "重复"},
+		{LoopConfig{ItemsType: "slice", BodyID: "S1", Range: "[1]", ArgMapping: []LoopArgMapping{{Key: "", Value: "x"}}}, "参数名不能为空"},
+		{LoopConfig{ItemsType: "object", BodyID: "S1"}, "loop_items"},
+	}
+	for i, c := range cases {
+		cfg := c.cfg
+		err := cfg.normalize()
+		if c.wantErr == "" {
+			if err != nil || cfg.Mode != LoopModeForeach || cfg.BodyType != "subchain" {
+				t.Fatalf("case %d: err=%v cfg=%+v", i, err, cfg)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Fatalf("case %d: want %q, got %v", i, c.wantErr, err)
+		}
+	}
+}
+
+func TestConvertLoopField(t *testing.T) {
+	if v, err := convertLoopField("int64", "12"); err != nil || conv.String(v) != "12" {
+		t.Fatalf("int64: %v %v", v, err)
+	}
+	if v, err := convertLoopField("slice", `[1,2]`); err != nil || len(v.([]any)) != 2 {
+		t.Fatalf("slice: %v %v", v, err)
+	}
+	if _, err := convertLoopField("map", `[1]`); err == nil {
+		t.Fatalf("map from array should fail")
+	}
+	if _, err := convertLoopField("bool", "maybe"); err == nil {
+		t.Fatalf("bool from maybe should fail")
+	}
+}

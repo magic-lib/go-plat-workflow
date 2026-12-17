@@ -1061,6 +1061,10 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 		if err := checkLoopNodes(append(draftChain.Metadata.Nodes, subNodes...)); err != nil {
 			return nil, err
 		}
+		// 节点定义方式的循环节点：循环体子链的必填参数都要有映射
+		if err := s.checkLoopBodyArgs(ctx, project, draftChain, append(draftChain.Metadata.Nodes, subNodes...)); err != nil {
+			return nil, err
+		}
 		// 调用根链节点：目标根链必须已发布、入参配置齐全，且不能形成循环调用
 		if err := s.checkRootChainCalls(ctx, project, chainID, append(draftChain.Metadata.Nodes, subNodes...)); err != nil {
 			return nil, err

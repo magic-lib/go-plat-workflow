@@ -281,4 +281,9 @@ func TestLoopSubChainTarget(t *testing.T) {
 	if _, ok := LoopSubChainTarget(&types.RuleNode{Type: "flow"}); ok {
 		t.Fatal("flow node is not a loop")
 	}
+	// 节点定义方式（配置了 items_type）：不写 body_type 时默认子链，按参数映射传参（Scoped）
+	n.Configuration[common.LoopConfigField] = map[string]any{"items_type": "slice", "body_id": "S2"}
+	if ft, ok := LoopSubChainTarget(n); !ok || ft.SubChainID != "S2" || ft.TargetID != "S2" || !ft.Scoped {
+		t.Fatalf("ft=%+v ok=%v", ft, ok)
+	}
 }

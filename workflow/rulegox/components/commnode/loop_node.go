@@ -35,6 +35,12 @@ const (
 	LoopFailContinue = "continue" // 跳过失败的轮次继续执行，最后汇总错误，节点走 Success
 )
 
+// 循环数据类型（节点定义里配置的循环）
+const (
+	LoopItemsSlice  = "slice"  // 数组：按下标逐项执行，result 为等长数组
+	LoopItemsObject = "object" // 对象：按键逐项执行，result 为同键对象
+)
+
 // 循环限制
 const (
 	DefaultLoopMaxIterations = 100
@@ -69,6 +75,37 @@ type LoopConfig struct {
 	IntervalMs int `json:"interval_ms,omitempty"`
 	// FailPolicy 失败策略：stop / continue，默认 stop
 	FailPolicy string `json:"fail_policy,omitempty"`
+
+	// 以下为在节点定义（编辑 Node 页）里配置的循环，ItemsType 非空即按这种方式执行：
+	// 只支持遍历、循环体只能是子链；每轮按 ArgMapping 给子链传参（子链只拿到映射的参数），
+	// 输出为 {"result": ...}，与 loop_items 一一对应。
+
+	// ItemsType 循环数据 loop_items 的类型：slice / object
+	ItemsType string `json:"items_type,omitempty"`
+	// ItemSchema 每一项的属性定义：执行前按定义校验必填、转换类型；为空时每一项原样使用
+	ItemSchema []LoopItemField `json:"item_schema,omitempty"`
+	// ArgMapping 子链入参映射：key 为子链参数名，value 一般引用循环变量，如 {{arguments._loop.item.phone}}
+	ArgMapping []LoopArgMapping `json:"arg_mapping,omitempty"`
+}
+
+// LoopItemField 循环数据每一项的一个属性。
+type LoopItemField struct {
+	Key         string `json:"key"`
+	Label       string `json:"label,omitempty"`
+	Type        string `json:"type,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// LoopArgMapping 子链一个入参的取值。
+type LoopArgMapping struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// DefMode 是否为节点定义里配置的循环（配置了循环数据类型）。
+func (c *LoopConfig) DefMode() bool {
+	return strings.TrimSpace(c.ItemsType) != ""
 }
 
 // LoopIterationError 某一轮的失败信息。
@@ -89,6 +126,38 @@ type LoopResult struct {
 	Errors []LoopIterationError `json:"errors"`
 	// BreakIndex 因跳出条件结束时的轮次序号（从 0 开始），没有跳出为 -1
 	BreakIndex int `json:"break_index"`
+
+	// items 本次遍历的数据，byIndex 成功轮次的结果（按轮次序号），用于生成节点定义方式的 result
+	items   []loopItem
+	byIndex map[int]any
+}
+
+// defResult 节点定义方式的输出：loop_items 为数组时 result 是等长数组，为对象时是同键对象；
+// 失败或没有执行的项为 null。
+func (r *LoopResult) defResult(itemsType string) map[string]any {
+	if itemsType == LoopItemsObject {
+		out := make(map[string]any, len(r.items))
+		for i, it := range r.items {
+			out[it.key] = r.byIndex[i]
+		}
+		return map[string]any{"result": out}
+	}
+	out := make([]any, len(r.items))
+	for i := range r.items {
+		out[i] = r.byIndex[i]
+	}
+	return map[string]any{"result": out}
+}
+
+// stats 执行统计，写进节点日志的入参里，方便排查每轮的失败原因。
+func (r *LoopResult) stats() map[string]any {
+	return map[string]any{
+		"count":       r.Count,
+		"success":     r.Success,
+		"failed":      r.Failed,
+		"errors":      r.Errors,
+		"break_index": r.BreakIndex,
+	}
 }
 
 // ParseLoopConfig 从节点 configuration 中解析循环配置（不做校验）。
@@ -131,6 +200,11 @@ func (c *LoopConfig) normalize() error {
 	if c.FailPolicy == "" {
 		c.FailPolicy = LoopFailStop
 	}
+	if c.DefMode() {
+		if err := c.normalizeDef(); err != nil {
+			return err
+		}
+	}
 	if c.MaxIterations <= 0 {
 		c.MaxIterations = DefaultLoopMaxIterations
 	}
@@ -172,6 +246,51 @@ func (c *LoopConfig) normalize() error {
 	}
 	if c.FailPolicy != LoopFailStop && c.FailPolicy != LoopFailContinue {
 		return fmt.Errorf("循环节点：不支持的失败策略 %s", c.FailPolicy)
+	}
+	return nil
+}
+
+// normalizeDef 校验节点定义里配置的循环：只支持遍历、循环体只能是子链，属性名、参数名不能为空或重复。
+func (c *LoopConfig) normalizeDef() error {
+	c.ItemsType = strings.ToLower(strings.TrimSpace(c.ItemsType))
+	if c.ItemsType != LoopItemsSlice && c.ItemsType != LoopItemsObject {
+		return fmt.Errorf("循环节点：循环数据类型只能是 %s 或 %s", LoopItemsSlice, LoopItemsObject)
+	}
+	if c.Mode != "" && c.Mode != LoopModeForeach {
+		return fmt.Errorf("循环节点：在节点里配置的循环只支持遍历")
+	}
+	c.Mode = LoopModeForeach
+	if c.BodyType == "" {
+		c.BodyType = common.LoopBodySubChain
+	}
+	if c.BodyType != common.LoopBodySubChain {
+		return fmt.Errorf("循环节点：在节点里配置的循环，循环体只能是子链")
+	}
+	seen := make(map[string]bool, len(c.ItemSchema))
+	for i := range c.ItemSchema {
+		f := &c.ItemSchema[i]
+		f.Key = strings.TrimSpace(f.Key)
+		f.Type = strings.TrimSpace(f.Type)
+		if f.Key == "" {
+			return fmt.Errorf("循环节点：每一项的属性名不能为空")
+		}
+		if seen[f.Key] {
+			return fmt.Errorf("循环节点：每一项的属性 %s 重复", f.Key)
+		}
+		seen[f.Key] = true
+	}
+	seen = make(map[string]bool, len(c.ArgMapping))
+	for i := range c.ArgMapping {
+		m := &c.ArgMapping[i]
+		m.Key = strings.TrimSpace(m.Key)
+		m.Value = strings.TrimSpace(m.Value)
+		if m.Key == "" {
+			return fmt.Errorf("循环节点：子链参数名不能为空")
+		}
+		if seen[m.Key] {
+			return fmt.Errorf("循环节点：子链参数 %s 重复映射", m.Key)
+		}
+		seen[m.Key] = true
 	}
 	return nil
 }
@@ -278,8 +397,16 @@ func (x *LoopNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		return
 	}
 
+	if x.Config.DefMode() {
+		nodeStep.Arguments["items_type"] = x.Config.ItemsType
+	}
 	result, err := x.run(ctx, msg, allParam, actMetaData)
 	nodeStep.Responses = result
+	if x.Config.DefMode() {
+		// 节点定义方式只输出 result；执行统计（各轮失败原因）放进节点日志的入参里
+		nodeStep.Responses = result.defResult(x.Config.ItemsType)
+		nodeStep.Arguments["loop_stats"] = result.stats()
+	}
 	if err != nil {
 		x.fail(ctx, msg, allParam, currNodeId, actMetaData, nodeSpanId, startTime, nodeStep, err)
 		return
@@ -290,7 +417,7 @@ func (x *LoopNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	msg.SetData(conv.String(allParam))
 
 	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, time.Since(startTime).Milliseconds(), string(currNodeId), x.nodeName, "success", "info", types.Success, allParam,
-		nodeStep.Arguments, result, nil)
+		nodeStep.Arguments, nodeStep.Responses, nil)
 	if cliErr == nil && x.nodeLogCli == nil {
 		x.nodeLogCli = nodeCli
 	}
@@ -305,7 +432,7 @@ type loopItem struct {
 
 // run 执行整个循环，返回汇总结果；按失败策略停止时同时返回已执行部分的结果与错误。
 func (x *LoopNode) run(ctx types.RuleContext, msg types.RuleMsg, allParam *paramx.FlowContext, meta *rulegox.ActivityMetaData) (*LoopResult, error) {
-	result := &LoopResult{Items: []any{}, Errors: []LoopIterationError{}, BreakIndex: -1}
+	result := &LoopResult{Items: []any{}, Errors: []LoopIterationError{}, BreakIndex: -1, byIndex: map[int]any{}}
 	goCtx := ctx.GetContext()
 	if goCtx == nil {
 		goCtx = context.Background()
@@ -325,6 +452,7 @@ func (x *LoopNode) run(ctx types.RuleContext, msg types.RuleMsg, allParam *param
 	if err != nil {
 		return result, err
 	}
+	result.items = items
 	if len(items) > x.Config.MaxIterations {
 		return result, fmt.Errorf("循环数据有 %d 条，超过最大循环次数 %d", len(items), x.Config.MaxIterations)
 	}
@@ -477,6 +605,9 @@ func (x *LoopNode) record(result *LoopResult, index int, res any, runErr error) 
 	}
 	result.Success++
 	result.Items = append(result.Items, res)
+	if result.byIndex != nil {
+		result.byIndex[index] = res
+	}
 	return false, nil
 }
 
@@ -499,6 +630,9 @@ func (x *LoopNode) runIteration(goCtx context.Context, ctx types.RuleContext, ms
 		return nil, fmt.Errorf("循环被取消: %w", err)
 	}
 	iterCtx := loopIterationContext(allParam, vars)
+	if x.Config.DefMode() {
+		return x.runDefIteration(goCtx, ctx, msg, iterCtx, meta, vars)
+	}
 	if x.Config.BodyType == common.LoopBodyRootChain {
 		dataMap, _ := iterCtx.ToMaps()
 		args := replaceBindConfig(templates.NewRuleExprEngine(), dataMap, x.Arguments)
@@ -507,12 +641,125 @@ func (x *LoopNode) runIteration(goCtx context.Context, ctx types.RuleContext, ms
 	return runLoopSubChain(goCtx, ctx, msg, loopSubChainKey(meta.Project, x.Config.subChainTarget()), iterCtx)
 }
 
+// runDefIteration 节点定义方式执行一轮：按属性定义校验、转换当前项，按参数映射算出子链入参，
+// 子链里的 arguments 只有映射的参数（另带循环变量 _loop），与调用子链节点一致。
+func (x *LoopNode) runDefIteration(goCtx context.Context, ctx types.RuleContext, msg types.RuleMsg, iterCtx *paramx.FlowContext,
+	meta *rulegox.ActivityMetaData, vars map[string]any) (any, error) {
+	item, err := convertLoopItem(vars["item"], x.Config.ItemSchema)
+	if err != nil {
+		return nil, err
+	}
+	vars["item"] = item
+	iterCtx.SetVariable(common.LoopVarKey, vars)
+	dataMap, _ := iterCtx.ToMaps()
+	inputs, err := resolveLoopArgMapping(x.Config.ArgMapping, dataMap)
+	if err != nil {
+		return nil, err
+	}
+	args := SubChainArguments(inputs)
+	args[common.LoopVarKey] = vars
+	iterCtx.Arguments = args
+	// 子链里的节点写日志时标出所在子链与调用路径（循环节点实例[轮次]），区分不同轮次
+	callPath := SubChainCallPath(meta.CallPath, fmt.Sprintf("%s[%v]", string(getNodeId(ctx)), vars["index"]))
+	extra := map[string]string{metaKeyChainID: x.Config.BodyID, metaKeyCallPath: callPath}
+	return runLoopSubChain(goCtx, ctx, msg, loopSubChainKey(meta.Project, x.Config.subChainTarget()), iterCtx, extra)
+}
+
+// convertLoopItem 按属性定义校验必填、转换类型；没有属性定义时原样返回。
+func convertLoopItem(item any, schema []LoopItemField) (any, error) {
+	if len(schema) == 0 {
+		return item, nil
+	}
+	src, ok := item.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("循环数据的每一项应为对象，实际为 %s", conv.String(item))
+	}
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	for _, f := range schema {
+		v, has := src[f.Key]
+		if !has || v == nil || v == "" {
+			if f.Required {
+				return nil, fmt.Errorf("缺少必填属性 %s", f.Key)
+			}
+			continue
+		}
+		cv, err := convertLoopField(f.Type, v)
+		if err != nil {
+			return nil, fmt.Errorf("属性 %s：%w", f.Key, err)
+		}
+		out[f.Key] = cv
+	}
+	return out, nil
+}
+
+// convertLoopField 把属性值转成定义的类型；slice / map 接受 JSON 字符串。
+func convertLoopField(typ string, v any) (any, error) {
+	switch strings.ToLower(typ) {
+	case "", "any":
+		return v, nil
+	case "slice", "map", "object":
+		if s, ok := v.(string); ok {
+			var parsed any
+			if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+				return nil, fmt.Errorf("不是合法的 %s：%s", typ, s)
+			}
+			v = parsed
+		}
+		switch v.(type) {
+		case []any:
+			if strings.EqualFold(typ, "slice") {
+				return v, nil
+			}
+		case map[string]any:
+			if !strings.EqualFold(typ, "slice") {
+				return v, nil
+			}
+		}
+		return nil, fmt.Errorf("类型应为 %s，实际为 %s", typ, conv.String(v))
+	}
+	cv, ok := conv.ConvertForTypeString(typ, v)
+	if !ok {
+		return nil, fmt.Errorf("%s 无法转成 %s", conv.String(v), typ)
+	}
+	return cv, nil
+}
+
+// resolveLoopArgMapping 计算子链入参：值为单个 {{path}} 时取原始值（数组、对象保持原样），
+// 含其它 {{}} 的按模板替换为字符串，否则作为固定值。
+func resolveLoopArgMapping(mapping []LoopArgMapping, dataMap map[string]any) (map[string]any, error) {
+	inputs := make(map[string]any, len(mapping))
+	for _, m := range mapping {
+		if m.Key == "" || m.Value == "" {
+			continue
+		}
+		if sm := loopSinglePlaceholderRe.FindStringSubmatch(m.Value); sm != nil {
+			v, _ := lookupArgPath(dataMap, strings.TrimSpace(sm[1]))
+			inputs[m.Key] = v
+			continue
+		}
+		if strings.Contains(m.Value, "{{") {
+			inputs[m.Key] = templates.NewTemplate(m.Value, templates.DefaultPrefix, templates.DefaultSuffix).Replace(dataMap)
+			continue
+		}
+		inputs[m.Key] = m.Value
+	}
+	return inputs, nil
+}
+
 // runLoopSubChain 用 iterCtx 作为消息体执行一次子链，等全部节点执行完后返回本轮结果：
 // 子链里有返回值节点时取其写入的 responses，否则取结束节点的 responses。
-func runLoopSubChain(goCtx context.Context, ctx types.RuleContext, msg types.RuleMsg, poolKey string, iterCtx *paramx.FlowContext) (any, error) {
+func runLoopSubChain(goCtx context.Context, ctx types.RuleContext, msg types.RuleMsg, poolKey string, iterCtx *paramx.FlowContext, metadata ...map[string]string) (any, error) {
 	iterCtx.SetResponses(nil)
 	subMsg := msg.Copy()
 	subMsg.SetData(conv.String(iterCtx))
+	for _, md := range metadata {
+		for k, v := range md {
+			subMsg.GetMetadata().PutValue(k, v)
+		}
+	}
 
 	var (
 		mu      sync.Mutex
@@ -612,7 +859,51 @@ func (x *LoopNode) resolveItems(dataMap map[string]any) ([]loopItem, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析循环数据失败: %w", err)
 	}
+	if x.Config.DefMode() {
+		if err := checkLoopItemsType(v, x.Config.ItemsType); err != nil {
+			return nil, err
+		}
+	}
 	return toLoopItems(v)
+}
+
+// checkLoopItemsType 节点定义方式下校验 loop_items 的类型与定义一致（空值视为没有数据）。
+func checkLoopItemsType(v any, itemsType string) error {
+	if s, ok := v.(string); ok {
+		s = strings.TrimSpace(s)
+		if s == "" || s == "null" {
+			return nil
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+			return fmt.Errorf("%s 应为 %s，实际为 %s", common.LoopItemsKey, itemsType, s)
+		}
+		v = parsed
+	}
+	if v == nil {
+		return nil
+	}
+	if _, ok := v.([]any); !ok {
+		if _, isMap := v.(map[string]any); !isMap {
+			if b, err := json.Marshal(v); err == nil {
+				var parsed any
+				if json.Unmarshal(b, &parsed) == nil {
+					v = parsed
+				}
+			}
+		}
+	}
+	switch v.(type) {
+	case []any:
+		if itemsType == LoopItemsSlice {
+			return nil
+		}
+	case map[string]any:
+		if itemsType == LoopItemsObject {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s 应为 %s，实际为 %s", common.LoopItemsKey, itemsType, conv.String(v))
 }
 
 var loopSinglePlaceholderRe = regexp.MustCompile(`^\{\{\s*([^{}]+?)\s*}}$`)
