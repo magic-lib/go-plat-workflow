@@ -457,7 +457,7 @@
     <div id="stat-cards" class="stat-cards"></div>
 
     <div class="stat-section">
-      <div class="stat-section-title">根链执行统计 <span class="stat-hint">同一 trace_id 在同一根链、同一 10 分钟窗口内的日志算一次执行（trace_id 按业务单号生成，会跨天复用）；有节点报错即算失败；耗时为首个节点开始到最后节点结束（秒级精度），P95 为估算值（误差约 10%）。点击行展开各发布版本。</span></div>
+      <div class="stat-section-title">根链执行统计 <span class="stat-hint">只统计发布版本的执行（根链草稿调试、节点单测不计入，整页统计口径相同）；同一 trace_id 在同一根链、同一 10 分钟窗口内的日志算一次执行（trace_id 按业务单号生成，会跨天复用）；有节点报错即算失败；耗时为首个节点开始到最后节点结束（秒级精度），P95 为估算值（误差约 10%）。点击行展开各发布版本。</span></div>
       <div class="table-wrap"><table id="stat-chain-table"></table></div>
     </div>
 
