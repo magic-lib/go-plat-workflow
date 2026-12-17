@@ -7514,11 +7514,6 @@ function addOrchNodeInstance(nodeId) {
   if (!window._orchNodeInstances) window._orchNodeInstances = [];
   const n = (_orchNodes || []).find(x => x.node_id === nodeId);
   const nodeType = n ? n.type : '';
-  // end 节点只能添加一个，避免多个不好控制
-  if (nodeType === 'end' && window._orchNodeInstances.some(i => i.type === 'end')) {
-    showToast('end 节点只能添加一个，如需调整请先删除已添加的 end 节点', 'error');
-    return;
-  }
   // 调用根链节点：先选择目标根链，选定后再创建实例（见 confirmOrchCallChainPicker）
   if (nodeType === ORCH_CALL_NODE_TYPE && !orchCallDefTarget(nodeId)) {
     openOrchCallChainPicker({ nodeId: nodeId });
