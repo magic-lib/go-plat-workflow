@@ -1313,15 +1313,14 @@ func (s *WorkflowService) clearOfflineRootChain(ctx context.Context, project, ch
 	s.NotifyRootChainChanged(project, rc.ChainKey, reasonDeleteRelease)
 }
 
-// executeRootChainByIDTimeout 流程同步执行的超时时间，避免长时间取不到结果导致调用方永久阻塞。
-const executeRootChainByIDTimeout = 3600 * time.Second
-
 // ExecuteRootChainByID 基于已解析的根链 DSL（ruleChain）同步执行流程。
 // 从根链 flow 节点提取子链 ID 并通过 project 查询子链 DSL，组装 ActivityFlowConfig 后
 // 调用 rulegox.StartWorkFlow 同步执行，返回 FlowContext 序列化结果。
 func (s *WorkflowService) ExecuteRootChainByID(ctx context.Context, ruleChain *types.RuleChain, jsonPayload map[string]any, project, envName, traceId string, activityFlowConfig *rulegox.ActivityFlowConfig) (*paramx.FlowContext, error) {
-	// 整体执行加超时，防止流程长时间不返回导致阻塞
-	execCtx, cancel := context.WithTimeout(ctx, executeRootChainByIDTimeout)
+	// 整体执行加超时，防止流程长时间不返回导致阻塞。
+	// 超时时间取根链设置（DSL ruleChain.additionalInfo.exec_timeout_seconds），未配置时默认 3600 秒。
+	execTimeout := workflow.ChainExecTimeout(ruleChain.RuleChain.AdditionalInfo)
+	execCtx, cancel := context.WithTimeout(ctx, execTimeout)
 	defer cancel()
 
 	rootChainID := ruleChain.RuleChain.ID
@@ -1406,7 +1405,7 @@ func (s *WorkflowService) ExecuteRootChainByID(ctx context.Context, ruleChain *t
 
 		return resultParam, nil
 	case <-execCtx.Done():
-		return nil, fmt.Errorf("execute root chain %s: timeout after %s: %w", rootChainID, executeRootChainByIDTimeout, execCtx.Err())
+		return nil, fmt.Errorf("execute root chain %s: timeout after %s: %w", rootChainID, execTimeout, execCtx.Err())
 	}
 }
 

@@ -775,6 +775,9 @@ type BuildRequest struct {
 	// RootResponses 根节点返回值定义：执行结束后按此结构从各节点取值并写入 FlowContext.Responses。
 	// 可引用链上任意节点的 arguments / responses（不要求是上游）。
 	RootResponses []RootResponseItem `json:"root_responses,omitempty"`
+	// ExecTimeoutSeconds 根链最长执行时间（秒）：写入 DSL ruleChain.additionalInfo.exec_timeout_seconds，
+	// 执行超过该时间流程停止并返回超时错误。0 表示未配置，按默认 3600 秒；允许 1 ~ 86400。
+	ExecTimeoutSeconds int `json:"exec_timeout_seconds,omitempty"`
 }
 
 // BuildSubChainRequest 编排方式组装子链请求。

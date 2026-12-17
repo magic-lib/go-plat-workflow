@@ -92,6 +92,10 @@
               <label>Chain Key <span style="font-weight:400;color:var(--text-muted)">（业务键，自定义名称，全局唯一，可与 Chain ID 互换调用）</span></label>
               <input id="orch-chain-key" placeholder="如 order-flow-v1" oninput="onOrchChange()">
             </div>
+            <div class="form-group root-only">
+              <label for="orch-exec-timeout">最长执行时间（秒） <span style="font-weight:400;color:var(--text-muted)">（超过后流程停止，调用方收到超时错误；默认 3600，最大 86400；保存后调试执行即生效，正式调用需重新发布）</span></label>
+              <input id="orch-exec-timeout" type="number" min="1" max="86400" step="1" value="3600" inputmode="numeric" placeholder="3600" oninput="onOrchChange()">
+            </div>
             <div class="form-group">
               <label>名称</label>
               <input id="orch-chain-name" placeholder="我的流程" oninput="onOrchChange()">

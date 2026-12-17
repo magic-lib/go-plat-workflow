@@ -1165,6 +1165,10 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "ChainID is required")
 		return
 	}
+	if err := workflow.ValidateChainExecTimeoutSeconds(req.ExecTimeoutSeconds); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	buildReq := &workflow.BuildRequest{
 		Project:               req.Project,
@@ -1181,6 +1185,7 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 		NodeNameOverrides:     req.NodeNameOverrides,
 		NodeCollapseOverrides: req.NodeCollapseOverrides,
 		RootResponses:         req.RootResponses,
+		ExecTimeoutSeconds:    req.ExecTimeoutSeconds,
 	}
 
 	def, err := ws.svc.SaveRootChain(r.Context(), buildReq)
@@ -1661,6 +1666,8 @@ type executeRequest struct {
 	NodeCollapseOverrides map[string]bool                   `json:"node_collapse_overrides"`
 	// RootResponses 根节点返回值定义（保存根链时提交，执行结束后据此生成返回结构）
 	RootResponses []workflow.RootResponseItem `json:"root_responses"`
+	// ExecTimeoutSeconds 根链最长执行时间（秒），0 表示未配置（按默认 3600 秒）
+	ExecTimeoutSeconds int `json:"exec_timeout_seconds"`
 }
 
 // parsePayload 将请求中的 payload 解析为 map。

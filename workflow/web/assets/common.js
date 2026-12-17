@@ -9447,6 +9447,33 @@ function collectOrchRootResponses() {
     }));
 }
 
+// 根链最长执行时间（秒）：保存在 DSL ruleChain.additionalInfo.exec_timeout_seconds，未配置时按默认 3600 秒。
+const ORCH_EXEC_TIMEOUT_DEFAULT = 3600;
+const ORCH_EXEC_TIMEOUT_MAX = 86400;
+// 从 dsl_json 回显最长执行时间；未配置或值不合法时显示默认值
+function applyOrchExecTimeout(dslJson) {
+  const el = document.getElementById('orch-exec-timeout');
+  if (!el) return;
+  let v = ORCH_EXEC_TIMEOUT_DEFAULT;
+  try {
+    const info = (JSON.parse(dslJson || '{}').ruleChain || {}).additionalInfo || {};
+    const n = Number(info.exec_timeout_seconds);
+    if (Number.isInteger(n) && n >= 1 && n <= ORCH_EXEC_TIMEOUT_MAX) v = n;
+  } catch (e) {}
+  el.value = String(v);
+}
+// 读取并校验最长执行时间：留空按默认值，必须是 1 ~ 86400 的整数
+function collectOrchExecTimeout() {
+  const el = document.getElementById('orch-exec-timeout');
+  if (!el) return { ok: true, value: 0 };
+  const raw = String(el.value || '').trim();
+  if (raw === '') return { ok: true, value: ORCH_EXEC_TIMEOUT_DEFAULT };
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > ORCH_EXEC_TIMEOUT_MAX) {
+    return { ok: false, msg: '最长执行时间必须是 1 ~ ' + ORCH_EXEC_TIMEOUT_MAX + ' 之间的整数秒' };
+  }
+  return { ok: true, value: n };
+}
 // 回显已保存的 root_responses（编辑加载时调用）。入参为 JSON 字符串或数组
 function applyOrchRootResponses(saved) {
   _orchRootResponses = [];
@@ -10867,6 +10894,7 @@ function orchSubChainByIndex(i) {
   let debugMode = false;
   try { debugMode = !!((JSON.parse(c.dsl_json || '{}').ruleChain || {}).debugMode); } catch(e) {}
   document.getElementById('orch-debug-mode').checked = debugMode;
+  applyOrchExecTimeout(c.dsl_json);
 
   // 编辑模式标记（保存走 PUT build）
   const btn = document.getElementById('orch-generate-btn');
@@ -10926,6 +10954,18 @@ async function generateOrchRootChain() {
 
   if (nodeIds.length === 0 && subIds.length === 0) { showToast('请至少选择一个 Node 或 Sub Chain', 'error'); return; }
   if (conns.length === 0) { showToast('请至少添加一条连接', 'error'); return; }
+  // 根链最长执行时间（子链不配置，由调用它的根链控制）
+  let execTimeoutSec = 0;
+  if (!isSub) {
+    const t = collectOrchExecTimeout();
+    if (!t.ok) {
+      showToast(t.msg, 'error');
+      const el = document.getElementById('orch-exec-timeout');
+      if (el) el.focus();
+      return;
+    }
+    execTimeoutSec = t.value;
+  }
 
   // 自定义关系（非 Success/Failure）必须由起点节点的 switch_condition 路由，为空则运行时不命中
   const condProblems = refreshOrchConnWarns();
@@ -11004,6 +11044,7 @@ async function generateOrchRootChain() {
     // 返回值定义：根链为根节点返回值；子链为子链返回值（引用该子链的节点把它作为本节点返回值）
     root_responses: collectOrchRootResponses(),
   };
+  if (!isSub) body.exec_timeout_seconds = execTimeoutSec;
 
   const btn = document.getElementById('orch-generate-btn');
   const isEdit = btn.dataset.edit === '1';
@@ -11069,6 +11110,7 @@ function loadRootChainToOrch(c) {
   let debugMode = false;
   try { debugMode = !!((JSON.parse(c.dsl_json || '{}').ruleChain || {}).debugMode); } catch(e) {}
   document.getElementById('orch-debug-mode').checked = debugMode;
+  applyOrchExecTimeout(c.dsl_json);
 
   // 编辑模式：更新按钮文案（保存成功后 generateOrchRootChain 会恢复默认文案）
   const btn = document.getElementById('orch-generate-btn');
@@ -12036,6 +12078,7 @@ async function orchLoadRootChainById(chainId) {
     let debugMode = false;
     try { debugMode = !!((JSON.parse(c.dsl_json || '{}').ruleChain || {}).debugMode); } catch(e) {}
     document.getElementById('orch-debug-mode').checked = debugMode;
+    applyOrchExecTimeout(c.dsl_json);
     const btn = document.getElementById('orch-generate-btn');
     btn.dataset.edit = '1';
     setOrchTarget('root');
