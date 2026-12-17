@@ -89,3 +89,40 @@ func TestStartWorkFlowRegistersRedisConfig(t *testing.T) {
 		t.Fatalf("redis config not registered for project/env, got %v", got)
 	}
 }
+
+// 每次启动都生成新的执行 ID：同一 trace_id（同一业务单号）的两次执行 exec_id 不同，调用方传入的值也不沿用。
+func TestStartWorkFlowGeneratesExecIDPerRun(t *testing.T) {
+	chainID := fmt.Sprint("exec_id_", time.Now().UnixNano())
+	dsl := &types.RuleChain{
+		RuleChain: types.RuleChainBaseInfo{ID: chainID, Name: chainID},
+		Metadata:  types.RuleMetadata{Nodes: []*types.RuleNode{jsTransformNode("n1")}},
+	}
+	run := func(meta *ActivityMetaData) string {
+		done := make(chan struct{})
+		cfg := &ActivityFlowConfig{
+			RootChainDSL: dsl,
+			FlowContext: paramx.NewFlowContext(chainID, "trace", map[string]any{}, func(key string, val any) (any, bool) {
+				return val, false
+			}),
+			UseCache: true,
+			EndFunc:  func(ctx context.Context, relationType string, param *paramx.FlowContext, err error) { close(done) },
+		}
+		if err := StartWorkFlow(context.Background(), cfg, meta); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("EndFunc not called")
+		}
+		return meta.ExecID
+	}
+	first := run(&ActivityMetaData{Env: "test", Project: "test", TraceId: "order-1"})
+	second := run(&ActivityMetaData{Env: "test", Project: "test", TraceId: "order-1", ExecID: first})
+	if first == "" || second == "" {
+		t.Fatalf("exec id not generated: first=%q second=%q", first, second)
+	}
+	if first == second {
+		t.Fatalf("exec id reused across runs: %q", first)
+	}
+}

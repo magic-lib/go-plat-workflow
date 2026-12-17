@@ -408,3 +408,64 @@ func TestSubChainCallNode_SwitchCondition(t *testing.T) {
 		})
 	}
 }
+
+// 执行 ID 随 metadata 透传到本次执行的全部节点日志，子链内的节点也共用同一个执行 ID。
+func TestNodeLogsCarryExecID(t *testing.T) {
+	saver := &captureNodeLogSaver{}
+	prevSaver := defaultNodeLogSaver
+	SetNodeLogSaver(saver)
+	defer SetNodeLogSaver(prevSaver)
+
+	if _, err := rulego.New("p1:F000001#abc", []byte(subChainCallSubDSL)); err != nil {
+		t.Fatalf("new sub engine: %v", err)
+	}
+	defer rulego.Del("p1:F000001#abc")
+	ruleEngine, err := rulego.New("exec_id_root", []byte(subChainCallRootDSL))
+	if err != nil {
+		t.Fatalf("new root engine: %v", err)
+	}
+	defer rulego.Del("exec_id_root")
+
+	flowCtx := paramx.NewFlowContext("R000001", "inst", map[string]any{"uid": "7"}, func(key string, val any) (any, bool) { return val, false })
+	md := types.NewMetadata()
+	md.PutValue("project", "p1")
+	md.PutValue("env", "test")
+	md.PutValue("root_chain_id", "R000001")
+	md.PutValue("exec_id", "exec-1")
+	msg := types.NewMsg(0, "TEST", types.JSON, md, conv.String(flowCtx))
+
+	done := make(chan struct{})
+	ruleEngine.OnMsg(msg, types.WithOnEnd(func(ctx types.RuleContext, m types.RuleMsg, err error, relationType string) {
+		close(done)
+	}))
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timeout")
+	}
+
+	// 根链 3 个节点 + 两次子链调用里共 3 个子链节点
+	const wantLogs = 6
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		saver.mu.Lock()
+		n := len(saver.logs)
+		var bad []string
+		for _, l := range saver.logs {
+			if l.ExecID != "exec-1" {
+				bad = append(bad, fmt.Sprintf("%s|%s=%q", l.NodeID, l.CallPath, l.ExecID))
+			}
+		}
+		saver.mu.Unlock()
+		if len(bad) > 0 {
+			t.Fatalf("node logs without exec id: %v", bad)
+		}
+		if n >= wantLogs {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("got %d node logs, want %d", n, wantLogs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

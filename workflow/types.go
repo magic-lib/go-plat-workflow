@@ -1310,6 +1310,8 @@ type NodeLogDef struct {
 	ChainID string `json:"chain_id"`
 	// CallPath 子链调用路径：调用该子链的子链节点实例 ID，多层嵌套用 "/" 拼接（如 F000001__2p0mg/F000003__abcde）；主链节点为空。
 	CallPath string `json:"call_path"`
+	// ExecID 本次执行的唯一 ID（每次流程启动生成），同一次执行的节点日志共用，用于统计划分执行；旧数据为空。
+	ExecID string `json:"exec_id"`
 	// RelationType 该 node 执行完成后往下传递的连接类型（relationType），
 	// 对应 rulego 的 TellSuccess/TellFailure/TellNext 等，取值如 Success/Failure/True/False 或自定义字符串。
 	// 用于回查本次 node 走了哪条分支链路。

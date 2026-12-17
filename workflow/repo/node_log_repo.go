@@ -142,21 +142,27 @@ const statsReleasedOnly = "root_chain_release_id <> ''"
 // 改名或删除索引时要同步修改这里。新增以 project 开头的索引时也要考虑是否加进来。
 const statsNodeLogTable = "wf_node_logs IGNORE INDEX (idx_node_proj, idx_nl_proj_id, idx_nl_proj_created)"
 
+// statsExecKey 统计时划分「一次执行」的分组键（与 root_chain_id 一起分组）：
+//   - 有 exec_id（每次流程启动生成）时按 exec_id，准确区分同一业务单号的多次执行；
+//   - exec_id 为空（上线前的旧数据、未升级的 worker 上报）时回退为 trace_id + 10 分钟窗口（见 workflow.StatsExecWindow）。
+//     trace_id 按业务单号生成会被复用，窗口内的多次执行会被合并，耗时偏大。
+var statsExecKey = fmt.Sprintf("IF(exec_id <> '', exec_id, CONCAT(trace_id, '#', ts DIV %d))", workflow.StatsExecWindow)
+
 // ExecBuckets 按执行聚合 node 日志后，再按（根链、发布版本、耗时分桶）汇总执行次数、失败次数与耗时。
-// 一次执行 = 同一 trace_id + 根链 + 10 分钟窗口（见 workflow.StatsExecWindow）。
-// ts 为节点结束时间（秒），开始时间取 ts*1000 - duration_ms。未带 trace_id 的日志不计入。
+// 一次执行见 statsExecKey：有 exec_id 按 exec_id 划分，旧数据回退为同一 trace_id + 10 分钟窗口。
+// ts 为节点结束时间（秒），开始时间取 ts*1000 - duration_ms。exec_id、trace_id 都为空的日志不计入。
 // 只返回分桶汇总而不是逐次执行明细，避免大流量项目把几十万行搬到应用层。
 func (r *NodeLogRepo) ExecBuckets(ctx context.Context, project, env string, since time.Time) ([]workflow.StatsExecBucketRow, error) {
 	inner := r.db.WithContext(ctx).Table(statsNodeLogTable).
 		Select("root_chain_id, MAX(root_chain_release_id) as release_id, "+
 			"MAX(ts*1000) - MIN(ts*1000 - duration_ms) as dur, MAX(ts*1000) as end_ms, "+
 			"SUM(CASE WHEN error_msg <> '' THEN 1 ELSE 0 END) as errors").
-		Where("project = ? AND ts >= ? AND trace_id <> ''", project, since.Unix()).
+		Where("project = ? AND ts >= ? AND (exec_id <> '' OR trace_id <> '')", project, since.Unix()).
 		Where(statsReleasedOnly)
 	if env != "" {
 		inner = inner.Where("env = ?", env)
 	}
-	inner = inner.Group(fmt.Sprintf("root_chain_id, trace_id, ts DIV %d", workflow.StatsExecWindow))
+	inner = inner.Group("root_chain_id, " + statsExecKey)
 	var rows []workflow.StatsExecBucketRow
 	err := r.db.WithContext(ctx).Table("(?) as t", inner).
 		Select("root_chain_id, release_id, FLOOR(LN(GREATEST(dur, 0) + 1) * 10) as bucket, COUNT(*) as count, " +
