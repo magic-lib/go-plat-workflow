@@ -9245,7 +9245,8 @@ function getOrchDominatorIds(targetId) {
 
 // 渲染「引用节点」控件：先选节点，再选 参数定义/返回值定义
 function renderOrchRefNodeControl(slot, excludeId, presetValue) {
-  // 引用节点控件较宽，独占整行并允许内部换行，避免被右侧面板遮挡
+  // 引用节点控件较宽，独占整行并允许内部换行，避免被右侧面板遮挡；
+  // 节点下拉可收缩，字段下拉保底 160px，空间不够时字段下拉换到下一行，不会被挤到看不见
   slot.style.flex = '1 1 100%';
   slot.style.flexWrap = 'wrap';
   const parsed = parseStepsRef(presetValue);
@@ -9270,12 +9271,12 @@ function renderOrchRefNodeControl(slot, excludeId, presetValue) {
   const finalRef = cand ? buildOrchRefRef(cand.id, kind, presetKey) : '';
 
   slot.innerHTML =
-    `<select class="param-ref-node-select" style="flex:0 0 150px" onchange="onOrchRefNodeChange(this)">${nodeOpts}</select>` +
+    `<select class="param-ref-node-select" style="flex:1 1 220px;min-width:0" onchange="onOrchRefNodeChange(this)">${nodeOpts}</select>` +
     `<select class="param-ref-kind-select" style="flex:0 0 110px" onchange="onOrchRefNodeChange(this)">` +
       `<option value="arguments" ${kind === 'arguments' ? 'selected' : ''}>参数定义</option>` +
       `<option value="responses" ${kind === 'responses' ? 'selected' : ''}>返回值定义</option>` +
     `</select>` +
-    `<select class="param-value-input" style="flex:1;min-width:0" onchange="onOrchRefNodeFieldChange(this)">${fieldOpts}</select>` +
+    `<select class="param-value-input" style="flex:1 1 180px;min-width:160px" onchange="onOrchRefNodeFieldChange(this)">${fieldOpts}</select>` +
     `<input type="hidden" class="param-ref-final" value="${esc(finalRef)}">`;
 }
 
@@ -9292,12 +9293,12 @@ function renderOrchRefNodeControlBroken(slot, excludeId, presetValue, parsed) {
     nodeOpts += `<option value="${esc(c.id)}">${esc(c.id)} ${esc(c.name)}</option>`;
   });
   slot.innerHTML =
-    `<select class="param-ref-node-select param-ref-broken-select" style="flex:0 0 200px" onchange="onOrchRefNodeChange(this)">${nodeOpts}</select>` +
+    `<select class="param-ref-node-select param-ref-broken-select" style="flex:1 1 220px;min-width:0" onchange="onOrchRefNodeChange(this)">${nodeOpts}</select>` +
     `<select class="param-ref-kind-select" style="flex:0 0 110px" onchange="onOrchRefNodeChange(this)">` +
       `<option value="arguments" ${kind === 'arguments' ? 'selected' : ''}>参数定义</option>` +
       `<option value="responses" ${kind === 'responses' ? 'selected' : ''}>返回值定义</option>` +
     `</select>` +
-    `<select class="param-value-input" style="flex:1;min-width:0" onchange="onOrchRefNodeFieldChange(this)">` +
+    `<select class="param-value-input" style="flex:1 1 180px;min-width:160px" onchange="onOrchRefNodeFieldChange(this)">` +
       `<option value="${esc(presetValue)}" selected>${esc(presetValue)}（失效）</option>` +
     `</select>` +
     `<input type="hidden" class="param-ref-final" value="${esc(presetValue)}">`;
