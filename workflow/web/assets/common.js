@@ -12803,6 +12803,9 @@ async function toggleNodeLoopSection(type) {
   document.getElementById('node-loop-max').value = loop.max_iterations || 100;
   document.getElementById('node-loop-concurrency').value = loop.concurrency || 1;
   document.getElementById('node-loop-fail').value = loop.fail_policy === 'continue' ? 'continue' : 'stop';
+  document.getElementById('node-loop-break').value = loop.break_condition || '';
+  document.getElementById('node-loop-break-mode').value = String(loop.break_condition || '').trim() ? '1' : '0';
+  applyNodeLoopBreakMode();
   document.getElementById('node-loop-fields').innerHTML = '';
   (Array.isArray(loop.item_schema) ? loop.item_schema : []).forEach(f => addNodeLoopFieldRow(f, true));
   toggleNodeLoopFieldsEmpty();
@@ -12865,6 +12868,22 @@ function applyNodeLoopItemsType() {
     }
   });
   if (!found) addOutputRow({ key: 'result', label: '循环结果', type: t, source: 'value', value: '' });
+}
+
+// 提前结束：选「满足条件时结束」才显示结束条件；有结束条件时只能串行执行，并发数固定为 1
+function applyNodeLoopBreakMode() {
+  const on = document.getElementById('node-loop-break-mode').value === '1';
+  document.getElementById('node-loop-break-group').style.display = on ? '' : 'none';
+  const conc = document.getElementById('node-loop-concurrency');
+  if (on) conc.value = 1;
+  conc.disabled = on;
+  conc.title = on ? '配置了结束条件时只能串行执行' : '';
+}
+
+function onNodeLoopBreakModeChange() {
+  applyNodeLoopBreakMode();
+  syncNodeLoopConfig();
+  if (document.getElementById('node-loop-break-mode').value === '1') document.getElementById('node-loop-break').focus();
 }
 
 // 每一项的属性行
@@ -12969,17 +12988,25 @@ function syncNodeLoopConfig() {
   if (!cfg) { showToast('Configuration 不是合法 JSON，无法写入循环配置', 'error'); return; }
   const old = (cfg.loop && typeof cfg.loop === 'object') ? cfg.loop : {};
   const toInt = (id, def) => { const n = parseInt(document.getElementById(id).value, 10); return n > 0 ? n : def; };
+  // 最大循环次数：-1 表示不限制（遍历完全部数据），空或其它非正数按默认 100
+  const maxIter = parseInt(document.getElementById('node-loop-max').value, 10) === -1 ? -1 : toInt('node-loop-max', 100);
   const loop = {
     items_type: document.getElementById('node-loop-items-type').value,
     body_type: 'subchain',
     body_id: document.getElementById('node-loop-body').value,
     item_schema: collectNodeLoopFields(),
     arg_mapping: collectNodeLoopMapping(),
-    max_iterations: toInt('node-loop-max', 100),
+    max_iterations: maxIter,
     concurrency: toInt('node-loop-concurrency', 1),
     fail_policy: document.getElementById('node-loop-fail').value,
   };
-  ['break_condition', 'interval_ms'].forEach(k => { if (old[k] !== undefined) loop[k] = old[k]; });
+  // 提前结束：选「满足条件时结束」且填了条件才写入；有结束条件时只能串行
+  const breakCond = document.getElementById('node-loop-break').value.trim();
+  if (document.getElementById('node-loop-break-mode').value === '1' && breakCond) {
+    loop.break_condition = breakCond;
+    loop.concurrency = 1;
+  }
+  if (old.interval_ms !== undefined) loop.interval_ms = old.interval_ms;
   cfg.loop = loop;
   document.getElementById('node-configuration').value = prettyJson(cfg);
 }

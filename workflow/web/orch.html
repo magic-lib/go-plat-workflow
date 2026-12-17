@@ -290,8 +290,8 @@
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label for="node-loop-max">最大循环次数</label>
-          <input type="number" id="node-loop-max" min="1" max="1000" value="100" oninput="syncNodeLoopConfig()">
+          <label for="node-loop-max">最大循环次数 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（-1 不限制）</span></label>
+          <input type="number" id="node-loop-max" min="-1" max="1000" value="100" title="循环数据超过这个数量时节点直接失败、一项都不执行；填 -1 表示不限制，遍历完全部数据" oninput="syncNodeLoopConfig()">
         </div>
         <div class="form-group">
           <label for="node-loop-concurrency">并发数</label>
@@ -305,7 +305,21 @@
           </select>
         </div>
       </div>
-      <div style="font-size:.75rem;color:var(--text-muted)">失败或没有执行的项，在 result 里对应位置为 null；各项的失败原因记在节点日志的 loop_stats 里。</div>
+      <div class="form-row">
+        <div class="form-group" style="flex:0 0 220px">
+          <label for="node-loop-break-mode">提前结束</label>
+          <select id="node-loop-break-mode" onchange="onNodeLoopBreakModeChange()">
+            <option value="0">不提前结束，执行完全部</option>
+            <option value="1">满足条件时结束</option>
+          </select>
+        </div>
+        <div class="form-group" id="node-loop-break-group" style="display:none">
+          <label for="node-loop-break">结束条件 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（每一项执行完后判断，为 true 即结束，后面的项不再执行；需要串行执行）</span></label>
+          <input id="node-loop-break" placeholder="如 [arguments._loop.last.hit] == true" style="font-family:monospace" oninput="syncNodeLoopConfig()">
+          <div style="font-size:.75rem;color:var(--text-muted);margin-top:4px">可用变量：<code>[arguments._loop.last.xxx]</code> 本项子链的返回值、<code>[arguments._loop.item.xxx]</code> 本项的属性、<code>[arguments._loop.index]</code> 序号（从 0 开始）。字段路径要用方括号括起来。</div>
+        </div>
+      </div>
+      <div style="font-size:.75rem;color:var(--text-muted)">最大循环次数是保护上限：循环数据超过这个数量时节点直接失败、一项都不执行（不会截断）；填 -1 表示不限制，遍历完全部数据。失败或没有执行的项，在 result 里对应位置为 null；各项的失败原因记在节点日志的 loop_stats 里。</div>
     </div>
     <div class="form-group" id="node-activity-section" style="display:none">
       <label style="display:block">

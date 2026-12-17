@@ -177,3 +177,66 @@ func TestConvertLoopField(t *testing.T) {
 		t.Fatalf("bool from maybe should fail")
 	}
 }
+
+func TestLoopNodeDef_UnlimitedIterations(t *testing.T) {
+	// 最大循环次数 -1：不限制，遍历完全部数据（这里数据条数多于默认上限 100）
+	items := make([]string, 120)
+	for i := range items {
+		items[i] = `\"v\"`
+	}
+	cfg := `{"items_type":"slice","body_id":"S000001","max_iterations":-1,"concurrency":10}`
+	args := `[{"key":"loop_items","value":"[` + strings.Join(items, ",") + `]","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_unlimited", cfg, args, nil)
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	result, stats := loopDefResultOf(t, out)
+	if list, _ := result.([]any); len(list) != 120 || conv.String(stats["success"]) != "120" {
+		t.Fatalf("len=%d stats=%s", len(list), conv.String(stats))
+	}
+}
+
+func TestLoopConfigNormalize_MaxIterations(t *testing.T) {
+	cases := []struct {
+		cfg     LoopConfig
+		want    int
+		wantErr string
+	}{
+		{LoopConfig{Range: "[1]", BodyType: "subchain", BodyID: "S1", MaxIterations: -1}, -1, ""},
+		{LoopConfig{Range: "[1]", BodyType: "subchain", BodyID: "S1"}, DefaultLoopMaxIterations, ""},
+		{LoopConfig{Range: "[1]", BodyType: "subchain", BodyID: "S1", MaxIterations: -2}, 0, "-1（不限制）或正整数"},
+		{LoopConfig{Mode: LoopModeWhile, Condition: "true", BodyType: "subchain", BodyID: "S1", MaxIterations: -1}, 0, "条件循环必须设置最大循环次数"},
+		{LoopConfig{Range: "[1]", BodyType: "subchain", BodyID: "S1", MaxIterations: 1001}, 0, "不能超过"},
+	}
+	for i, c := range cases {
+		cfg := c.cfg
+		err := cfg.normalize()
+		if c.wantErr == "" {
+			if err != nil || cfg.MaxIterations != c.want {
+				t.Fatalf("case %d: err=%v max=%d", i, err, cfg.MaxIterations)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Fatalf("case %d: want %q, got %v", i, c.wantErr, err)
+		}
+	}
+}
+
+func TestLoopNodeDef_BreakCondition(t *testing.T) {
+	// 提前结束：第 2 项的返回值满足结束条件，第 3 项不执行，result 对应位置为 null
+	cfg := `{"items_type":"slice","body_id":"S000001","break_condition":"[arguments._loop.last.item] == \"b\""}`
+	args := `[{"key":"loop_items","value":"[\"a\",\"b\",\"c\"]","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_break", cfg, args, nil)
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	result, stats := loopDefResultOf(t, out)
+	list, _ := result.([]any)
+	if len(list) != 3 || list[0] == nil || list[1] == nil || list[2] != nil {
+		t.Fatalf("result: %s", conv.String(result))
+	}
+	if conv.String(stats["break_index"]) != "1" || conv.String(stats["count"]) != "2" {
+		t.Fatalf("stats: %s", conv.String(stats))
+	}
+}

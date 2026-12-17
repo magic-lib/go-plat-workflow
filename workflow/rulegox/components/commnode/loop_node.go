@@ -44,6 +44,7 @@ const (
 // 循环限制
 const (
 	DefaultLoopMaxIterations = 100
+	UnlimitedLoopIterations  = -1 // 最大循环次数填 -1：不限制，遍历完全部数据
 	MaxLoopIterations        = 1000
 	MaxLoopConcurrency       = 20
 	MaxLoopIntervalMs        = 60000
@@ -67,7 +68,7 @@ type LoopConfig struct {
 	// BodyTarget 循环体为子链时，保存时嵌入本链 DSL 的子链 ID（子链ID#内容哈希），执行时用它在引擎池里找子链；
 	// 为空（子链未能嵌入）时按 BodyID 实时加载
 	BodyTarget string `json:"body_target,omitempty"`
-	// MaxIterations 最大循环次数，默认 100，上限 1000
+	// MaxIterations 最大循环次数，默认 100，上限 1000；遍历模式填 -1 表示不限制，遍历完全部数据
 	MaxIterations int `json:"max_iterations,omitempty"`
 	// Concurrency 并发数，默认 1（串行）；只有遍历模式、且没有跳出条件时可以大于 1
 	Concurrency int `json:"concurrency,omitempty"`
@@ -205,7 +206,12 @@ func (c *LoopConfig) normalize() error {
 			return err
 		}
 	}
-	if c.MaxIterations <= 0 {
+	switch {
+	case c.MaxIterations == UnlimitedLoopIterations:
+		// 不限制：遍历完全部数据
+	case c.MaxIterations < 0:
+		return fmt.Errorf("循环节点：最大循环次数只能填 -1（不限制）或正整数")
+	case c.MaxIterations == 0:
 		c.MaxIterations = DefaultLoopMaxIterations
 	}
 	if c.Concurrency <= 0 {
@@ -228,6 +234,9 @@ func (c *LoopConfig) normalize() error {
 	}
 	if c.BodyID == "" {
 		return fmt.Errorf("循环节点未选择循环体")
+	}
+	if c.MaxIterations == UnlimitedLoopIterations && c.Mode == LoopModeWhile {
+		return fmt.Errorf("循环节点：条件循环必须设置最大循环次数，不能填 -1")
 	}
 	if c.MaxIterations > MaxLoopIterations {
 		return fmt.Errorf("循环节点：最大循环次数不能超过 %d", MaxLoopIterations)
@@ -453,7 +462,7 @@ func (x *LoopNode) run(ctx types.RuleContext, msg types.RuleMsg, allParam *param
 		return result, err
 	}
 	result.items = items
-	if len(items) > x.Config.MaxIterations {
+	if x.Config.MaxIterations != UnlimitedLoopIterations && len(items) > x.Config.MaxIterations {
 		return result, fmt.Errorf("循环数据有 %d 条，超过最大循环次数 %d", len(items), x.Config.MaxIterations)
 	}
 	if x.Config.Concurrency > 1 && len(items) > 1 {
