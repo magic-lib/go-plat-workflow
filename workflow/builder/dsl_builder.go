@@ -54,6 +54,9 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	if len(req.NodeIDs) == 0 && len(req.SubChainIDs) == 0 {
 		return nil, fmt.Errorf("%w: at least one node or sub chain must be specified", workflow.ErrDSLBuildFailed)
 	}
+	if err := workflow.ValidateChainExecTimeoutSeconds(req.ExecTimeoutSeconds); err != nil {
+		return nil, fmt.Errorf("%w: %v", workflow.ErrDSLBuildFailed, err)
+	}
 
 	// 1. 查询节点（仅当前项目）；node_ids 可能含实例后缀 baseId__N，需去重为节点定义 ID
 	nodes, err := b.nodeStore.ListByIDs(ctx, req.Project, dedupBaseIDs(req.NodeIDs))
@@ -81,6 +84,8 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	// 必须放在序列化之前：运行时（草稿执行 / 发布版本执行）都是从 DSL 里读回该定义，
 	// 因此发布快照只要带上 dsl_json 就自动携带，无需额外传参。
 	injectRootResponses(ruleChain, req.RootResponses)
+	// 3.2 注入根链最长执行时间（ruleChain.additionalInfo.exec_timeout_seconds），同样随 dsl_json 进入发布快照
+	injectChainExecTimeout(ruleChain, req.ExecTimeoutSeconds)
 
 	// 4. 序列化
 	dslJSON := conv.String(ruleChain)
@@ -331,6 +336,24 @@ func injectRootResponses(ruleChain *types.RuleChain, items []workflow.RootRespon
 		ruleChain.RuleChain.AdditionalInfo = make(map[string]interface{})
 	}
 	ruleChain.RuleChain.AdditionalInfo[rootResponsesDSLKey] = normalized
+}
+
+// injectChainExecTimeout 将根链最长执行时间写入 DSL 的 ruleChain.additionalInfo.exec_timeout_seconds。
+// seconds <= 0 表示未配置：不写入并清掉可能残留的旧值，执行时按默认值。
+func injectChainExecTimeout(ruleChain *types.RuleChain, seconds int) {
+	if ruleChain == nil {
+		return
+	}
+	if seconds <= 0 {
+		if ruleChain.RuleChain.AdditionalInfo != nil {
+			delete(ruleChain.RuleChain.AdditionalInfo, workflow.ChainExecTimeoutDSLKey)
+		}
+		return
+	}
+	if ruleChain.RuleChain.AdditionalInfo == nil {
+		ruleChain.RuleChain.AdditionalInfo = make(map[string]interface{})
+	}
+	ruleChain.RuleChain.AdditionalInfo[workflow.ChainExecTimeoutDSLKey] = seconds
 }
 
 // instanceRef 描述一个编排中的节点实例：baseId 为节点定义 ID，instanceId 为 DSL 中
