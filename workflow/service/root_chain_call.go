@@ -14,6 +14,7 @@ import (
 	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/magic-lib/go-plat-workflow/workflow/builder"
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
+	"github.com/magic-lib/go-plat-workflow/workflow/engine"
 	"github.com/magic-lib/go-plat-workflow/workflow/models"
 	"github.com/magic-lib/go-plat-workflow/workflow/rulegox/components/commnode"
 	"github.com/rs/zerolog/log"
@@ -312,4 +313,43 @@ func (s *WorkflowService) invokeRootChainForTest(ctx context.Context, project, c
 		return nil, releaseID, fmt.Errorf("执行目标根链 %s 失败: %w", chainID, err)
 	}
 	return output, releaseID, nil
+}
+
+// checkLoopBodyArgs 节点定义方式的循环节点（配置了 items_type）每轮只把映射的参数传给子链，
+// 循环体子链里的必填参数（{{arguments.xxx}}）都要在参数映射里配置，否则执行时取不到值。
+func (s *WorkflowService) checkLoopBodyArgs(ctx context.Context, project string, chain *types.RuleChain, nodes []*types.RuleNode) error {
+	embedded := embeddedSubChainsOf(chain)
+	for _, n := range nodes {
+		if n == nil || n.Type != common.LoopNodeTypeName {
+			continue
+		}
+		cfg := commnode.ParseLoopConfig(n.Configuration)
+		if !cfg.DefMode() {
+			continue
+		}
+		ft, ok := engine.LoopSubChainTarget(n)
+		if !ok {
+			continue
+		}
+		sub, err := s.loadCollectedSubChain(ctx, project, ft, embedded)
+		if err != nil {
+			return fmt.Errorf("节点 %s：%w", n.Id, err)
+		}
+		mapped := make(map[string]bool, len(cfg.ArgMapping))
+		for _, m := range cfg.ArgMapping {
+			if strings.TrimSpace(m.Key) != "" && strings.TrimSpace(m.Value) != "" {
+				mapped[strings.TrimSpace(m.Key)] = true
+			}
+		}
+		var missing []string
+		for _, k := range builder.CollectRequiredInputArguments(sub.Metadata.Nodes) {
+			if !mapped[k] {
+				missing = append(missing, k)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("节点 %s：循环体子链 %s 的参数 %s 没有配置映射", n.Id, ft.SubChainID, strings.Join(missing, "、"))
+		}
+	}
+	return nil
 }

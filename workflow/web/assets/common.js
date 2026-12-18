@@ -1295,6 +1295,8 @@ function openNodeModal(node) {
         }
       } catch(e) { /* ignore */ }
     }
+    // 循环节点：返回值定义重新渲染后补上 result（类型跟循环数据类型一致）
+    if (document.getElementById('node-type').value === NODE_LOOP_TYPE) applyNodeLoopItemsType();
     // 缓存就绪后命名空间选项才完整，重新填充并回显选中值
     refreshNodeNamespaceOptions();
     document.getElementById('node-namespace').value = node ? node.namespace || '' : '';
@@ -1354,6 +1356,7 @@ function onNodeTypeChange() {
   syncNodeKindByType(type);
   ensureLoopItemsParamRow(type);
   toggleNodeChainCallSection(type);
+  toggleNodeLoopSection(type);
   const isActivity = type === 'custom/Activity';
   document.getElementById('node-activity-section').style.display = isActivity ? '' : 'none';
   if (!isActivity) {
@@ -5210,7 +5213,8 @@ function ensureLoopItemsParamRow(type) {
   const exists = Array.from(document.querySelectorAll('#node-params-container .param-row .param-key'))
     .some(el => (el.value || '').trim() === 'loop_items');
   if (exists) return;
-  addParamRow('loop_items', '循环数据', 'slice', true, '', '要遍历的数组（或对象，按键遍历），每个元素执行一次循环体；条件循环模式下不需要配置', 'frontend+');
+  const t = (document.getElementById('node-loop-items-type') || {}).value === 'object' ? 'map' : 'slice';
+  addParamRow('loop_items', '循环数据', t, true, '', '要遍历的数组（或对象，按键遍历），每一项执行一次循环体子链', 'frontend+');
 }
 
 // 找出本节点里引用了节点参数 key（{{arguments.key}} 或 {{arguments.key.xxx}}）的 Activity，返回其显示名列表
@@ -7544,8 +7548,8 @@ function addOrchNodeInstance(nodeId) {
     openOrchCallChainPicker({ nodeId: nodeId });
     return;
   }
-  // 循环节点：先创建实例（默认配置），再弹框配置循环模式与循环体
-  if (nodeType === ORCH_LOOP_NODE_TYPE) {
+  // 循环节点（节点定义里没有配置循环体时）：先创建实例（默认配置），再弹框配置循环模式与循环体
+  if (nodeType === ORCH_LOOP_NODE_TYPE && !orchLoopDefConfigured(nodeId)) {
     const loopInstId = genOrchInstanceId(nodeId);
     window._orchNodeInstances.push({
       instanceId: loopInstId,
@@ -13223,6 +13227,253 @@ async function loadNodeChainCallSignature(chainId) {
 }
 
 // ============================================================
+// Node 弹框：循环节点（custom/Loop）在节点定义里配置循环
+// ============================================================
+// 配置写入 configuration.loop：循环体子链 body_id、循环数据类型 items_type（slice / object）、
+// 每一项的属性 item_schema、子链参数映射 arg_mapping，以及最大次数、并发数、失败策略。
+// 配好循环体后，编排时按普通节点添加，只需给参数 loop_items 配置数据来源；返回值 result 与 loop_items 一一对应。
+const NODE_LOOP_TYPE = 'custom/Loop';
+const NODE_LOOP_FIELD_TYPES = ['string', 'int64', 'float64', 'bool', 'slice', 'map'];
+let _nodeLoopSubChains = null; // 子链列表（含必需参数 must_input_params），打开循环配置时加载
+
+// 节点定义里配置的循环（items_type 与循环体都已配置），没有时返回 null；与后端 isDefLoopConfig 口径一致
+function nodeDefLoopConfig(def) {
+  if (!def || !def.configuration) return null;
+  let cfg = def.configuration;
+  if (typeof cfg === 'string') {
+    try { cfg = JSON.parse(cfg); } catch (e) { return null; }
+  }
+  const loop = cfg && cfg.loop;
+  if (!loop || typeof loop !== 'object') return null;
+  return (String(loop.items_type || '').trim() && String(loop.body_id || '').trim()) ? loop : null;
+}
+
+function readNodeLoopConfig() {
+  const cfg = readNodeConfigJSON();
+  return (cfg && cfg.loop && typeof cfg.loop === 'object') ? cfg.loop : {};
+}
+
+// 类型为循环节点时显示循环配置并回显
+async function toggleNodeLoopSection(type) {
+  const sec = document.getElementById('node-loop-section');
+  if (!sec) return;
+  const show = type === NODE_LOOP_TYPE;
+  sec.style.display = show ? '' : 'none';
+  if (!show) return;
+  const loop = readNodeLoopConfig();
+  document.getElementById('node-loop-items-type').value = loop.items_type === 'object' ? 'object' : 'slice';
+  document.getElementById('node-loop-max').value = loop.max_iterations || 100;
+  document.getElementById('node-loop-concurrency').value = loop.concurrency || 1;
+  document.getElementById('node-loop-fail').value = loop.fail_policy === 'continue' ? 'continue' : 'stop';
+  document.getElementById('node-loop-break').value = loop.break_condition || '';
+  document.getElementById('node-loop-break-mode').value = String(loop.break_condition || '').trim() ? '1' : '0';
+  applyNodeLoopBreakMode();
+  document.getElementById('node-loop-fields').innerHTML = '';
+  (Array.isArray(loop.item_schema) ? loop.item_schema : []).forEach(f => addNodeLoopFieldRow(f, true));
+  toggleNodeLoopFieldsEmpty();
+  const sel = document.getElementById('node-loop-body');
+  sel.innerHTML = '<option value="">加载中…</option>';
+  // 每次打开都重新加载：子链的必需参数可能已变化
+  try {
+    _nodeLoopSubChains = await api('/api/sub-chains');
+  } catch (e) {
+    _nodeLoopSubChains = null;
+    showToast('加载子链列表失败：' + (e.message || e), 'error');
+  }
+  const list = (_nodeLoopSubChains || []).filter(c => c && c.chain_id);
+  const cur = String(loop.body_id || '');
+  let html = '<option value="">— 请选择循环体子链 —</option>' +
+    list.map(c => '<option value="' + esc(c.chain_id) + '">' + esc(c.name || c.chain_id) + '（' + esc(c.chain_id) + '）</option>').join('');
+  if (cur && !list.some(c => c.chain_id === cur)) {
+    html += '<option value="' + esc(cur) + '">' + esc(cur) + '（不存在或已删除）</option>';
+  }
+  sel.innerHTML = html;
+  sel.value = cur;
+  renderNodeLoopMapping(Array.isArray(loop.arg_mapping) ? loop.arg_mapping : []);
+  applyNodeLoopItemsType();
+  syncNodeLoopConfig();
+}
+
+// 循环体子链的必需参数
+function nodeLoopBodyParams(bodyId) {
+  const c = (_nodeLoopSubChains || []).find(x => x.chain_id === bodyId);
+  return c && Array.isArray(c.must_input_params) ? c.must_input_params.filter(Boolean) : [];
+}
+
+function onNodeLoopBodyChange() {
+  renderNodeLoopMapping(collectNodeLoopMapping());
+  syncNodeLoopConfig();
+}
+
+function onNodeLoopItemsTypeChange() {
+  applyNodeLoopItemsType();
+  refreshNodeLoopMappingOptions();
+  syncNodeLoopConfig();
+}
+
+// 循环数据类型联动：参数 loop_items 的类型、返回值 result 的类型（object 对应 map）
+function applyNodeLoopItemsType() {
+  const t = document.getElementById('node-loop-items-type').value === 'object' ? 'map' : 'slice';
+  ensureLoopItemsParamRow(NODE_LOOP_TYPE);
+  document.querySelectorAll('#node-params-container .param-row').forEach(row => {
+    const k = row.querySelector('.param-key');
+    const ts = row.querySelector('.param-type');
+    if (k && ts && (k.value || '').trim() === 'loop_items') ts.value = t;
+  });
+  let found = false;
+  document.querySelectorAll('#node-outputs-container .param-row').forEach(row => {
+    const k = row.querySelector('.output-key');
+    const ts = row.querySelector('.output-type');
+    if (k && (k.value || '').trim() === 'result') {
+      found = true;
+      if (ts) ts.value = t;
+    }
+  });
+  if (!found) addOutputRow({ key: 'result', label: '循环结果', type: t, source: 'value', value: '' });
+}
+
+// 提前结束：选「满足条件时结束」才显示结束条件；有结束条件时只能串行执行，并发数固定为 1
+function applyNodeLoopBreakMode() {
+  const on = document.getElementById('node-loop-break-mode').value === '1';
+  document.getElementById('node-loop-break-group').style.display = on ? '' : 'none';
+  const conc = document.getElementById('node-loop-concurrency');
+  if (on) conc.value = 1;
+  conc.disabled = on;
+  conc.title = on ? '配置了结束条件时只能串行执行' : '';
+}
+
+function onNodeLoopBreakModeChange() {
+  applyNodeLoopBreakMode();
+  syncNodeLoopConfig();
+  if (document.getElementById('node-loop-break-mode').value === '1') document.getElementById('node-loop-break').focus();
+}
+
+// 每一项的属性行
+function addNodeLoopFieldRow(f, silent) {
+  f = f || {};
+  const box = document.getElementById('node-loop-fields');
+  const row = document.createElement('div');
+  row.className = 'loop-field-row';
+  row.style.cssText = 'display:flex;gap:6px;align-items:center;margin-bottom:6px';
+  const typeOpts = NODE_LOOP_FIELD_TYPES.map(t => '<option value="' + t + '"' + ((f.type || 'string') === t ? ' selected' : '') + '>' + t + '</option>').join('');
+  row.innerHTML =
+    '<input class="loop-field-key" aria-label="属性名" placeholder="属性名，如 phone" value="' + esc(f.key || '') + '" style="flex:1 1 120px;min-width:0;font-family:monospace">' +
+    '<input class="loop-field-label" aria-label="显示名" placeholder="显示名" value="' + esc(f.label || '') + '" style="flex:1 1 100px;min-width:0">' +
+    '<select class="loop-field-type" aria-label="类型" style="flex:0 0 96px">' + typeOpts + '</select>' +
+    '<label style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-weight:400"><input type="checkbox" class="loop-field-required"' + (f.required ? ' checked' : '') + '>必填</label>' +
+    '<input class="loop-field-desc" aria-label="说明" placeholder="说明" value="' + esc(f.description || '') + '" style="flex:2 1 140px;min-width:0">' +
+    '<button class="btn-remove-param" type="button" title="删除此属性" aria-label="删除此属性">&times;</button>';
+  row.querySelector('.btn-remove-param').onclick = () => { row.remove(); onNodeLoopFieldsChange(); };
+  row.querySelectorAll('input,select').forEach(el => el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', onNodeLoopFieldsChange));
+  box.appendChild(row);
+  if (!silent) onNodeLoopFieldsChange();
+}
+
+function toggleNodeLoopFieldsEmpty() {
+  const empty = document.getElementById('node-loop-fields-empty');
+  if (empty) empty.style.display = document.querySelector('#node-loop-fields .loop-field-row') ? 'none' : '';
+}
+
+function onNodeLoopFieldsChange() {
+  toggleNodeLoopFieldsEmpty();
+  refreshNodeLoopMappingOptions();
+  syncNodeLoopConfig();
+}
+
+function collectNodeLoopFields() {
+  return Array.from(document.querySelectorAll('#node-loop-fields .loop-field-row')).map(row => ({
+    key: row.querySelector('.loop-field-key').value.trim(),
+    label: row.querySelector('.loop-field-label').value.trim(),
+    type: row.querySelector('.loop-field-type').value,
+    required: row.querySelector('.loop-field-required').checked,
+    description: row.querySelector('.loop-field-desc').value.trim(),
+  })).filter(f => f.key);
+}
+
+// 参数映射可选值：当前项、各属性、序号、键（object）、上一项结果
+function refreshNodeLoopMappingOptions() {
+  const dl = document.getElementById('node-loop-mapping-options');
+  if (!dl) return;
+  const opts = [{ v: '{{arguments._loop.item}}', t: '当前项（整项）' }];
+  collectNodeLoopFields().forEach(f => opts.push({ v: '{{arguments._loop.item.' + f.key + '}}', t: '当前项的 ' + (f.label || f.key) }));
+  opts.push({ v: '{{arguments._loop.index}}', t: '序号（从 0 开始）' });
+  if (document.getElementById('node-loop-items-type').value === 'object') opts.push({ v: '{{arguments._loop.key}}', t: '当前项的键' });
+  dl.innerHTML = opts.map(o => '<option value="' + esc(o.v) + '">' + esc(o.t) + '</option>').join('');
+}
+
+// 子链参数映射：每个必需参数一行；已有映射但子链已不需要的参数一并保留显示，方便删除
+function renderNodeLoopMapping(existing) {
+  const box = document.getElementById('node-loop-mapping');
+  if (!box) return;
+  const bodyId = document.getElementById('node-loop-body').value;
+  const prev = {};
+  (existing || []).forEach(m => { if (m && m.key) prev[m.key] = m.value || ''; });
+  const fields = collectNodeLoopFields().map(f => f.key);
+  const keys = nodeLoopBodyParams(bodyId);
+  Object.keys(prev).forEach(k => { if (!keys.includes(k)) keys.push(k); });
+  if (!bodyId) {
+    box.innerHTML = '<div class="override-empty">请先选择循环体子链。</div>';
+    return;
+  }
+  if (!keys.length) {
+    box.innerHTML = '<div class="override-empty">该子链没有需要传入的参数。</div>';
+    return;
+  }
+  const required = nodeLoopBodyParams(bodyId);
+  box.innerHTML = keys.map(k => {
+    // 没有映射时按同名属性自动匹配（私有参数 节点ID.key 取最后一段）
+    let v = prev[k];
+    if (v === undefined) {
+      const bare = k.slice(k.lastIndexOf('.') + 1);
+      v = fields.includes(bare) ? '{{arguments._loop.item.' + bare + '}}' : '';
+    }
+    const extra = required.includes(k) ? '' : ' <span style="color:var(--text-muted);font-size:.75rem">（子链已不需要）</span>';
+    return '<div class="loop-map-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px">' +
+      '<code class="loop-map-key" data-key="' + esc(k) + '" style="flex:0 1 220px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(k) + '">' + esc(k) + '</code>' + extra +
+      '<input class="loop-map-value" list="node-loop-mapping-options" aria-label="参数 ' + esc(k) + ' 的取值" placeholder="如 {{arguments._loop.item.phone}}" value="' + esc(v) + '" style="flex:1;min-width:0;font-family:monospace" oninput="syncNodeLoopConfig()">' +
+      '</div>';
+  }).join('');
+  refreshNodeLoopMappingOptions();
+}
+
+function collectNodeLoopMapping() {
+  return Array.from(document.querySelectorAll('#node-loop-mapping .loop-map-row')).map(row => ({
+    key: row.querySelector('.loop-map-key').getAttribute('data-key'),
+    value: row.querySelector('.loop-map-value').value.trim(),
+  })).filter(m => m.key && m.value);
+}
+
+// 把界面上的循环配置写回 Configuration.loop（JSON 解析失败时不覆盖用户内容）
+function syncNodeLoopConfig() {
+  if (document.getElementById('node-type').value !== NODE_LOOP_TYPE) return;
+  const cfg = readNodeConfigJSON();
+  if (!cfg) { showToast('Configuration 不是合法 JSON，无法写入循环配置', 'error'); return; }
+  const old = (cfg.loop && typeof cfg.loop === 'object') ? cfg.loop : {};
+  const toInt = (id, def) => { const n = parseInt(document.getElementById(id).value, 10); return n > 0 ? n : def; };
+  // 最大循环次数：-1 表示不限制（遍历完全部数据），空或其它非正数按默认 100
+  const maxIter = parseInt(document.getElementById('node-loop-max').value, 10) === -1 ? -1 : toInt('node-loop-max', 100);
+  const loop = {
+    items_type: document.getElementById('node-loop-items-type').value,
+    body_type: 'subchain',
+    body_id: document.getElementById('node-loop-body').value,
+    item_schema: collectNodeLoopFields(),
+    arg_mapping: collectNodeLoopMapping(),
+    max_iterations: maxIter,
+    concurrency: toInt('node-loop-concurrency', 1),
+    fail_policy: document.getElementById('node-loop-fail').value,
+  };
+  // 提前结束：选「满足条件时结束」且填了条件才写入；有结束条件时只能串行
+  const breakCond = document.getElementById('node-loop-break').value.trim();
+  if (document.getElementById('node-loop-break-mode').value === '1' && breakCond) {
+    loop.break_condition = breakCond;
+    loop.concurrency = 1;
+  }
+  if (old.interval_ms !== undefined) loop.interval_ms = old.interval_ms;
+  cfg.loop = loop;
+  document.getElementById('node-configuration').value = prettyJson(cfg);
+}
+
+// ============================================================
 // 循环节点（custom/Loop）
 // ============================================================
 // 每个实例的循环配置（模式、条件、循环体等）以 JSON 字符串存在 _orchParamPreset[instanceId][ORCH_LOOP_CONFIG_KEY]，
@@ -13245,8 +13496,14 @@ const ORCH_LOOP_OUTPUTS = [
   { key: 'break_index', label: '跳出轮次（-1 表示未跳出）', type: 'int64' },
 ];
 
+// 按实例配置的循环节点（节点定义里没有配置循环体）；节点定义里已配置循环的按普通节点处理
 function isOrchLoopInst(inst) {
-  return !!(inst && inst.type === ORCH_LOOP_NODE_TYPE);
+  return !!(inst && inst.type === ORCH_LOOP_NODE_TYPE && !orchLoopDefConfigured(inst.nodeId));
+}
+
+// 节点定义里是否已配置循环（循环体子链与循环数据类型）：编排时按普通节点添加，只配置 loop_items
+function orchLoopDefConfigured(nodeId) {
+  return !!nodeDefLoopConfig((_orchNodes || []).find(n => n.node_id === nodeId));
 }
 
 // 取实例的循环配置（带默认值）

@@ -116,3 +116,38 @@ func TestCheckLoopNodes(t *testing.T) {
 		t.Fatalf("expected missing condition error, got %v", err)
 	}
 }
+
+func TestCollectSubChains_DefLoopBodyScoped(t *testing.T) {
+	chain := &types.RuleChain{}
+	eid, err := engine.EmbedSubChain(chain, "S6", `{"ruleChain":{"id":"S6"},"metadata":{"nodes":[{"id":"b1","type":"custom/Activity","configuration":{"arguments":[{"key":"m","value":"{{arguments.mobile}}"}]}}]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &types.RuleNode{Id: "N1__a", Type: common.LoopNodeTypeName, Configuration: types.Configuration{
+		common.LoopConfigField: map[string]any{"items_type": "slice", "body_id": "S6", "body_target": eid},
+	}}
+	chain.Metadata.Nodes = []*types.RuleNode{n}
+	s := &WorkflowService{}
+	subs, _, argNodes, err := s.collectSubChainsWithArgNodes(context.Background(), "p", chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 节点定义方式按参数映射传参：子链会被收集，但子链里的入参不算外层链的入参
+	if len(subs) != 1 || len(argNodes) != 0 {
+		t.Fatalf("subs=%d argNodes=%d", len(subs), len(argNodes))
+	}
+
+	// 发布校验：子链必填参数 mobile 没有映射时报错，映射后通过
+	if err := s.checkLoopBodyArgs(context.Background(), "p", chain, chain.Metadata.Nodes); err == nil ||
+		!strings.Contains(err.Error(), "mobile") || !strings.Contains(err.Error(), "N1__a") {
+		t.Fatalf("expected unmapped param error, got %v", err)
+	}
+	n.Configuration[common.LoopConfigField].(map[string]any)["arg_mapping"] = []any{map[string]any{"key": "mobile", "value": "{{arguments._loop.item.phone}}"}}
+	if err := s.checkLoopBodyArgs(context.Background(), "p", chain, chain.Metadata.Nodes); err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	// 按实例配置的循环（共用入参）不做映射校验
+	if err := s.checkLoopBodyArgs(context.Background(), "p", chain, []*types.RuleNode{loopNode("N2__b", common.LoopBodySubChain, "S6")}); err != nil {
+		t.Fatalf("legacy loop should be skipped: %v", err)
+	}
+}

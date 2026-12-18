@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/magic-lib/go-plat-utils/conv"
+	"github.com/magic-lib/go-plat-utils/plugins/activity"
+
 	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
 	"github.com/magic-lib/go-plat-workflow/workflow/engine"
@@ -79,10 +82,10 @@ func TestBuildRuleChain_EmbedLoopBodySubChain(t *testing.T) {
 	overrides := map[string]map[string]interface{}{
 		"N000030__abc": {common.LoopConfigKey: map[string]any{"src": "fixed", "value": loopCfg}},
 	}
-	if ids := withLoopBodySubChainIDs([]string{"F000001"}, overrides); strings.Join(ids, ",") != "F000001,F000002" {
+	if ids := withLoopBodySubChainIDs([]string{"F000001"}, overrides, nil); strings.Join(ids, ",") != "F000001,F000002" {
 		t.Fatalf("ids=%v", ids)
 	}
-	if ids := withLoopBodySubChainIDs([]string{"F000002"}, overrides); strings.Join(ids, ",") != "F000002" {
+	if ids := withLoopBodySubChainIDs([]string{"F000002"}, overrides, nil); strings.Join(ids, ",") != "F000002" {
 		t.Fatalf("ids=%v", ids)
 	}
 	req := &workflow.BuildRequest{Project: "p", ChainID: "R000001", NodeIDs: []string{"N000030__abc"}, NodeParamOverrides: overrides}
@@ -141,5 +144,42 @@ func TestBuildRuleNodes_LoopKeepsExtraArgsWithParamDefs(t *testing.T) {
 	}
 	if len(args) != 2 || got["loop_items"] != "{{steps.N1__a.responses.list}}" || got["uid"] != "{{arguments._loop.item.uid}}" {
 		t.Fatalf("arguments=%s", raw)
+	}
+}
+
+func TestBuildRuleChain_DefLoopConfig(t *testing.T) {
+	b := &DSLBuilder{}
+	defCfg := `{"loop":{"items_type":"slice","body_type":"subchain","body_id":"F000002","arg_mapping":[{"key":"m","value":"{{arguments._loop.item.phone}}"}]}}`
+	defs := []*workflow.NodeDef{{NodeID: "N000031", Name: "批量查询", Type: common.LoopNodeTypeName, Configuration: json.RawMessage(defCfg),
+		Params: json.RawMessage(`[{"key":"loop_items","type":"slice","policy":"frontend+"}]`)}}
+	// 实例上残留的按实例循环配置应被忽略，以节点定义为准
+	overrides := map[string]map[string]interface{}{
+		"N000031__abc": {
+			common.LoopConfigKey: map[string]any{"src": "fixed", "value": `{"mode":"foreach","body_type":"subchain","body_id":"F000009"}`},
+			"loop_items":         map[string]any{"src": "ref_act", "value": "{{steps.N1__x.responses.list}}"},
+		},
+	}
+	if ids := withLoopBodySubChainIDs(nil, nil, defs); strings.Join(ids, ",") != "F000002" {
+		t.Fatalf("ids=%v", ids)
+	}
+	// 节点定义里没配齐（缺循环体）的不算
+	half := []*workflow.NodeDef{{NodeID: "N000032", Type: common.LoopNodeTypeName, Configuration: json.RawMessage(`{"loop":{"items_type":"slice"}}`)}}
+	if ids := withLoopBodySubChainIDs(nil, nil, half); len(ids) != 0 {
+		t.Fatalf("ids=%v", ids)
+	}
+
+	req := &workflow.BuildRequest{Project: "p", ChainID: "R000002", NodeIDs: []string{"N000031__abc"}, NodeParamOverrides: overrides}
+	subDSL := `{"ruleChain":{"id":"F000002","name":"循环体"},"metadata":{"nodes":[{"id":"n1","type":"jsTransform"}]}}`
+	chain := b.buildRuleChain(req, defs, []*workflow.SubChainDef{{ChainID: "F000002", Name: "循环体", DSLJSON: subDSL}})
+	if len(chain.Metadata.Nodes) != 1 {
+		t.Fatalf("nodes=%d", len(chain.Metadata.Nodes))
+	}
+	cfg := chain.Metadata.Nodes[0].Configuration
+	loop, _ := cfg[common.LoopConfigField].(map[string]any)
+	if loop["body_id"] != "F000002" || !strings.HasPrefix(conv.String(loop["body_target"]), "F000002#") || loop["items_type"] != "slice" {
+		t.Fatalf("loop=%v", loop)
+	}
+	if !strings.Contains(conv.String(cfg[activity.Arguments]), "loop_items") || strings.Contains(conv.String(cfg[activity.Arguments]), common.LoopConfigKey) {
+		t.Fatalf("arguments=%s", conv.String(cfg[activity.Arguments]))
 	}
 }
