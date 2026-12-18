@@ -199,6 +199,8 @@ func SubChainArguments(inputs map[string]any) map[string]any {
 const (
 	metaKeyChainID  = "chain_id"
 	metaKeyCallPath = "call_path"
+	// metaKeyNodeLogOff 为 "1" 时本条消息经过的节点不写节点日志（循环节点每一轮执行的子链用）
+	metaKeyNodeLogOff = "node_log_off"
 )
 
 // SubChainCallPath 在外层调用路径后追加本调用子链节点的实例 ID，多层嵌套用 "/" 拼接。

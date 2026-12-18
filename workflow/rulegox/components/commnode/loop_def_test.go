@@ -6,6 +6,7 @@ import (
 
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
+	"github.com/magic-lib/go-plat-workflow/workflow/rulegox"
 	"github.com/rulego/rulego/api/types"
 )
 
@@ -238,5 +239,49 @@ func TestLoopNodeDef_BreakCondition(t *testing.T) {
 	}
 	if conv.String(stats["break_index"]) != "1" || conv.String(stats["count"]) != "2" {
 		t.Fatalf("stats: %s", conv.String(stats))
+	}
+}
+
+// 循环节点的入参里要记下这次实际循环的数据 loop_items，日志和流程视图才看得到
+func TestLoopNodeDef_StepArgumentsHaveLoopItems(t *testing.T) {
+	cfg := `{"items_type":"slice","body_id":"S000001"}`
+	args := `[{"key":"loop_items","value":"{{arguments.list}}","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_args", cfg, args, map[string]any{"list": []any{"a", "b"}})
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	step := out.GetStep("N000020__loop")
+	if step == nil {
+		t.Fatalf("loop step missing")
+	}
+	got, ok := step.Arguments["loop_items"].([]any)
+	if !ok || len(got) != 2 || conv.String(got[0]) != "a" || conv.String(got[1]) != "b" {
+		t.Fatalf("loop_items in step arguments: %s", conv.String(step.Arguments))
+	}
+}
+
+// 节点定义方式每一轮执行的子链不写节点日志，整个循环只由循环节点记一条
+func TestLoopNodeDef_IterationNodeLogOff(t *testing.T) {
+	cfg := `{"items_type":"slice","body_id":"S000001"}`
+	args := `[{"key":"loop_items","value":"{{steps.N000001__src.responses.list}}","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_logoff", cfg, args, nil)
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	result, _ := loopDefResultOf(t, out)
+	list, ok := result.([]any)
+	if !ok || len(list) != 3 {
+		t.Fatalf("result: %s", conv.String(result))
+	}
+	for i, v := range list {
+		m, _ := v.(map[string]any)
+		if conv.String(m["node_log_off"]) != "1" {
+			t.Fatalf("iteration %d should turn node log off: %s", i, conv.String(v))
+		}
+	}
+	// 关闭节点日志时直接返回，不连 Redis
+	cli, pushErr := pushNodeLog(nil, &rulegox.ActivityMetaData{Project: "p1", NodeLogOff: "1"}, "span", 0, "N1", "n", "success", "info", types.Success, nil, nil, nil, nil)
+	if cli != nil || pushErr != nil {
+		t.Fatalf("node log off should skip push: cli=%v err=%v", cli, pushErr)
 	}
 }

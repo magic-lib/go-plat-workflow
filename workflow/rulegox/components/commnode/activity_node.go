@@ -420,7 +420,7 @@ type NodeLogDef struct {
 // 否则回退为 redis 推送（基于 actMetaData.RedisConfig 惰性建连并缓存），保持兼容。
 func pushNodeLog(nodeLogCli *redis.Client, metaData *rulegox.ActivityMetaData, nodeSpanId string, durationMs int64, nodeID, nodeName, eventID, level, relationType string,
 	payload any, arguments map[string]any, result any, runErr error) (*redis.Client, error) {
-	if metaData == nil {
+	if metaData == nil || metaData.NodeLogOff == "1" {
 		return nodeLogCli, nil
 	}
 	now := time.Now()

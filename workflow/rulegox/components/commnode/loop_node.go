@@ -409,6 +409,14 @@ func (x *LoopNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	if x.Config.DefMode() {
 		nodeStep.Arguments["items_type"] = x.Config.ItemsType
 	}
+	// 遍历模式把解析出的循环数据记进节点入参，日志和流程视图里能看到这次循环的是什么数据
+	if x.Config.Mode == LoopModeForeach && strings.TrimSpace(x.Config.Range) != "" {
+		if dataMap, mapErr := allParam.ToMaps(); mapErr == nil {
+			if v, rangeErr := resolveLoopValue(x.Config.Range, dataMap); rangeErr == nil {
+				nodeStep.Arguments[common.LoopItemsKey] = v
+			}
+		}
+	}
 	result, err := x.run(ctx, msg, allParam, actMetaData)
 	nodeStep.Responses = result
 	if x.Config.DefMode() {
@@ -670,7 +678,9 @@ func (x *LoopNode) runDefIteration(goCtx context.Context, ctx types.RuleContext,
 	iterCtx.Arguments = args
 	// 子链里的节点写日志时标出所在子链与调用路径（循环节点实例[轮次]），区分不同轮次
 	callPath := SubChainCallPath(meta.CallPath, fmt.Sprintf("%s[%v]", string(getNodeId(ctx)), vars["index"]))
-	extra := map[string]string{metaKeyChainID: x.Config.BodyID, metaKeyCallPath: callPath}
+	// 每一轮子链里的节点不写节点日志：整个循环的输入（loop_items）和输出（result）只在循环节点自己的日志里展示，
+	// 各项失败原因记在 loop_stats.errors
+	extra := map[string]string{metaKeyChainID: x.Config.BodyID, metaKeyCallPath: callPath, metaKeyNodeLogOff: "1"}
 	return runLoopSubChain(goCtx, ctx, msg, loopSubChainKey(meta.Project, x.Config.subChainTarget()), iterCtx, extra)
 }
 

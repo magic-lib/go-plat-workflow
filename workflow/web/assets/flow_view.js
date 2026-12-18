@@ -373,12 +373,15 @@
       if (r.relation_type) head.push('→ ' + esc(r.relation_type));
       const err = r.error_msg || r.error || '';
       return '<div class="fv-tip-run">' +
-        '<div class="fv-tip-head">' + esc(r.node_name || '') + ' <span>' + head.join(' · ') + '</span></div>' +
+        '<div class="fv-tip-head"><span>' + head.join(' · ') + '</span></div>' +
         (err ? '<div class="fv-tip-err">错误：' + esc(err) + '</div>' : '') +
         tipSection('参数', r.arguments) + tipSection('返回值', r.result) +
         '</div>';
     });
-    return tipPagerHTML(cur, pages, runs.length) + parts.join('');
+    // 节点名只在浮层顶部写一次，每次执行只列步数、耗时和走向
+    const first = runs.length ? runs[0].log : null;
+    const name = first && first.node_name ? '<div class="fv-tip-title">' + esc(first.node_name) + '</div>' : '';
+    return tipPagerHTML(cur, pages, runs.length) + name + parts.join('');
   }
   function renderTipPage(page) {
     const tip = $('fv-tip');

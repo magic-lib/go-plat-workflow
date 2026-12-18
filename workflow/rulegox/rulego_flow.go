@@ -72,6 +72,8 @@ type ActivityMetaData struct {
 	// ExecID 本次执行的唯一 ID：StartWorkFlow 每次启动都重新生成，同一次执行（含子链）的节点日志共用，
 	// 写入 wf_node_logs.exec_id，用于统计时准确划分「一次执行」（trace_id 按业务单号生成，会被多次执行复用）。
 	ExecID string `json:"exec_id,omitempty"`
+	// NodeLogOff 为 "1" 时不写节点日志：循环节点每一轮执行子链时写入，整个循环只由循环节点记一条日志
+	NodeLogOff string `json:"node_log_off,omitempty"`
 }
 
 func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData *ActivityMetaData) error {

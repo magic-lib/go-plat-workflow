@@ -33,9 +33,14 @@ func (x *loopTestBodyNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		ctx.TellFailure(msg, errors.New("bad item"))
 		return
 	}
+	resp := map[string]any{"item": vars["item"], "index": vars["index"], "uid": fc.Arguments["uid"]}
+	// 记下本轮是否关闭了节点日志，用于校验节点定义方式每一轮子链不写节点日志
+	if v := msg.GetMetadata().GetValue("node_log_off"); v != "" {
+		resp["node_log_off"] = v
+	}
 	fc.SetStep(paramx.StepId(ctx.GetSelfId()), &paramx.Step{
 		Status:    paramx.StepStatusSuccess,
-		Responses: map[string]any{"item": vars["item"], "index": vars["index"], "uid": fc.Arguments["uid"]},
+		Responses: resp,
 	})
 	msg.SetData(conv.String(fc))
 	ctx.TellSuccess(msg)
