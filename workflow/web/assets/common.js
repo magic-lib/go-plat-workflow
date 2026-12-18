@@ -6746,9 +6746,10 @@ function openCompareModal() {
   const fill = (sel, defIdx) => {
     sel.innerHTML = versions.map(v => {
       const r = cache[v];
-      const suffix = (r && r.is_current) ? ' (当前生效)' : '';
-      const name = (r && r.name) ? (' · ' + r.name) : '';
-      return '<option value="' + escAttr(v) + '">v' + escHtml(v) + escHtml(name) + escHtml(suffix) + '</option>';
+      // option 里放不了徽标，稳定版本用「★ 稳定」文字标识，并在下拉列表里显示为绿色加粗
+      const stable = !!(r && r.is_stable);
+      const style = stable ? ' style="color:#15803d;font-weight:600"' : '';
+      return '<option value="' + escAttr(v) + '"' + style + '>' + escHtml(releaseCompareLabel(v, r)) + '</option>';
     }).join('');
     if (versions[defIdx] != null) sel.value = versions[defIdx];
   };
@@ -6762,63 +6763,318 @@ function closeCompareModal() {
   document.getElementById('compare-modal-overlay').classList.remove('show');
 }
 
-// diffLines 行级 LCS diff：返回 [{type:'same'|'del'|'add', text}]，用于 GitHub 风格统一视图展示。
-function diffLines(a, b) {
-  const aArr = (a || '').split('\n');
-  const bArr = (b || '').split('\n');
-  const n = aArr.length, m = bArr.length;
-  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = aArr[i] === bArr[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
+// sortJsonKeys 递归按 key 排序对象（数组保持原顺序），避免两版本仅字段顺序不同就被判成改动。
+function sortJsonKeys(v) {
+  if (Array.isArray(v)) return v.map(sortJsonKeys);
+  if (v && typeof v === 'object') {
+    const out = {};
+    Object.keys(v).sort().forEach(k => { out[k] = sortJsonKeys(v[k]); });
+    return out;
   }
-  const res = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (aArr[i] === bArr[j]) { res.push({ type: 'same', text: aArr[i] }); i++; j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) { res.push({ type: 'del', text: aArr[i] }); i++; }
-    else { res.push({ type: 'add', text: bArr[j] }); j++; }
-  }
-  while (i < n) { res.push({ type: 'del', text: aArr[i] }); i++; }
-  while (j < m) { res.push({ type: 'add', text: bArr[j] }); j++; }
-  return res;
+  return v;
 }
 
-// renderCompareDiff 取左右版本的 dsl_json（美化后）做行级 diff，以左右双栏（split）展示：
-// 左框显示左版本、右框显示右版本，与上方下拉一一对应；两版本不一致的行标红。
+// releaseCompareLabel 对比下拉和对比视图文件头里显示的版本名：v版本号 · 名称 ★ 稳定 (当前生效)
+function releaseCompareLabel(version, rel) {
+  let label = 'v' + version;
+  if (rel && rel.name) label += ' · ' + rel.name;
+  if (rel && rel.is_stable) label += ' ★ 稳定';
+  if (rel && rel.is_current) label += ' (当前生效)';
+  return label;
+}
+
+// renderCompareDiff 取左右版本的 dsl_json（key 排序后美化）用 jsdiff 生成 unified diff，
+// 再交给 diff2html 渲染：支持左右并排 / 上下合并两种视图，行内高亮具体改动的字，默认只显示改动处前后 5 行。
 async function renderCompareDiff() {
+  if (_compareMode === 'flow') return renderCompareFlow();
   const leftSel = document.getElementById('compare-left');
   const rightSel = document.getElementById('compare-right');
   const box = document.getElementById('compare-diff');
   if (!leftSel || !rightSel || !box) return;
+  const tip = (cls, text) => { box.innerHTML = '<div class="' + cls + '">' + escHtml(text) + '</div>'; };
   const lv = leftSel.value, rv = rightSel.value;
-  if (!lv || !rv) { box.innerHTML = '<div style="padding:12px;color:#94a3b8">请选择左右两个版本</div>'; return; }
-  if (lv === rv) { box.innerHTML = '<div style="padding:12px;color:#94a3b8">左右版本相同，无需对比</div>'; return; }
+  if (!lv || !rv) { tip('compare-diff-empty', '请选择左右两个版本'); return; }
+  if (lv === rv) { tip('compare-diff-empty', '左右版本相同，无需对比'); return; }
   const cache = window._releasesCache || {};
   const leftRel = cache[lv], rightRel = cache[rv];
-  if (!leftRel || !rightRel) { box.innerHTML = '<div style="padding:12px;color:#f87171">版本数据缺失，请刷新发布记录后重试</div>'; return; }
-  const pretty = (j) => { try { return JSON.stringify(JSON.parse(j || '{}'), null, 2); } catch (e) { return j || ''; } };
+  if (!leftRel || !rightRel) { tip('compare-diff-error', '版本数据缺失，请刷新发布记录后重试'); return; }
+  if (!window.Diff || !window.Diff2Html) { tip('compare-diff-error', '对比组件加载失败，请检查网络后刷新页面重试'); return; }
+  const pretty = (j) => { try { return JSON.stringify(sortJsonKeys(JSON.parse(j || '{}')), null, 2); } catch (e) { return j || ''; } };
   const a = pretty(leftRel.dsl_json);
   const b = pretty(rightRel.dsl_json);
-  const diff = diffLines(a, b);
-  // 转换为左右对齐的行：same->{left,right,changed:false}；del->{left,right:null}；add->{left:null,right}
-  const rows = diff.map(d => {
-    if (d.type === 'same') return { left: d.text, right: d.text, changed: false };
-    if (d.type === 'del') return { left: d.text, right: null, changed: true };
-    return { left: null, right: d.text, changed: true };
+  if (a === b) { tip('compare-diff-empty', '两个版本的 DSL 内容一致'); return; }
+  const full = document.getElementById('compare-full');
+  const view = document.getElementById('compare-view');
+  const patch = Diff.createTwoFilesPatch(releaseCompareLabel(lv, leftRel), releaseCompareLabel(rv, rightRel), a, b, '', '',
+    { context: (full && full.checked) ? Math.max(a.split('\n').length, b.split('\n').length) : 5 });
+  box.innerHTML = Diff2Html.html(patch, {
+    outputFormat: (view && view.value) || 'side-by-side',
+    drawFileList: false,
+    diffStyle: 'word',
+    colorScheme: 'light',
   });
-  const html = rows.map(r => {
-    const lCls = r.changed ? 'background:#7f1d1d;color:#fecaca' : '';
-    const rCls = r.changed ? 'background:#7f1d1d;color:#fecaca' : '';
-    const lTxt = escHtml(r.left != null ? r.left : '');
-    const rTxt = escHtml(r.right != null ? r.right : '');
-    return '<div style="display:flex">' +
-      '<div style="flex:1;min-height:1.5em;padding:0 10px;border-right:1px solid #334155;' + lCls + '">' + lTxt + '</div>' +
-      '<div style="flex:1;min-height:1.5em;padding:0 10px;' + rCls + '">' + rTxt + '</div>' +
-    '</div>';
-  }).join('');
-  box.innerHTML = html;
+}
+
+// ===================== 发布记录版本对比：流程图视图 =====================
+// 当前对比方式：text=文本（diff2html），flow=左右两张流程图并标出差异
+let _compareMode = 'text';
+// 流程图缩放比例：0 表示适应面板宽度，其余为相对 SVG 原始尺寸的倍数
+let _compareFlowScale = 0;
+
+// setCompareMode 切换对比方式（分段控件），同步按钮选中态和两种视图各自的控件、内容区
+function setCompareMode(mode) {
+  _compareMode = mode === 'flow' ? 'flow' : 'text';
+  const isFlow = _compareMode === 'flow';
+  [['compare-mode-text', !isFlow], ['compare-mode-flow', isFlow]].forEach(([id, on]) => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const show = (id, on, disp) => { const el = document.getElementById(id); if (el) el.style.display = on ? (disp || '') : 'none'; };
+  show('compare-text-opts', !isFlow, 'inline-flex');
+  show('compare-text-tip', !isFlow);
+  show('compare-diff', !isFlow);
+  show('compare-flow-opts', isFlow, 'inline-flex');
+  show('compare-flow', isFlow);
+  renderCompareDiff();
+}
+
+// releaseFlowModel 从一个发布版本的 DSL 快照里取出流程图需要的结构：
+// nodes：实例 ID → { type, name, sig }，sig 为该节点完整定义（含该实例的参数覆盖）按 key 排序后的 JSON，用于判断是否修改；
+// nodeIds / subIds：普通节点与子链实例；conns：去重后的连线（from_id / to_id / type）。
+// DSL 解析不出节点时回退发布记录里的 node_ids / sub_chain_ids / connections_data。
+function releaseFlowModel(rel) {
+  const parse = (v, def) => { if (!v) return def; if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch (e) { return def; } };
+  const split = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+  const dsl = parse(rel && rel.dsl_json, {}) || {};
+  const meta = dsl.metadata || {};
+  const overrides = parse(rel && rel.node_param_overrides, {}) || {};
+  const nodes = {};
+  (Array.isArray(meta.nodes) ? meta.nodes : []).forEach(n => {
+    if (!n || !n.id) return;
+    nodes[n.id] = {
+      type: n.type || '',
+      name: n.name || '',
+      sig: JSON.stringify(sortJsonKeys({ node: n, param_overrides: overrides[n.id] || null })),
+    };
+  });
+  let rawConns = Array.isArray(meta.connections) ? meta.connections : [];
+  if (!Object.keys(nodes).length) {
+    split(rel && rel.node_ids).forEach(id => { nodes[id] = { type: '', name: '', sig: '' }; });
+    split(rel && rel.sub_chain_ids).forEach(id => { nodes[id] = { type: 'flow', name: '', sig: '' }; });
+    rawConns = parse(rel && rel.connections_data, []) || [];
+  }
+  const subSet = new Set(split(rel && rel.sub_chain_ids));
+  Object.keys(nodes).forEach(id => { if (nodes[id].type === 'flow') subSet.add(id); });
+  const conns = [];
+  const connKeys = new Set();
+  rawConns.forEach(c => {
+    const from = c && (c.fromId || c.from_id);
+    const to = c && (c.toId || c.to_id);
+    if (!from || !to) return;
+    const type = c.type || 'Success';
+    const key = from + '\x00' + to + '\x00' + type;
+    if (connKeys.has(key)) return;
+    connKeys.add(key);
+    conns.push({ from_id: from, to_id: to, type: type });
+  });
+  const ids = Object.keys(nodes);
+  return {
+    nodes: nodes,
+    nodeIds: ids.filter(id => !subSet.has(id)),
+    subIds: ids.filter(id => subSet.has(id)),
+    conns: conns,
+    connKeys: connKeys,
+  };
+}
+
+// diffReleaseFlows 比较左右两个版本的流程结构：节点按实例 ID 配对，连线按「起点、终点、类型」配对。
+// 返回左右两图各自要标记的节点（del / mod、add / mod）与连线，以及变更清单。
+function diffReleaseFlows(L, R) {
+  const left = {}, right = {};
+  const list = { add: [], del: [], mod: [], connAdd: [], connDel: [] };
+  Object.keys(L.nodes).forEach(id => {
+    if (!R.nodes[id]) { left[id] = 'del'; list.del.push(id); }
+    else if (L.nodes[id].sig !== R.nodes[id].sig) { left[id] = 'mod'; right[id] = 'mod'; list.mod.push(id); }
+  });
+  Object.keys(R.nodes).forEach(id => { if (!L.nodes[id]) { right[id] = 'add'; list.add.push(id); } });
+  L.conns.forEach(c => { if (!R.connKeys.has(c.from_id + '\x00' + c.to_id + '\x00' + c.type)) list.connDel.push(c); });
+  R.conns.forEach(c => { if (!L.connKeys.has(c.from_id + '\x00' + c.to_id + '\x00' + c.type)) list.connAdd.push(c); });
+  // 同一对节点间的连线在图上合并成一条，按 from|to 标记
+  const leftEdges = {}, rightEdges = {};
+  list.connDel.forEach(c => { leftEdges[c.from_id + '|' + c.to_id] = 'del'; });
+  list.connAdd.forEach(c => { rightEdges[c.from_id + '|' + c.to_id] = 'add'; });
+  return { left: left, right: right, leftEdges: leftEdges, rightEdges: rightEdges, list: list };
+}
+
+const COMPARE_FLOW_MARKS = {
+  add: { badge: '＋ 新增', stroke: '#16a34a', dash: '' },
+  del: { badge: '－ 删除', stroke: '#dc2626', dash: '6 4' },
+  mod: { badge: '✎ 修改', stroke: '#d97706', dash: '' },
+};
+
+// addCompareFlowBadges 在有差异的节点标签最前面加一行文字标记（＋新增 / －删除 / ✎修改），不只靠颜色区分
+function addCompareFlowBadges(syntax, idMap, marks) {
+  const reEsc = x => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let out = syntax;
+  Object.keys(marks).forEach(id => {
+    const safe = idMap[id];
+    const m = COMPARE_FLOW_MARKS[marks[id]];
+    if (!safe || !m) return;
+    const re = new RegExp('^(    ' + reEsc(safe) + '(?:\\(\\["|\\["))', 'm');
+    out = out.replace(re, '$1<b>' + m.badge + '</b><br/>');
+  });
+  return out;
+}
+
+// paintCompareFlowSvg 渲染后给差异节点、连线加粗描边（删除为虚线）。
+// mermaid classDef 把描边写在形状的内联 style（带 !important）上，样式表压不住，只能改内联样式。
+function paintCompareFlowSvg(svg, idMap, marks, edgeMarks) {
+  if (!svg) return;
+  const reEsc = x => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const nodeGs = Array.from(svg.querySelectorAll('g.node'));
+  Object.keys(marks).forEach(id => {
+    const safe = idMap[id];
+    const m = COMPARE_FLOW_MARKS[marks[id]];
+    if (!safe || !m) return;
+    const re = new RegExp('flowchart-' + reEsc(safe) + '-\\d+$');
+    const g = nodeGs.find(x => re.test(x.id || ''));
+    if (!g) return;
+    g.querySelectorAll(':scope > .label-container, :scope > g > .label-container, :scope > rect, :scope > path, :scope > polygon').forEach(shape => {
+      shape.style.setProperty('stroke', m.stroke, 'important');
+      shape.style.setProperty('stroke-width', '4px', 'important');
+      if (m.dash) shape.style.setProperty('stroke-dasharray', m.dash, 'important');
+    });
+  });
+  const edgePaths = Array.from(svg.querySelectorAll('path[data-id]'));
+  Object.keys(edgeMarks).forEach(key => {
+    const parts = key.split('|');
+    const from = idMap[parts[0]], to = idMap[parts[1]];
+    const m = COMPARE_FLOW_MARKS[edgeMarks[key]];
+    if (!from || !to || !m) return;
+    const re = new RegExp('^L_' + reEsc(from) + '_' + reEsc(to) + '_\\d+$');
+    edgePaths.filter(p => re.test(p.getAttribute('data-id') || '')).forEach(p => {
+      p.style.setProperty('stroke', m.stroke, 'important');
+      p.style.setProperty('stroke-width', '3.5px', 'important');
+      if (m.dash) p.style.setProperty('stroke-dasharray', m.dash, 'important');
+    });
+  });
+}
+
+// renderCompareFlowPane 在一侧面板里画出某版本的流程图并标记差异
+async function renderCompareFlowPane(box, model, marks, edgeMarks, defs) {
+  const syntax0 = buildMermaidFromState(defs.nodes, defs.subChains, model.nodeIds, model.subIds, model.conns);
+  const idMap = Object.assign({}, window._orchIdMap || {});
+  const syntax = addCompareFlowBadges(syntax0, idMap, marks);
+  const el = document.createElement('div');
+  el.className = 'mermaid';
+  el.id = 'compare-flow-mermaid-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+  el.textContent = syntax;
+  box.innerHTML = '';
+  box.appendChild(el);
+  try {
+    await mermaid.run({ nodes: [el] });
+  } catch (e) {
+    box.innerHTML = '<div class="compare-diff-error">流程图渲染失败：' + escHtml(e.message || String(e)) + '</div>';
+    return;
+  }
+  const svg = el.querySelector('svg');
+  if (svg) {
+    // 记下原始尺寸供缩放使用
+    const vb = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+    if (vb.length === 4 && vb[2] > 0) svg.setAttribute('data-base-w', String(vb[2]));
+    svg.setAttribute('data-fit-maxw', svg.style.maxWidth || '');
+  }
+  paintCompareFlowSvg(svg, idMap, marks, edgeMarks);
+}
+
+// applyCompareFlowScale 按当前缩放比例设置两侧流程图宽度：0=适应面板宽度，其余按原始宽度的倍数
+function applyCompareFlowScale() {
+  document.querySelectorAll('#compare-flow .compare-flow-graph svg').forEach(svg => {
+    const baseW = Number(svg.getAttribute('data-base-w')) || 0;
+    if (!_compareFlowScale || !baseW) {
+      // 适应宽度：还原 mermaid 自带的 max-width（小图不拉伸，大图缩到面板宽度）
+      svg.style.maxWidth = svg.getAttribute('data-fit-maxw') || '100%';
+      svg.style.width = '';
+      return;
+    }
+    svg.style.maxWidth = 'none';
+    svg.style.width = Math.round(baseW * _compareFlowScale) + 'px';
+  });
+}
+
+// zoomCompareFlow 两侧流程图同步缩放：dir=1 放大、-1 缩小、0 恢复适应宽度
+function zoomCompareFlow(dir) {
+  if (!dir) { _compareFlowScale = 0; applyCompareFlowScale(); return; }
+  let cur = _compareFlowScale;
+  if (!cur) {
+    // 从「适应宽度」切到手动缩放时，以当前实际显示比例为起点
+    const svg = document.querySelector('#compare-flow .compare-flow-graph svg');
+    const baseW = svg ? Number(svg.getAttribute('data-base-w')) || 0 : 0;
+    cur = (svg && baseW) ? (svg.getBoundingClientRect().width / baseW) : 1;
+  }
+  cur = dir > 0 ? cur * 1.25 : cur / 1.25;
+  _compareFlowScale = Math.min(4, Math.max(0.2, cur));
+  applyCompareFlowScale();
+}
+
+// compareFlowSummaryHtml 变更汇总：数量一行，展开后列出每一项（节点显示 ID 和快照名称）
+function compareFlowSummaryHtml(diff, L, R) {
+  const l = diff.list;
+  const total = l.add.length + l.del.length + l.mod.length + l.connAdd.length + l.connDel.length;
+  if (!total) return '<span>两个版本的流程结构和节点配置一致</span>';
+  const nodeText = (id, model) => escHtml(id) + ((model.nodes[id] && model.nodes[id].name) ? ' · ' + escHtml(model.nodes[id].name) : '');
+  const connText = c => escHtml(c.from_id) + ' → ' + escHtml(c.to_id) + '（' + escHtml(c.type) + '）';
+  const items = [];
+  l.add.forEach(id => items.push('<li><b>＋ 新增节点</b> ' + nodeText(id, R) + '</li>'));
+  l.del.forEach(id => items.push('<li><b>－ 删除节点</b> ' + nodeText(id, L) + '</li>'));
+  l.mod.forEach(id => items.push('<li><b>✎ 修改节点</b> ' + nodeText(id, R) + '</li>'));
+  l.connAdd.forEach(c => items.push('<li><b>＋ 新增连线</b> ' + connText(c) + '</li>'));
+  l.connDel.forEach(c => items.push('<li><b>－ 删除连线</b> ' + connText(c) + '</li>'));
+  return '<span class="cf-sum-item">节点：新增 ' + l.add.length + '、删除 ' + l.del.length + '、修改 ' + l.mod.length + '</span>' +
+    '<span class="cf-sum-item">连线：新增 ' + l.connAdd.length + '、删除 ' + l.connDel.length + '</span>' +
+    '<details><summary>查看变更明细（' + total + ' 项）</summary><ul>' + items.join('') + '</ul></details>';
+}
+
+// renderCompareFlow 流程图对比：左右各画一张流程图，新增（绿）/ 删除（红虚线）/ 修改（橙）的节点和连线在图上标出
+async function renderCompareFlow() {
+  const leftSel = document.getElementById('compare-left');
+  const rightSel = document.getElementById('compare-right');
+  const lBox = document.getElementById('compare-flow-left');
+  const rBox = document.getElementById('compare-flow-right');
+  const sumBox = document.getElementById('compare-flow-summary');
+  if (!leftSel || !rightSel || !lBox || !rBox || !sumBox) return;
+  const tipBoth = (cls, text) => {
+    sumBox.innerHTML = '';
+    lBox.innerHTML = '<div class="' + cls + '">' + escHtml(text) + '</div>';
+    rBox.innerHTML = '';
+  };
+  const lv = leftSel.value, rv = rightSel.value;
+  if (!lv || !rv) { tipBoth('compare-diff-empty', '请选择左右两个版本'); return; }
+  if (lv === rv) { tipBoth('compare-diff-empty', '左右版本相同，无需对比'); return; }
+  const cache = window._releasesCache || {};
+  const leftRel = cache[lv], rightRel = cache[rv];
+  if (!leftRel || !rightRel) { tipBoth('compare-diff-error', '版本数据缺失，请刷新发布记录后重试'); return; }
+  if (typeof mermaid === 'undefined' || !mermaid.run) { tipBoth('compare-diff-error', '流程图组件加载失败，请检查网络后刷新页面重试'); return; }
+  const lt = document.getElementById('compare-flow-left-title');
+  const rt = document.getElementById('compare-flow-right-title');
+  if (lt) lt.textContent = '左（基准）：' + releaseCompareLabel(lv, leftRel);
+  if (rt) rt.textContent = '右（对比）：' + releaseCompareLabel(rv, rightRel);
+  sumBox.textContent = '正在生成流程图…';
+  lBox.innerHTML = '<div class="compare-diff-empty">正在生成流程图…</div>';
+  rBox.innerHTML = '<div class="compare-diff-empty">正在生成流程图…</div>';
+  // 节点、子链定义用于显示名称和配色（与根链流程图一致）
+  await ensureNameMaps();
+  const defs = { nodes: window._nodesForEdit || [], subChains: window._subChainsForEdit || [] };
+  const L = releaseFlowModel(leftRel);
+  const R = releaseFlowModel(rightRel);
+  const diff = diffReleaseFlows(L, R);
+  sumBox.innerHTML = compareFlowSummaryHtml(diff, L, R);
+  // 依次渲染：buildMermaidFromState 会改写全局 id 映射，两侧不能并发
+  await renderCompareFlowPane(lBox, L, diff.left, diff.leftEdges, defs);
+  await renderCompareFlowPane(rBox, R, diff.right, diff.rightEdges, defs);
+  applyCompareFlowScale();
 }
 
 async function rollbackRelease(version) {
