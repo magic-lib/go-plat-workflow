@@ -18,6 +18,7 @@ import (
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
 	confPackage "github.com/magic-lib/go-plat-workflow/workflow/config"
 	"github.com/magic-lib/go-plat-workflow/workflow/engine"
+	"github.com/magic-lib/go-plat-workflow/workflow/nodemock"
 )
 
 // DSLBuilder 规则链 DSL 组装器，实现 workflow.DSLBuilder 接口。
@@ -117,6 +118,10 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	nodeSwitchOverrides := pruneOverrides(req.NodeSwitchOverrides, validInstances)
 	nodeNameOverrides := pruneOverrides(req.NodeNameOverrides, validInstances)
 	nodeCollapseOverrides := pruneOverrides(req.NodeCollapseOverrides, validInstances)
+	nodeMockOverrides, err := prepareNodeMockOverrides(req.NodeMockOverrides, validInstances)
+	if err != nil {
+		return nil, err
+	}
 
 	// 序列化 node_param_overrides 以便保存到根链，后续可恢复
 	nodeParamOverridesJSON, _ := json.Marshal(nodeParamOverrides)
@@ -129,6 +134,9 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 
 	// 序列化 node_collapse_overrides 以便保存到根链（参数配置区收起状态），后续可恢复
 	nodeCollapseOverridesJSON, _ := json.Marshal(nodeCollapseOverrides)
+
+	// 序列化 node_mock_overrides（节点 Mock 配置）以便保存到根链草稿，后续可恢复
+	nodeMockOverridesJSON, _ := json.Marshal(nodeMockOverrides)
 
 	// 序列化 root_responses（根节点返回值定义）以便保存到根链，编排页可直接恢复
 	rootResponsesJSON, _ := json.Marshal(normalizeRootResponses(req.RootResponses))
@@ -149,6 +157,7 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 		NodeSwitchOverrides:   string(nodeSwitchOverridesJSON),
 		NodeNameOverrides:     string(nodeNameOverridesJSON),
 		NodeCollapseOverrides: string(nodeCollapseOverridesJSON),
+		NodeMockOverrides:     string(nodeMockOverridesJSON),
 		RootResponses:         string(rootResponsesJSON),
 	}
 	// 先尝试更新（按 project+chain_id），不存在再创建。
@@ -400,6 +409,24 @@ func parseInstanceRefs(ids []string) []instanceRef {
 // pruneOverrides 仅保留 key 存在于 valid 集合中的覆盖项，删除已不存在节点（如被删除的节点）
 // 对应的覆盖配置，避免 node_param_overrides / node_switch_overrides / node_name_overrides 残留
 // 过期数据造成冗余或对应错误。
+// prepareNodeMockOverrides 裁剪掉已删除节点的 Mock 配置，并校验开启的 Mock；
+// 未开启的允许是填写中的半成品，原样保存。
+func prepareNodeMockOverrides(m map[string]*nodemock.Config, valid map[string]bool) (map[string]*nodemock.Config, error) {
+	out := pruneOverrides(m, valid)
+	for instanceID, cfg := range out {
+		if cfg == nil {
+			delete(out, instanceID)
+			continue
+		}
+		if cfg.Enabled {
+			if err := cfg.Validate(); err != nil {
+				return nil, fmt.Errorf("%w: 节点 %s 的 Mock 配置有误: %v", workflow.ErrDSLBuildFailed, instanceID, err)
+			}
+		}
+	}
+	return out, nil
+}
+
 func pruneOverrides[V any](m map[string]V, valid map[string]bool) map[string]V {
 	if m == nil {
 		return nil

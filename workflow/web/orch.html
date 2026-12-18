@@ -660,7 +660,76 @@
     </div>
     <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px">
       <button id="orch-switch-open-sub" class="btn btn-sm btn-outline" style="display:none" onclick="orchOpenSubChainInNewTab(_orchSwitchEditId)">打开子链编排</button>
+      <button id="orch-switch-open-mock" class="btn btn-sm btn-outline" style="display:none" onclick="orchOpenMockEditor(_orchSwitchEditId)">配置 Mock</button>
       <button class="btn btn-sm btn-primary" onclick="saveOrchSwitchOverride()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 节点 Mock 编辑器：只在根链草稿调试执行且勾选「使用节点 Mock」时生效；只存根链草稿，发布版本不使用 -->
+<div class="modal-overlay" id="orch-mock-modal" style="display:none">
+  <div class="modal mock-modal" role="dialog" aria-labelledby="orch-mock-title">
+    <h2 id="orch-mock-title">节点 Mock<button class="modal-close" onclick="closeOrchMockEditor()" title="关闭" aria-label="关闭">&times;</button></h2>
+    <div class="mock-node-name" id="orch-mock-node-name"></div>
+    <p class="mock-hint">开启后，执行弹窗里勾选「使用节点 Mock」做<b>草稿执行</b>时，该节点不真实执行，直接用下面生成的返回值往下走。<b>发布以后的执行一律不用 Mock</b>，线上不受影响。修改后要<b>保存根链</b>才生效。</p>
+    <label class="mock-enable"><input type="checkbox" id="orch-mock-enabled"> 对该节点使用 Mock</label>
+
+    <div class="mock-modes" role="radiogroup" aria-label="Mock 写法">
+      <label><input type="radio" name="orch-mock-mode" value="fields" onchange="orchMockSetMode(this.value)"> 字段表格</label>
+      <label><input type="radio" name="orch-mock-mode" value="template" onchange="orchMockSetMode(this.value)"> 高级模板</label>
+      <label><input type="radio" name="orch-mock-mode" value="json" onchange="orchMockSetMode(this.value)"> 固定 JSON</label>
+    </div>
+
+    <div id="orch-mock-pane-fields" class="mock-pane">
+      <div class="mock-pane-tip">按返回值定义列出字段，每个字段选一种生成方式：固定值、随机函数（来自 gofakeit）、取入参、固定 JSON。</div>
+      <div class="mock-field-head" aria-hidden="true"><span>字段名</span><span>类型</span><span>生成方式</span><span>取值</span></div>
+      <div id="orch-mock-fields"></div>
+      <div id="orch-mock-fields-empty" class="mock-empty">还没有字段。节点没有返回值定义时，点「+ 添加字段」手动添加。</div>
+      <datalist id="orch-mock-arg-list"></datalist>
+      <div class="mock-pane-actions">
+        <button class="btn btn-sm btn-outline" type="button" onclick="orchMockAddField()">+ 添加字段</button>
+        <button class="btn btn-sm btn-outline" type="button" onclick="orchMockFieldsToTemplate()">转成模板继续编辑</button>
+      </div>
+    </div>
+
+    <div id="orch-mock-pane-template" class="mock-pane">
+      <div class="mock-pane-tip">Go 模板，结果必须是合法 JSON。可用 gofakeit 的全部模板函数，如 <code>{{UUID}}</code>、<code>{{Number 100 5000}}</code>、<code>{{Numerify "##########"}}</code>；
+        <code>{{Fake "number" "min" "100" "max" "5000"}}</code> 按字段表格里的函数名调用；<code>{{range $i, $_ := Loop 3}}…{{end}}</code> 生成 3 条列表；
+        入参用 <code>{{.Data.arguments.参数名}}</code> 取，<code>{{ToJSON …}}</code> 把值原样输出成 JSON。</div>
+      <textarea id="orch-mock-template" rows="12" class="mock-code" spellcheck="false" aria-label="Mock 模板"
+        placeholder='{&#10;  "exists": {{Bool}},&#10;  "order_no": "{{UUID}}",&#10;  "member_id": {{ToJSON .Data.arguments.member_id}}&#10;}'></textarea>
+    </div>
+
+    <div id="orch-mock-pane-json" class="mock-pane">
+      <div class="mock-pane-tip">固定返回值，每次执行都一样，方便复现问题。可以从单节点测试记录或某次执行日志导入真实返回值再改。</div>
+      <textarea id="orch-mock-json" rows="12" class="mock-code" spellcheck="false" aria-label="固定 JSON"></textarea>
+      <div class="mock-pane-actions">
+        <button class="btn btn-sm btn-outline" type="button" onclick="orchMockImportTestRecord()">从最近一次测试记录导入</button>
+        <input id="orch-mock-trace-id" class="mock-trace-input" placeholder="执行日志的 trace_id" aria-label="执行日志的 trace_id">
+        <button class="btn btn-sm btn-outline" type="button" onclick="orchMockImportTraceLog()">从执行日志导入</button>
+      </div>
+    </div>
+
+    <div class="mock-relation">
+      <label for="orch-mock-relation">执行后往下走的连接</label>
+      <input id="orch-mock-relation" list="orch-mock-relation-list" placeholder="留空：按节点的路由条件求值，没有路由条件走 Success">
+      <datalist id="orch-mock-relation-list"><option value="Success"><option value="Failure"><option value="True"><option value="False"></datalist>
+    </div>
+
+    <details class="mock-preview">
+      <summary>预览生成结果</summary>
+      <label for="orch-mock-preview-args">预览用入参（JSON，可不填；模板和「取入参」从这里取值）</label>
+      <textarea id="orch-mock-preview-args" rows="3" class="mock-code" spellcheck="false"></textarea>
+      <div class="mock-pane-actions"><button class="btn btn-sm btn-outline" type="button" onclick="orchMockPreview()">生成 3 个样例</button></div>
+      <div id="orch-mock-preview-warn"></div>
+      <pre id="orch-mock-preview-out" class="mock-preview-out"></pre>
+    </details>
+
+    <div class="modal-footer">
+      <button class="btn btn-outline" id="orch-mock-clear" onclick="clearOrchMockEditor()">删除 Mock 配置</button>
+      <span style="flex:1"></span>
+      <button class="btn btn-outline" onclick="closeOrchMockEditor()">取消</button>
+      <button class="btn btn-primary" onclick="saveOrchMockEditor()">保存 Mock 配置</button>
     </div>
   </div>
 </div>

@@ -3,6 +3,7 @@ module github.com/magic-lib/go-plat-workflow
 go 1.24.3
 
 require (
+	github.com/brianvoe/gofakeit/v7 v7.19.0
 	github.com/hibiken/asynq v0.26.0
 	github.com/magic-lib/go-plat-curl v1.20250627.2-0.20260818105045-be6cec1a72bf
 	github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202181906-908852104b4a

@@ -221,6 +221,12 @@ func (x *ActivityNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	currNodeId := getNodeId(ctx)
 	nodeStr := string(currNodeId)
 
+	// 草稿调试执行开启了节点 Mock：用 Mock 返回值代替真实执行
+	if tryNodeMock(ctx, msg, allParam, currNodeId, actMetaData, x.nodeName, &x.nodeLogCli,
+		stepFlowCtx.Arguments, x.ruleObj, x.switchCondition) {
+		return
+	}
+
 	goroutines.GoAsync(func(param ...any) {
 		engine.MysqlLogger.Info(fmt.Sprintf("[activityNode] OnMsg traceId=%s, nodeId=%s, startTime=%d start", actMetaData.TraceId, nodeStr, 0))
 	})

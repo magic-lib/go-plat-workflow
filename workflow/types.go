@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
+	"github.com/magic-lib/go-plat-workflow/workflow/nodemock"
 )
 
 // ============================================================
@@ -389,6 +390,8 @@ type RootChainDef struct {
 	NodeNameOverrides string `json:"node_name_overrides,omitempty"`
 	// NodeCollapseOverrides 每节点实例参数配置区收起状态 JSON（map[instanceId]bool，true=收起），仅前端展示用
 	NodeCollapseOverrides string `json:"node_collapse_overrides,omitempty"`
+	// NodeMockOverrides 每节点实例 Mock 配置 JSON（map[instanceId]nodemock.Config），只在草稿调试执行时使用，不进入发布版本
+	NodeMockOverrides string `json:"node_mock_overrides,omitempty"`
 	// RootResponses 根节点返回值定义 JSON（[]RootResponseItem），执行结束后据此生成返回结构。
 	// 同时会注入 DSL 的 ruleChain.additionalInfo.root_responses，发布快照随 dsl_json 一起携带。
 	RootResponses string `json:"root_responses,omitempty"`
@@ -772,6 +775,8 @@ type BuildRequest struct {
 	NodeNameOverrides map[string]string `json:"node_name_overrides,omitempty"`
 	// NodeCollapseOverrides 每节点实例参数配置区收起状态，key=node 实例 instanceId，value=true 表示收起
 	NodeCollapseOverrides map[string]bool `json:"node_collapse_overrides,omitempty"`
+	// NodeMockOverrides 每节点实例 Mock 配置，key=node 实例 instanceId；只在草稿调试执行且打开「使用 Mock」时生效
+	NodeMockOverrides map[string]*nodemock.Config `json:"node_mock_overrides,omitempty"`
 	// RootResponses 根节点返回值定义：执行结束后按此结构从各节点取值并写入 FlowContext.Responses。
 	// 可引用链上任意节点的 arguments / responses（不要求是上游）。
 	RootResponses []RootResponseItem `json:"root_responses,omitempty"`

@@ -278,6 +278,11 @@ func (x *LoopNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		return
 	}
 
+	// 草稿调试执行开启了节点 Mock：用 Mock 返回值代替执行循环
+	if tryNodeMock(ctx, msg, allParam, currNodeId, actMetaData, x.nodeName, &x.nodeLogCli, nodeStep.Arguments, nil, "") {
+		return
+	}
+
 	result, err := x.run(ctx, msg, allParam, actMetaData)
 	nodeStep.Responses = result
 	if err != nil {

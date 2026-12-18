@@ -173,6 +173,11 @@ func (x *RootChainCallNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		StartTimeMs: startTime.UnixMilli(),
 	}
 
+	// 草稿调试执行开启了节点 Mock：用 Mock 返回值代替真实调用
+	if tryNodeMock(ctx, msg, allParam, currNodeId, actMetaData, x.nodeName, &x.nodeLogCli, arguments, x.ruleObj, "") {
+		return
+	}
+
 	responses, err := x.invoke(ctx.GetContext(), actMetaData, arguments)
 	if err != nil {
 		x.fail(ctx, msg, allParam, currNodeId, actMetaData, nodeSpanId, startTime, nodeStep, err)

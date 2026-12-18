@@ -27,6 +27,8 @@ type RootChainModel struct {
 	NodeSwitchOverrides   string `gorm:"column:node_switch_overrides;type:text" json:"node_switch_overrides"`
 	NodeNameOverrides     string `gorm:"column:node_name_overrides;type:text" json:"node_name_overrides"`
 	NodeCollapseOverrides string `gorm:"column:node_collapse_overrides;type:text" json:"node_collapse_overrides"`
+	// NodeMockOverrides 每节点实例 Mock 配置 JSON（map[instanceId]nodemock.Config），只在草稿调试执行时使用，不进入发布版本
+	NodeMockOverrides string `gorm:"column:node_mock_overrides;type:text" json:"node_mock_overrides"`
 	// RootResponses 根节点返回值定义 JSON（[]workflow.RootResponseItem），执行结束后据此生成返回结构
 	RootResponses string         `gorm:"column:root_responses;type:text" json:"root_responses"`
 	CreatedAt     time.Time      `json:"created_at"`
@@ -56,6 +58,7 @@ func (m *RootChainModel) ToDef() *workflow.RootChainDef {
 		NodeSwitchOverrides:   m.NodeSwitchOverrides,
 		NodeNameOverrides:     m.NodeNameOverrides,
 		NodeCollapseOverrides: m.NodeCollapseOverrides,
+		NodeMockOverrides:     m.NodeMockOverrides,
 		RootResponses:         m.RootResponses,
 	}
 }
@@ -76,5 +79,6 @@ func (m *RootChainModel) FromDef(def *workflow.RootChainDef) {
 	m.NodeSwitchOverrides = def.NodeSwitchOverrides
 	m.NodeNameOverrides = def.NodeNameOverrides
 	m.NodeCollapseOverrides = def.NodeCollapseOverrides
+	m.NodeMockOverrides = def.NodeMockOverrides
 	m.RootResponses = def.RootResponses
 }
