@@ -6746,9 +6746,10 @@ function openCompareModal() {
   const fill = (sel, defIdx) => {
     sel.innerHTML = versions.map(v => {
       const r = cache[v];
-      const suffix = (r && r.is_current) ? ' (当前生效)' : '';
-      const name = (r && r.name) ? (' · ' + r.name) : '';
-      return '<option value="' + escAttr(v) + '">v' + escHtml(v) + escHtml(name) + escHtml(suffix) + '</option>';
+      // option 里放不了徽标，稳定版本用「★ 稳定」文字标识，并在下拉列表里显示为绿色加粗
+      const stable = !!(r && r.is_stable);
+      const style = stable ? ' style="color:#15803d;font-weight:600"' : '';
+      return '<option value="' + escAttr(v) + '"' + style + '>' + escHtml(releaseCompareLabel(v, r)) + '</option>';
     }).join('');
     if (versions[defIdx] != null) sel.value = versions[defIdx];
   };
@@ -6762,63 +6763,55 @@ function closeCompareModal() {
   document.getElementById('compare-modal-overlay').classList.remove('show');
 }
 
-// diffLines 行级 LCS diff：返回 [{type:'same'|'del'|'add', text}]，用于 GitHub 风格统一视图展示。
-function diffLines(a, b) {
-  const aArr = (a || '').split('\n');
-  const bArr = (b || '').split('\n');
-  const n = aArr.length, m = bArr.length;
-  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = aArr[i] === bArr[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
+// sortJsonKeys 递归按 key 排序对象（数组保持原顺序），避免两版本仅字段顺序不同就被判成改动。
+function sortJsonKeys(v) {
+  if (Array.isArray(v)) return v.map(sortJsonKeys);
+  if (v && typeof v === 'object') {
+    const out = {};
+    Object.keys(v).sort().forEach(k => { out[k] = sortJsonKeys(v[k]); });
+    return out;
   }
-  const res = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (aArr[i] === bArr[j]) { res.push({ type: 'same', text: aArr[i] }); i++; j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) { res.push({ type: 'del', text: aArr[i] }); i++; }
-    else { res.push({ type: 'add', text: bArr[j] }); j++; }
-  }
-  while (i < n) { res.push({ type: 'del', text: aArr[i] }); i++; }
-  while (j < m) { res.push({ type: 'add', text: bArr[j] }); j++; }
-  return res;
+  return v;
 }
 
-// renderCompareDiff 取左右版本的 dsl_json（美化后）做行级 diff，以左右双栏（split）展示：
-// 左框显示左版本、右框显示右版本，与上方下拉一一对应；两版本不一致的行标红。
+// releaseCompareLabel 对比下拉和对比视图文件头里显示的版本名：v版本号 · 名称 ★ 稳定 (当前生效)
+function releaseCompareLabel(version, rel) {
+  let label = 'v' + version;
+  if (rel && rel.name) label += ' · ' + rel.name;
+  if (rel && rel.is_stable) label += ' ★ 稳定';
+  if (rel && rel.is_current) label += ' (当前生效)';
+  return label;
+}
+
+// renderCompareDiff 取左右版本的 dsl_json（key 排序后美化）用 jsdiff 生成 unified diff，
+// 再交给 diff2html 渲染：支持左右并排 / 上下合并两种视图，行内高亮具体改动的字，默认只显示改动处前后 5 行。
 async function renderCompareDiff() {
   const leftSel = document.getElementById('compare-left');
   const rightSel = document.getElementById('compare-right');
   const box = document.getElementById('compare-diff');
   if (!leftSel || !rightSel || !box) return;
+  const tip = (cls, text) => { box.innerHTML = '<div class="' + cls + '">' + escHtml(text) + '</div>'; };
   const lv = leftSel.value, rv = rightSel.value;
-  if (!lv || !rv) { box.innerHTML = '<div style="padding:12px;color:#94a3b8">请选择左右两个版本</div>'; return; }
-  if (lv === rv) { box.innerHTML = '<div style="padding:12px;color:#94a3b8">左右版本相同，无需对比</div>'; return; }
+  if (!lv || !rv) { tip('compare-diff-empty', '请选择左右两个版本'); return; }
+  if (lv === rv) { tip('compare-diff-empty', '左右版本相同，无需对比'); return; }
   const cache = window._releasesCache || {};
   const leftRel = cache[lv], rightRel = cache[rv];
-  if (!leftRel || !rightRel) { box.innerHTML = '<div style="padding:12px;color:#f87171">版本数据缺失，请刷新发布记录后重试</div>'; return; }
-  const pretty = (j) => { try { return JSON.stringify(JSON.parse(j || '{}'), null, 2); } catch (e) { return j || ''; } };
+  if (!leftRel || !rightRel) { tip('compare-diff-error', '版本数据缺失，请刷新发布记录后重试'); return; }
+  if (!window.Diff || !window.Diff2Html) { tip('compare-diff-error', '对比组件加载失败，请检查网络后刷新页面重试'); return; }
+  const pretty = (j) => { try { return JSON.stringify(sortJsonKeys(JSON.parse(j || '{}')), null, 2); } catch (e) { return j || ''; } };
   const a = pretty(leftRel.dsl_json);
   const b = pretty(rightRel.dsl_json);
-  const diff = diffLines(a, b);
-  // 转换为左右对齐的行：same->{left,right,changed:false}；del->{left,right:null}；add->{left:null,right}
-  const rows = diff.map(d => {
-    if (d.type === 'same') return { left: d.text, right: d.text, changed: false };
-    if (d.type === 'del') return { left: d.text, right: null, changed: true };
-    return { left: null, right: d.text, changed: true };
+  if (a === b) { tip('compare-diff-empty', '两个版本的 DSL 内容一致'); return; }
+  const full = document.getElementById('compare-full');
+  const view = document.getElementById('compare-view');
+  const patch = Diff.createTwoFilesPatch(releaseCompareLabel(lv, leftRel), releaseCompareLabel(rv, rightRel), a, b, '', '',
+    { context: (full && full.checked) ? Math.max(a.split('\n').length, b.split('\n').length) : 5 });
+  box.innerHTML = Diff2Html.html(patch, {
+    outputFormat: (view && view.value) || 'side-by-side',
+    drawFileList: false,
+    diffStyle: 'word',
+    colorScheme: 'light',
   });
-  const html = rows.map(r => {
-    const lCls = r.changed ? 'background:#7f1d1d;color:#fecaca' : '';
-    const rCls = r.changed ? 'background:#7f1d1d;color:#fecaca' : '';
-    const lTxt = escHtml(r.left != null ? r.left : '');
-    const rTxt = escHtml(r.right != null ? r.right : '');
-    return '<div style="display:flex">' +
-      '<div style="flex:1;min-height:1.5em;padding:0 10px;border-right:1px solid #334155;' + lCls + '">' + lTxt + '</div>' +
-      '<div style="flex:1;min-height:1.5em;padding:0 10px;' + rCls + '">' + rTxt + '</div>' +
-    '</div>';
-  }).join('');
-  box.innerHTML = html;
 }
 
 async function rollbackRelease(version) {

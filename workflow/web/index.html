@@ -6,6 +6,9 @@
 <title>流程管理中心</title>
 <link rel="stylesheet" href="/assets/common.css">
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html@3/bundles/css/diff2html.min.css">
+<script src="https://cdn.jsdelivr.net/npm/diff@5/dist/diff.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/diff2html@3/bundles/js/diff2html.min.js"></script>
 </head>
 <body>
 
@@ -1058,15 +1061,16 @@
       <label style="font-size:.8rem;color:var(--text-muted)">右（对比）：</label>
       <select id="compare-right" onchange="renderCompareDiff()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.8rem"></select>
       <button class="btn btn-sm btn-primary" onclick="renderCompareDiff()">对比</button>
+      <span style="flex:1"></span>
+      <label style="font-size:.8rem;color:var(--text-muted)">视图：</label>
+      <select id="compare-view" onchange="renderCompareDiff()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.8rem">
+        <option value="side-by-side">左右并排</option>
+        <option value="line-by-line">上下合并</option>
+      </select>
+      <label style="font-size:.8rem;color:var(--text-muted);display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="compare-full" onchange="renderCompareDiff()">显示全部内容</label>
     </div>
-    <div style="margin-bottom:8px;font-size:.78rem;color:var(--text-muted)">
-      <span style="display:inline-flex;align-items:center;gap:6px"><span style="display:inline-block;width:12px;height:12px;background:#7f1d1d;border:1px solid #ef4444;border-radius:3px"></span>红色行 = 两版本 DSL 不一致的内容（左框对应左上拉、右框对应右下拉）</span>
-    </div>
-    <div style="display:flex;margin-bottom:0">
-      <div style="flex:1;padding:6px 10px;background:#1e293b;color:#cbd5e1;font-weight:600;border:1px solid #334155;border-right:none;border-radius:8px 0 0 0">左（基准）</div>
-      <div style="flex:1;padding:6px 10px;background:#1e293b;color:#cbd5e1;font-weight:600;border:1px solid #334155;border-radius:0 8px 0 0">右（对比）</div>
-    </div>
-    <div id="compare-diff" style="max-height:60vh;overflow:auto;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-top:none;border-radius:0 0 8px 8px;font-size:.78rem;font-family:monospace;white-space:pre-wrap;word-break:break-all;line-height:1.5"></div>
+    <div style="margin-bottom:8px;font-size:.78rem;color:var(--text-muted)">红色为左（基准）版本有、右版本没有的内容，绿色为右（对比）版本新增的内容；行内深色部分是具体改动的字。默认只显示改动处前后 5 行，勾选「显示全部内容」查看完整 DSL；左右并排时长行可在各自一侧左右滚动，上下合并时长行自动换行。</div>
+    <div id="compare-diff" class="compare-diff"></div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeCompareModal()">关闭</button>
     </div>

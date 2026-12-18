@@ -685,3 +685,19 @@ g.node:hover > .orch-node-mock, .orch-node-mock.orch-node-mock-on { opacity: 1; 
 .log-event-mock { background: #fef3c7; color: #92400e; border-radius: 4px; padding: 0 6px; font-weight: 600; }
 .exec-mock-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: .85rem; cursor: pointer; }
 .exec-mock-hint { flex: 1 1 100%; font-size: .78rem; color: var(--text-muted); }
+
+/* 发布记录版本 DSL 对比（diff2html 渲染） */
+.compare-diff { max-height: 62vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; font-size: .78rem; }
+.compare-diff .d2h-wrapper { text-align: left; }
+.compare-diff .d2h-file-wrapper { margin-bottom: 0; border: none; border-radius: 0; }
+.compare-diff .d2h-file-header { position: sticky; top: 0; z-index: 2; }
+.compare-diff .d2h-tag { display: none; }
+.compare-diff .d2h-diff-table { font-size: .78rem; line-height: 1.45; }
+/* 页面全局 td 有 12px 16px 内边距，会把代码格和行号格挤窄，这里清掉 */
+.compare-diff .d2h-diff-table td:not(.d2h-code-side-linenumber) { padding: 0; }
+.compare-diff .d2h-diff-table td { vertical-align: top; }
+/* 上下合并视图：长行在格内换行。左右并排视图左右是两张独立表格，换行会让两边行对不齐，所以不换行，长行在各自一侧横向滚动 */
+.compare-diff .d2h-file-diff .d2h-code-line { display: block; width: auto; padding-right: 8px; white-space: normal; }
+.compare-diff .d2h-file-diff .d2h-code-line-ctn { display: inline; white-space: pre-wrap; word-break: break-all; }
+.compare-diff .compare-diff-empty { padding: 12px; color: var(--text-muted); }
+.compare-diff .compare-diff-error { padding: 12px; color: #b91c1c; }
