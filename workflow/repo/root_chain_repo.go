@@ -145,6 +145,7 @@ func (r *RootChainRepo) Update(ctx context.Context, def *workflow.RootChainDef) 
 			"node_switch_overrides": def.NodeSwitchOverrides,
 			"node_name_overrides":  def.NodeNameOverrides,
 			"node_collapse_overrides": def.NodeCollapseOverrides,
+			"node_mock_overrides":     def.NodeMockOverrides,
 			"root_responses":          def.RootResponses,
 		})
 	if result.Error != nil {

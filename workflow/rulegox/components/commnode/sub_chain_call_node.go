@@ -111,6 +111,11 @@ func (x *SubChainCallNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	inputs := replaceBindConfig(x.ruleObj, allDataMap, x.Configuration.Arguments)
 	fillPrivateArguments(inputs, allParam.GetStepArguments(currNodeId), string(currNodeId), x.Configuration.Arguments)
 
+	// 草稿调试执行开启了节点 Mock：用 Mock 返回值代替执行子链
+	if tryNodeMock(ctx, msg, allParam, currNodeId, actMetaData, x.nodeName, &x.nodeLogCli, inputs, x.ruleObj, x.switchCondition()) {
+		return
+	}
+
 	parentArgs := allParam.Arguments
 	parentResp := allParam.Responses
 	parentStepIds := make(map[paramx.StepId]struct{}, len(allParam.Steps))

@@ -4200,7 +4200,7 @@ function renderNodeLogItem(r) {
   const level = (r.level === 'error') ? 'error' : 'info';
   const t = r.timestamp ? new Date(r.timestamp * 1000).toLocaleString() : '';
   const eventLabel = {
-    request: '入参', response: '返回值', fail: '失败', start: '开始', end: '结束',
+    request: '入参', response: '返回值', fail: '失败', start: '开始', end: '结束', mock: 'Mock 返回值',
   }[r.event_id] || r.event_id;
   // node 耗时：duration_ms 存在时格式化展示（end 事件才有实际耗时）
   let durHtml = '';
@@ -4212,7 +4212,7 @@ function renderNodeLogItem(r) {
   }
   const head = [
     '<span class="log-level ' + level + '">' + esc(r.level || 'info') + '</span>',
-    '<span class="log-event">' + esc(eventLabel) + '</span>',
+    '<span class="log-event' + (r.event_id === 'mock' ? ' log-event-mock' : '') + '">' + esc(eventLabel) + '</span>',
     '<span class="log-meta">' + esc(t) + '</span>',
     durHtml,
     (r.node_name ? '<span class="log-meta log-node-name">node=' + esc(r.node_name) + '</span>' : ''),
@@ -7169,6 +7169,7 @@ function loadToExecute(c, isSubChain) {
   openExecuteModal();
   // 子链测试时记下子链 ID，执行改走子链执行接口
   window._execSubChainId = isSubChain ? (c.chain_id || '') : '';
+  refreshExecMockOption(c, isSubChain);
   const resultBox = document.getElementById('exec-result');
   if (resultBox) resultBox.textContent = '点击执行按钮开始...';
 
@@ -7273,6 +7274,8 @@ async function executeWorkflowByMQ() {
     use_release: safeChecked('exec-use-release'),
   };
   const subChainId = window._execSubChainId || '';
+  // 节点 Mock 只用于根链草稿执行（子链测试不支持）
+  if (!subChainId) body.use_mock = safeChecked('exec-use-mock');
   const url = subChainId ? '/api/sub-chains/' + encodeURIComponent(subChainId) + '/execute' : '/api/workflow/execute';
   try {
     const data = await api(url, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -7281,6 +7284,28 @@ async function executeWorkflowByMQ() {
   } catch (e) {
     resultBox.textContent = 'ERROR: ' + e.message;
     showToast('执行失败: ' + e.message, 'error');
+  }
+}
+
+// 执行弹窗的「使用节点 Mock」：只在根链草稿执行时显示；本链没有开启 Mock 的节点时不可勾选。每次打开默认不勾选。
+function refreshExecMockOption(c, isSubChain) {
+  const row = document.getElementById('exec-use-mock-row');
+  const box = document.getElementById('exec-use-mock');
+  const hint = document.getElementById('exec-use-mock-hint');
+  if (!row || !box) return;
+  row.style.display = isSubChain ? 'none' : '';
+  let count = 0;
+  try {
+    const raw = c && c.node_mock_overrides;
+    const obj = typeof raw === 'string' ? (raw ? JSON.parse(raw) : {}) : (raw || {});
+    count = Object.keys(obj || {}).filter(k => obj[k] && obj[k].enabled).length;
+  } catch (e) { count = 0; }
+  box.checked = false;
+  box.disabled = count === 0;
+  if (hint) {
+    hint.textContent = count
+      ? '本链 ' + count + ' 个节点开启了 Mock，勾选后这些节点用 Mock 返回值，不真实执行；只影响这次草稿执行，发布版本不受影响'
+      : '本链还没有节点开启 Mock，可在编排页节点上配置';
   }
 }
 
@@ -9753,6 +9778,400 @@ function collectOrchSwitchOverrides() {
   return out;
 }
 
+// ============ 节点 Mock（根链草稿调试执行用：只存根链草稿，不进入发布版本）============
+// 结构：{ instanceId: { enabled, mode: fields|template|json, fields:[...], template, json, relation } }
+// 三种写法的内容都保存，切换写法不丢内容；执行时只用 mode 对应的那一种。
+let _orchMockOverrides = {};
+let _orchMockEditId = '';
+let _orchMockFuncs = null;          // gofakeit 随机函数列表缓存（/api/node-mock/funcs）
+let _orchMockFuncOptionsHtml = '';  // 随机函数下拉的 <option> 缓存（按分类分组）
+const ORCH_MOCK_SOURCES = [['fixed', '固定值'], ['func', '随机函数'], ['arg', '取入参'], ['json', '固定 JSON']];
+const ORCH_MOCK_FIELD_TYPES = ['', 'string', 'int64', 'float64', 'bool', 'slice', 'map'];
+
+// 回显已保存的 node_mock_overrides（编辑加载时调用），可直接是对象或 JSON 字符串
+function applyOrchMockOverrides(saved) {
+  _orchMockOverrides = {};
+  if (!saved) return;
+  try {
+    const obj = typeof saved === 'string' ? JSON.parse(saved) : saved;
+    Object.keys(obj || {}).forEach(k => {
+      if (obj[k] && typeof obj[k] === 'object') _orchMockOverrides[k] = obj[k];
+    });
+  } catch (e) { /* ignore */ }
+}
+
+// 收集节点 Mock 配置，随根链保存请求提交（后端会裁剪掉已删除节点的配置）
+function collectOrchMockOverrides() {
+  const out = {};
+  Object.keys(_orchMockOverrides || {}).forEach(k => {
+    if (_orchMockOverrides[k]) out[k] = _orchMockOverrides[k];
+  });
+  return out;
+}
+
+// 支持 Mock 的节点实例：Activity、调用根链、循环节点、子链实例（只在根链编排页）
+function orchMockSupported(instanceId) {
+  if (!instanceId || window._orchTarget === 'sub') return false;
+  if (getSelectedOrchSubIds().includes(instanceId)) return true;
+  const inst = (window._orchNodeInstances || []).find(x => x.instanceId === instanceId);
+  const n = inst ? null : orchNodeDefById(instanceId.split('__')[0] || instanceId);
+  const type = inst ? inst.type : (n ? n.type : '');
+  return type === 'custom/Activity' || type === ORCH_CALL_NODE_TYPE || type === ORCH_LOOP_NODE_TYPE;
+}
+
+function orchMockEnabled(instanceId) {
+  const cfg = _orchMockOverrides && _orchMockOverrides[instanceId];
+  return !!(cfg && cfg.enabled);
+}
+
+// 节点是否配置过 Mock（不论是否开启）：配置过的节点在流程图上常显 Mock 标记
+function orchMockConfigured(instanceId) {
+  const cfg = _orchMockOverrides && _orchMockOverrides[instanceId];
+  return !!(cfg && typeof cfg === 'object');
+}
+
+async function loadOrchMockFuncs() {
+  if (_orchMockFuncs) return _orchMockFuncs;
+  const list = await api('/api/node-mock/funcs');
+  _orchMockFuncs = Array.isArray(list) ? list : [];
+  const groups = {};
+  _orchMockFuncs.forEach(f => { (groups[f.category] = groups[f.category] || []).push(f); });
+  _orchMockFuncOptionsHtml = '<option value="">-- 选择随机函数 --</option>' + Object.keys(groups).map(cat =>
+    `<optgroup label="${esc(cat)}">` + groups[cat].map(f =>
+      `<option value="${esc(f.name)}" title="${esc(f.description || '')}">${esc(f.display || f.name)}（${esc(f.name)}）</option>`
+    ).join('') + '</optgroup>'
+  ).join('');
+  return _orchMockFuncs;
+}
+
+// 节点的输入参数 / 返回值定义（{key,label,type}），子链和调用根链等没有定义时返回空数组
+function orchMockNodeVars(instanceId, field) {
+  const inst = (window._orchNodeInstances || []).find(x => x.instanceId === instanceId);
+  const n = orchNodeDefById(inst ? inst.nodeId : (instanceId.split('__')[0] || instanceId));
+  if (!n || !n[field]) return [];
+  try {
+    const arr = typeof n[field] === 'string' ? JSON.parse(n[field]) : n[field];
+    return Array.isArray(arr) ? arr.filter(o => o && o.key) : [];
+  } catch (e) { return []; }
+}
+
+// 打开某个节点实例的 Mock 编辑器
+async function orchOpenMockEditor(instanceId) {
+  if (!orchMockSupported(instanceId)) { showToast('该节点不支持 Mock', 'error'); return; }
+  _orchMockEditId = instanceId;
+  const modal = document.getElementById('orch-mock-modal');
+  if (!modal) { showToast('Mock 编辑器未找到', 'error'); return; }
+  try { await loadOrchMockFuncs(); } catch (e) { showToast('加载随机函数列表失败: ' + (e.message || e), 'error'); }
+
+  const inst = (window._orchNodeInstances || []).find(x => x.instanceId === instanceId);
+  const n = orchNodeDefById(inst ? inst.nodeId : (instanceId.split('__')[0] || instanceId));
+  document.getElementById('orch-mock-node-name').textContent = (orchInstanceDisplayName(inst, n) || instanceId) + '（' + instanceId + '）';
+
+  const outputs = orchMockNodeVars(instanceId, 'outputs');
+  const saved = _orchMockOverrides[instanceId];
+  const cfg = saved ? JSON.parse(JSON.stringify(saved)) : {
+    enabled: true,
+    mode: 'fields',
+    fields: outputs.map(o => ({ key: o.key, type: o.type || '', source: 'fixed', value: '' })),
+  };
+  document.getElementById('orch-mock-enabled').checked = !!cfg.enabled;
+  document.getElementById('orch-mock-template').value = cfg.template || '';
+  document.getElementById('orch-mock-json').value = cfg.json || '';
+  document.getElementById('orch-mock-relation').value = cfg.relation || '';
+  document.getElementById('orch-mock-trace-id').value = '';
+  document.getElementById('orch-mock-clear').style.display = saved ? '' : 'none';
+
+  // 返回值定义里有、但已保存配置里没有的字段补成新行，方便看到节点新增的返回值
+  const fields = (cfg.fields || []).slice();
+  outputs.forEach(o => { if (!fields.some(f => f.key === o.key)) fields.push({ key: o.key, type: o.type || '', source: 'fixed', value: '' }); });
+  const argList = document.getElementById('orch-mock-arg-list');
+  argList.innerHTML = orchMockNodeVars(instanceId, 'params').map(p => `<option value="${esc(p.key)}">${esc(p.label || '')}</option>`).join('');
+  const box = document.getElementById('orch-mock-fields');
+  box.innerHTML = '';
+  fields.forEach(f => orchMockAppendField(f));
+  orchMockUpdateFieldsEmpty();
+
+  // 预览入参：按节点输入参数预填 key
+  const args = {};
+  orchMockNodeVars(instanceId, 'params').forEach(p => { args[p.key] = ''; });
+  document.getElementById('orch-mock-preview-args').value = JSON.stringify(args, null, 2);
+  document.getElementById('orch-mock-preview-out').textContent = '';
+  document.getElementById('orch-mock-preview-warn').innerHTML = '';
+
+  const mode = cfg.mode || 'fields';
+  document.querySelectorAll('input[name="orch-mock-mode"]').forEach(r => { r.checked = r.value === mode; });
+  orchMockSetMode(mode);
+  modal.style.display = 'flex';
+  document.getElementById('orch-mock-enabled').focus();
+}
+
+function closeOrchMockEditor() {
+  const modal = document.getElementById('orch-mock-modal');
+  if (modal) modal.style.display = 'none';
+  _orchMockEditId = '';
+}
+
+function orchMockSetMode(mode) {
+  ['fields', 'template', 'json'].forEach(m => {
+    const pane = document.getElementById('orch-mock-pane-' + m);
+    if (pane) pane.style.display = m === mode ? '' : 'none';
+  });
+}
+
+function orchMockCurrentMode() {
+  const r = document.querySelector('input[name="orch-mock-mode"]:checked');
+  return r ? r.value : 'fields';
+}
+
+function orchMockUpdateFieldsEmpty() {
+  const empty = document.getElementById('orch-mock-fields-empty');
+  if (empty) empty.style.display = document.querySelectorAll('#orch-mock-fields .mock-field-row').length ? 'none' : '';
+}
+
+function orchMockAppendField(f) {
+  f = f || { key: '', type: '', source: 'fixed', value: '' };
+  const src = f.source || 'fixed';
+  const typeOpts = ORCH_MOCK_FIELD_TYPES.map(t => `<option value="${t}" ${(f.type || '') === t ? 'selected' : ''}>${t || '不转换'}</option>`).join('');
+  const srcOpts = ORCH_MOCK_SOURCES.map(([v, l]) => `<option value="${v}" ${src === v ? 'selected' : ''}>${l}</option>`).join('');
+  const row = document.createElement('div');
+  row.className = 'mock-field-row';
+  row.innerHTML = `
+    <input class="mock-f-key" value="${esc(f.key || '')}" placeholder="字段名" aria-label="字段名">
+    <select class="mock-f-type" aria-label="字段类型" title="生成的值按该类型转换">${typeOpts}</select>
+    <select class="mock-f-src" aria-label="生成方式" onchange="orchMockFillValue(this.closest('.mock-field-row'), {source: this.value})">${srcOpts}</select>
+    <div class="mock-f-val"></div>
+    <button type="button" class="btn btn-sm btn-outline btn-icon mock-f-del" aria-label="删除字段" title="删除字段"
+      onclick="this.closest('.mock-field-row').remove(); orchMockUpdateFieldsEmpty()">${actionIconSvg('delete')}</button>`;
+  document.getElementById('orch-mock-fields').appendChild(row);
+  orchMockFillValue(row, f);
+}
+
+function orchMockAddField() {
+  orchMockAppendField();
+  orchMockUpdateFieldsEmpty();
+  const rows = document.querySelectorAll('#orch-mock-fields .mock-field-row');
+  const last = rows[rows.length - 1];
+  if (last) last.querySelector('.mock-f-key').focus();
+}
+
+// 按字段的生成方式渲染取值控件
+function orchMockFillValue(row, f) {
+  const box = row.querySelector('.mock-f-val');
+  const src = f.source || 'fixed';
+  const val = f.value == null ? '' : String(f.value);
+  if (src === 'func') {
+    box.innerHTML = `<select class="mock-f-func" aria-label="随机函数" onchange="orchMockFillFuncParams(this.closest('.mock-field-row'), this.value, {})">${_orchMockFuncOptionsHtml || '<option value="">随机函数列表未加载</option>'}</select>
+      <div class="mock-f-params"></div>`;
+    const sel = box.querySelector('.mock-f-func');
+    sel.value = f.func || '';
+    orchMockFillFuncParams(row, sel.value, f.params || {});
+  } else if (src === 'json') {
+    box.innerHTML = `<textarea class="mock-f-value mock-code" rows="2" spellcheck="false" aria-label="固定 JSON" placeholder='例如 [{"account_no":"1234567890"}]'>${esc(val)}</textarea>`;
+  } else if (src === 'arg') {
+    box.innerHTML = `<input class="mock-f-value" list="orch-mock-arg-list" value="${esc(val)}" aria-label="入参路径" placeholder="入参路径，如 member_id、user.mobile">`;
+  } else {
+    box.innerHTML = `<input class="mock-f-value" value="${esc(val)}" aria-label="固定值" placeholder="固定值">`;
+  }
+}
+
+// 按所选随机函数的参数说明生成参数输入框
+function orchMockFillFuncParams(row, funcName, params) {
+  const box = row.querySelector('.mock-f-params');
+  if (!box) return;
+  const info = (_orchMockFuncs || []).find(f => f.name === funcName);
+  if (!info) { box.innerHTML = ''; return; }
+  const desc = [info.description, info.example ? '示例：' + info.example : ''].filter(Boolean).join('　');
+  box.innerHTML = (desc ? `<div class="mock-f-desc">${esc(desc)}</div>` : '') + (info.params || []).map(p => {
+    const required = !p.optional && !p.default;
+    const isList = String(p.type || '').startsWith('[]');
+    const ph = (p.default ? '默认 ' + p.default : (required ? '必填' : '可不填')) + (isList ? '，多个用英文逗号分隔' : '');
+    const v = params && params[p.field] != null ? String(params[p.field]) : '';
+    return `<label class="mock-f-param" title="${esc(p.description || '')}">
+      <span>${esc(p.display || p.field)}${required ? '<span class="param-required-star">*</span>' : ''}</span>
+      <input data-field="${esc(p.field)}" value="${esc(v)}" placeholder="${esc(ph)}" aria-label="${esc(p.display || p.field)}">
+    </label>`;
+  }).join('');
+}
+
+function orchMockCollectFields() {
+  const out = [];
+  document.querySelectorAll('#orch-mock-fields .mock-field-row').forEach(row => {
+    const key = row.querySelector('.mock-f-key').value.trim();
+    if (!key) return;
+    const f = { key, type: row.querySelector('.mock-f-type').value, source: row.querySelector('.mock-f-src').value };
+    if (f.source === 'func') {
+      const sel = row.querySelector('.mock-f-func');
+      f.func = sel ? sel.value : '';
+      f.params = {};
+      row.querySelectorAll('.mock-f-params input[data-field]').forEach(inp => {
+        if (inp.value.trim() !== '') f.params[inp.getAttribute('data-field')] = inp.value.trim();
+      });
+    } else {
+      const el = row.querySelector('.mock-f-value');
+      f.value = el ? el.value : '';
+    }
+    out.push(f);
+  });
+  return out;
+}
+
+function orchMockCollectForm() {
+  return {
+    enabled: document.getElementById('orch-mock-enabled').checked,
+    mode: orchMockCurrentMode(),
+    fields: orchMockCollectFields(),
+    template: document.getElementById('orch-mock-template').value,
+    json: document.getElementById('orch-mock-json').value,
+    relation: document.getElementById('orch-mock-relation').value.trim(),
+  };
+}
+
+// 保存前的基本检查（完整校验在保存根链时由后端完成）；返回错误说明，没有问题返回空串
+function orchMockCheckForm(cfg) {
+  if (!cfg.enabled) return '';
+  if (cfg.mode === 'json') {
+    if (!cfg.json.trim()) return '固定 JSON 不能为空';
+    try { JSON.parse(cfg.json); } catch (e) { return '固定 JSON 不是合法的 JSON：' + e.message; }
+  } else if (cfg.mode === 'template') {
+    if (!cfg.template.trim()) return '模板不能为空';
+  } else {
+    const seen = {};
+    for (const f of cfg.fields) {
+      if (seen[f.key]) return '字段 ' + f.key + ' 重复';
+      seen[f.key] = true;
+      if (f.source === 'func' && !f.func) return '字段 ' + f.key + ' 还没选随机函数';
+      if (f.source === 'json') {
+        try { JSON.parse(f.value); } catch (e) { return '字段 ' + f.key + ' 的 JSON 不合法：' + e.message; }
+      }
+    }
+  }
+  return '';
+}
+
+function saveOrchMockEditor() {
+  if (!_orchMockEditId) return;
+  const cfg = orchMockCollectForm();
+  const err = orchMockCheckForm(cfg);
+  if (err) { showToast(err, 'error'); return; }
+  _orchMockOverrides[_orchMockEditId] = cfg;
+  closeOrchMockEditor();
+  if (typeof renderOrchPreview === 'function') renderOrchPreview();
+  showToast(cfg.enabled ? 'Mock 已开启，保存根链后生效' : 'Mock 已关闭，保存根链后生效', 'success');
+}
+
+function clearOrchMockEditor() {
+  if (!_orchMockEditId) return;
+  if (!confirm('删除该节点的 Mock 配置？保存根链后生效。')) return;
+  delete _orchMockOverrides[_orchMockEditId];
+  closeOrchMockEditor();
+  if (typeof renderOrchPreview === 'function') renderOrchPreview();
+  showToast('已删除 Mock 配置，保存根链后生效', 'success');
+}
+
+// 按当前配置生成 3 个样例，并与节点返回值定义比对
+async function orchMockPreview() {
+  const out = document.getElementById('orch-mock-preview-out');
+  const warnBox = document.getElementById('orch-mock-preview-warn');
+  const cfg = orchMockCollectForm();
+  let args = {};
+  const argsText = document.getElementById('orch-mock-preview-args').value.trim();
+  if (argsText) {
+    try { args = JSON.parse(argsText); } catch (e) { showToast('预览入参不是合法的 JSON', 'error'); return; }
+  }
+  out.textContent = '生成中…';
+  warnBox.innerHTML = '';
+  try {
+    const resp = await api('/api/node-mock/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        config: cfg,
+        arguments: args,
+        responses: orchMockNodeVars(_orchMockEditId, 'outputs').map(o => ({ key: o.key, type: o.type || '' })),
+        count: 3,
+      }),
+    });
+    out.textContent = (resp.samples || []).map((s, i) => '// 样例 ' + (i + 1) + '\n' + JSON.stringify(s, null, 2)).join('\n\n');
+    const warns = resp.warnings || [];
+    warnBox.innerHTML = warns.length
+      ? '<div class="mock-warn">⚠️ ' + warns.map(esc).join('<br>⚠️ ') + '</div>'
+      : '<div class="mock-ok">✓ 与返回值定义一致</div>';
+  } catch (e) {
+    out.textContent = '生成失败：' + (e.message || e);
+  }
+}
+
+// 把字段表格转成等价模板（随机函数用 Fake、入参用 index 取值），并切到「高级模板」继续编辑
+function orchMockFieldsToTemplate() {
+  const fields = orchMockCollectFields();
+  if (!fields.length) { showToast('字段表格是空的', 'error'); return; }
+  const q = s => JSON.stringify(String(s));
+  const lines = fields.map(f => {
+    let v;
+    if (f.source === 'func') {
+      const kv = Object.keys(f.params || {}).map(k => q(k) + ' ' + q(f.params[k])).join(' ');
+      v = '{{ToJSON (Fake ' + q(f.func) + (kv ? ' ' + kv : '') + ')}}';
+    } else if (f.source === 'arg') {
+      v = '{{ToJSON (index .Data.arguments ' + String(f.value || '').split('.').filter(Boolean).map(q).join(' ') + ')}}';
+    } else if (f.source === 'json') {
+      v = String(f.value || 'null').trim();
+    } else if (['int64', 'float64', 'bool', 'slice', 'map'].includes(f.type)) {
+      v = String(f.value || '').trim() || 'null';
+    } else {
+      v = JSON.stringify(String(f.value || ''));
+    }
+    return '  ' + JSON.stringify(f.key) + ': ' + v;
+  });
+  const ta = document.getElementById('orch-mock-template');
+  if (ta.value.trim() && !confirm('「高级模板」里已有内容，覆盖它？')) return;
+  ta.value = '{\n' + lines.join(',\n') + '\n}';
+  document.querySelectorAll('input[name="orch-mock-mode"]').forEach(r => { r.checked = r.value === 'template'; });
+  orchMockSetMode('template');
+  ta.focus();
+}
+
+function orchMockFillJSON(text) {
+  let pretty = text;
+  try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { /* 原样填入 */ }
+  document.getElementById('orch-mock-json').value = pretty;
+}
+
+// 从该节点最近一次成功的单节点测试记录导入返回值
+async function orchMockImportTestRecord() {
+  const inst = (window._orchNodeInstances || []).find(x => x.instanceId === _orchMockEditId);
+  const nodeId = inst ? inst.nodeId : (_orchMockEditId.split('__')[0] || _orchMockEditId);
+  try {
+    const records = await api('/api/nodes/' + encodeURIComponent(nodeId) + '/test-records?project=' + encodeURIComponent(getProject()));
+    const rec = (records || []).find(r => r.status === 'success' && r.result);
+    if (!rec) { showToast('该节点没有成功的测试记录', 'error'); return; }
+    orchMockFillJSON(rec.result);
+    showToast('已导入测试记录 ' + rec.record_id + ' 的返回值', 'success');
+  } catch (e) {
+    showToast('导入失败: ' + (e.message || e), 'error');
+  }
+}
+
+// 从某次执行（trace_id）里该节点的日志导入真实返回值
+async function orchMockImportTraceLog() {
+  const traceId = document.getElementById('orch-mock-trace-id').value.trim();
+  if (!traceId) { showToast('请先填写 trace_id', 'error'); document.getElementById('orch-mock-trace-id').focus(); return; }
+  const params = new URLSearchParams();
+  params.set('trace_id', traceId);
+  params.set('node_id', _orchMockEditId);
+  params.set('page', '1');
+  params.set('page_size', '20');
+  try {
+    const resp = await api('/api/node-logs?' + params.toString());
+    const list = (resp && resp.list) || [];
+    const row = list.find(r => r.level !== 'error' && r.result) || list.find(r => r.result);
+    if (!row) { showToast('这次执行里没有该节点的返回值', 'error'); return; }
+    orchMockFillJSON(row.result);
+    showToast('已导入执行日志里的返回值', 'success');
+  } catch (e) {
+    showToast('导入失败: ' + (e.message || e), 'error');
+  }
+}
+
 // 回显已保存的 node_name_overrides（编辑加载时调用）。结构：{ instanceId: name }
 function applyOrchNameOverrides(saved) {
   _orchNameOverrides = {};
@@ -9831,6 +10250,11 @@ async function orchOpenNodeSwitchEditor(instanceId) {
   if (!modal) { showToast('编辑器未找到', 'error'); return; }
   const openSubBtn = document.getElementById('orch-switch-open-sub');
   if (openSubBtn) openSubBtn.style.display = 'none';
+  const mockBtn = document.getElementById('orch-switch-open-mock');
+  if (mockBtn) {
+    mockBtn.style.display = orchMockSupported(instanceId) ? '' : 'none';
+    mockBtn.textContent = orchMockEnabled(instanceId) ? '配置 Mock（已开启）' : (orchMockConfigured(instanceId) ? '配置 Mock（未开启）' : '配置 Mock');
+  }
   if (getSelectedOrchSubIds().includes(instanceId)) { orchOpenSubSwitchEditor(instanceId, modal); return; }
 
   // 尝试从已选实例/节点定义取默认值（缺失也不影响保存）
@@ -10592,6 +11016,33 @@ function enhanceOrchPreviewNodes(container) {
       editTitle.textContent = '编辑节点';
       edit.appendChild(editHit); edit.appendChild(pen); edit.appendChild(editTitle);
       g.appendChild(edit);
+
+      // 节点左上角压在边框上的 Mock 标记（仅支持 Mock 的节点）：开启 Mock 后常亮，便于一眼看出哪些节点会用 Mock 返回值；
+      // 放左上角是为了不压住节点标题文字，也避开右上角的编辑/删除图标和顶部中间的入线
+      const oldMock = g.querySelector(':scope > g.orch-node-mock');
+      if (oldMock) oldMock.remove();
+      if (orchMockSupported(instId)) {
+        const mockOn = orchMockEnabled(instId);
+        const mockSet = !mockOn && orchMockConfigured(instId);
+        const mock = document.createElementNS(SVGNS, 'g');
+        mock.setAttribute('class', 'orch-node-mock' + (mockOn ? ' orch-node-mock-on' : (mockSet ? ' orch-node-mock-set' : '')));
+        mock.setAttribute('transform', `translate(${bbox.x + 11},${bbox.y})`);
+        const mockBg = document.createElementNS(SVGNS, 'rect');
+        mockBg.setAttribute('x', '-9'); mockBg.setAttribute('y', '-8');
+        mockBg.setAttribute('width', '18'); mockBg.setAttribute('height', '16');
+        mockBg.setAttribute('rx', '4');
+        mockBg.setAttribute('class', 'orch-node-mock-bg');
+        const mockText = document.createElementNS(SVGNS, 'text');
+        mockText.setAttribute('x', '0'); mockText.setAttribute('y', '3.5');
+        mockText.setAttribute('text-anchor', 'middle');
+        mockText.setAttribute('class', 'orch-node-mock-icon');
+        mockText.textContent = 'M';
+        const mockTitle = document.createElementNS(SVGNS, 'title');
+        mockTitle.textContent = mockOn ? '节点 Mock 已开启（草稿调试执行时使用），点击修改'
+          : (mockSet ? '节点 Mock 已配置但未开启，点击修改' : '配置节点 Mock');
+        mock.appendChild(mockBg); mock.appendChild(mockText); mock.appendChild(mockTitle);
+        g.appendChild(mock);
+      }
     }
 
     // 节点底部中间的连线把手：从这里按下拖到另一个节点即新增一条 from → to 连接（只读预览不显示）
@@ -10632,6 +11083,10 @@ function enhanceOrchPreviewNodes(container) {
         } else {
           removeOrchNodeInstanceConfirm(instId);
         }
+        return;
+      }
+      if (hit('.orch-node-mock')) {
+        orchOpenMockEditor(instId);
         return;
       }
       if (hit('.orch-node-edit') || document.body.classList.contains('orch-viewonly')) {
@@ -10911,6 +11366,7 @@ function orchSubChainByIndex(i) {
     applyOrchNameOverrides(c.node_name_overrides);
     // 恢复已保存的每节点参数配置区收起状态
     applyOrchCollapseOverrides(c.node_collapse_overrides);
+    applyOrchMockOverrides(c.node_mock_overrides);
 
     const nodeIds = (c.node_ids||'').split(',').map(s=>s.trim()).filter(Boolean);
     restoreOrchNodeInstances(nodeIds);
@@ -11044,7 +11500,11 @@ async function generateOrchRootChain() {
     // 返回值定义：根链为根节点返回值；子链为子链返回值（引用该子链的节点把它作为本节点返回值）
     root_responses: collectOrchRootResponses(),
   };
-  if (!isSub) body.exec_timeout_seconds = execTimeoutSec;
+  if (!isSub) {
+    body.exec_timeout_seconds = execTimeoutSec;
+    // 节点 Mock 只属于根链草稿（子链不支持）
+    body.node_mock_overrides = collectOrchMockOverrides();
+  }
 
   const btn = document.getElementById('orch-generate-btn');
   const isEdit = btn.dataset.edit === '1';
@@ -11139,6 +11599,7 @@ function loadRootChainToOrch(c) {
     applyOrchNameOverrides(c.node_name_overrides);
     // 恢复已保存的每节点参数配置区收起状态
     applyOrchCollapseOverrides(c.node_collapse_overrides);
+    applyOrchMockOverrides(c.node_mock_overrides);
     // 恢复根节点返回值定义（Root Chain 专属）—— 必须在节点实例恢复之后
     applyOrchRootResponses(c.root_responses);
 
@@ -12094,6 +12555,7 @@ async function orchLoadRootChainById(chainId) {
       applyOrchNameOverrides(c.node_name_overrides);
     // 恢复已保存的每节点参数配置区收起状态
     applyOrchCollapseOverrides(c.node_collapse_overrides);
+    applyOrchMockOverrides(c.node_mock_overrides);
       // 恢复根节点返回值定义（Root Chain 专属）—— 必须在节点实例恢复之后
       applyOrchRootResponses(c.root_responses);
       onOrchSelectionChange();

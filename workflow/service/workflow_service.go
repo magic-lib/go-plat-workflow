@@ -36,6 +36,7 @@ import (
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
 	"github.com/magic-lib/go-plat-workflow/workflow/engine"
 	"github.com/magic-lib/go-plat-workflow/workflow/models"
+	"github.com/magic-lib/go-plat-workflow/workflow/nodemock"
 	"github.com/magic-lib/go-plat-workflow/workflow/repo"
 	"github.com/magic-lib/go-plat-workflow/workflow/rulegox"
 	"github.com/magic-lib/go-plat-workflow/workflow/rulegox/components/commnode"
@@ -1937,6 +1938,8 @@ const invokeCacheTTL = time.Minute
 // 缓存：map[cacheKey]*invokeCacheEntry，cacheKey = id.GetUUID(project+"-"+chain_key)（确定性），
 // 命中缓存直接复用已解析的 DSL，跳过查询 wf_root_chains 与 wf_root_chain_releases。
 func (s *WorkflowService) InvokeRootChain(ctx context.Context, project, chainKey, envName, traceId string, payload map[string]any, isAsync bool) (any, error) {
+	// 发布版本执行一律不使用节点 Mock（Mock 只在根链草稿调试执行时生效）
+	ctx = nodemock.WithoutConfigs(ctx)
 	cacheKey := id.GetUUID(project + "-" + chainKey)
 
 	// 1. 先查缓存

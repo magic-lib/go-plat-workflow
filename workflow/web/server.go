@@ -13,6 +13,7 @@ import (
 	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
 	"github.com/magic-lib/go-plat-workflow/workflow/config"
 	"github.com/magic-lib/go-plat-workflow/workflow/engine"
+	"github.com/magic-lib/go-plat-workflow/workflow/nodemock"
 	"github.com/magic-lib/go-plat-workflow/workflow/rulegox"
 	"io/fs"
 	"net/http"
@@ -311,6 +312,9 @@ func (ws *WebServer) registerRoutes() {
 	ws.mux.HandleFunc("GET /api/activity-logs", ws.handleListActivityLogsGlobal)
 	// 跨 Node 日志查询（按 trace_id 等字段全局查询 node 运行日志）
 	ws.mux.HandleFunc("GET /api/node-logs", ws.handleListNodeLogsGlobal)
+	// 节点 Mock：随机函数列表、按配置预览样例（草稿调试执行用）
+	ws.mux.HandleFunc("GET /api/node-mock/funcs", ws.handleNodeMockFuncs)
+	ws.mux.HandleFunc("POST /api/node-mock/preview", ws.handleNodeMockPreview)
 	// Node 日志按天统计（每个 node 每日访问量与错误量），用于「统计」页柱状图
 	ws.mux.HandleFunc("GET /api/node-logs/stats", ws.handleNodeLogStats)
 	// 统计页概览：汇总卡片、根链执行统计、错误排行
@@ -1096,6 +1100,7 @@ func (ws *WebServer) handleListRootChains(w http.ResponseWriter, r *http.Request
 		c.NodeSwitchOverrides = ""
 		c.NodeNameOverrides = ""
 		c.NodeCollapseOverrides = ""
+		c.NodeMockOverrides = ""
 		c.RootResponses = ""
 	}
 
@@ -1184,6 +1189,7 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 		NodeSwitchOverrides:   req.NodeSwitchOverrides,
 		NodeNameOverrides:     req.NodeNameOverrides,
 		NodeCollapseOverrides: req.NodeCollapseOverrides,
+		NodeMockOverrides:     req.NodeMockOverrides,
 		RootResponses:         req.RootResponses,
 		ExecTimeoutSeconds:    req.ExecTimeoutSeconds,
 	}
@@ -1668,6 +1674,10 @@ type executeRequest struct {
 	RootResponses []workflow.RootResponseItem `json:"root_responses"`
 	// ExecTimeoutSeconds 根链最长执行时间（秒），0 表示未配置（按默认 3600 秒）
 	ExecTimeoutSeconds int `json:"exec_timeout_seconds"`
+	// NodeMockOverrides 每节点实例 Mock 配置（保存根链时提交，只存草稿）
+	NodeMockOverrides map[string]*nodemock.Config `json:"node_mock_overrides"`
+	// UseMock 草稿调试执行时是否使用节点 Mock（发布版本执行忽略）
+	UseMock bool `json:"use_mock"`
 }
 
 // parsePayload 将请求中的 payload 解析为 map。
@@ -1778,6 +1788,16 @@ func (ws *WebServer) handleExecuteWorkflow(w http.ResponseWriter, r *http.Reques
 	if err := json.Unmarshal([]byte(def.DSLJSON), &ruleChain); err != nil {
 		writeError(w, http.StatusInternalServerError, "parse root chain dsl failed: "+err.Error())
 		return
+	}
+
+	// 调试执行打开「使用 Mock」：按草稿保存的节点 Mock 配置，开启的节点用 Mock 返回值代替真实执行（只影响本次草稿执行）
+	if req.UseMock {
+		mocks, err := nodemock.ParseConfigs(def.NodeMockOverrides)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		r = r.WithContext(nodemock.WithConfigs(r.Context(), ruleChain.RuleChain.ID, mocks))
 	}
 
 	ws.executeDraftChain(w, r, &req, &ruleChain, payloadMap, "")
