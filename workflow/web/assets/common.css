@@ -664,7 +664,8 @@ g.node:hover > .orch-node-mock, .orch-node-mock.orch-node-mock-on { opacity: 1; 
 .mock-field-head { font-size: .75rem; color: var(--text-muted); margin-bottom: 4px; }
 .mock-field-row { padding: 6px 0; border-top: 1px dashed var(--border); }
 .mock-field-row input, .mock-field-row select, .mock-field-row textarea { width: 100%; min-height: 28px; font-size: .82rem; box-sizing: border-box; }
-.mock-f-del { min-width: 28px; min-height: 28px; padding: 0; }
+.mock-f-del.btn-icon { width: 32px; min-width: 28px; min-height: 28px; padding: 0; justify-content: center; align-self: stretch; max-height: 36px; color: var(--text-muted, #4b5563); }
+.mock-f-del.btn-icon:hover { color: var(--danger, #dc2626); border-color: currentColor; }
 .mock-f-params { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .mock-f-param { display: flex; flex-direction: column; gap: 2px; font-size: .75rem; color: var(--text-muted); flex: 1 1 140px; }
 .mock-f-desc { flex: 1 1 100%; font-size: .75rem; color: var(--text-muted); }

@@ -9940,8 +9940,8 @@ function orchMockAppendField(f) {
     <select class="mock-f-type" aria-label="字段类型" title="生成的值按该类型转换">${typeOpts}</select>
     <select class="mock-f-src" aria-label="生成方式" onchange="orchMockFillValue(this.closest('.mock-field-row'), {source: this.value})">${srcOpts}</select>
     <div class="mock-f-val"></div>
-    <button type="button" class="btn btn-sm btn-outline mock-f-del" aria-label="删除字段" title="删除字段"
-      onclick="this.closest('.mock-field-row').remove(); orchMockUpdateFieldsEmpty()">&times;</button>`;
+    <button type="button" class="btn btn-sm btn-outline btn-icon mock-f-del" aria-label="删除字段" title="删除字段"
+      onclick="this.closest('.mock-field-row').remove(); orchMockUpdateFieldsEmpty()">${actionIconSvg('delete')}</button>`;
   document.getElementById('orch-mock-fields').appendChild(row);
   orchMockFillValue(row, f);
 }
