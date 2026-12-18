@@ -640,12 +640,15 @@ body.is-project-viewer .edit-only { display: none !important; }
 
 /* ============ 节点 Mock ============ */
 .orch-node-mock { opacity: 0; cursor: pointer; pointer-events: all; transition: opacity .12s ease; }
-g.node:hover > .orch-node-mock, .orch-node-mock.orch-node-mock-on { opacity: 1; }
-.orch-node-mock-bg { fill: #fff; stroke: #9ca3af; stroke-width: 1; }
+g.node:hover > .orch-node-mock, .orch-node-mock.orch-node-mock-on, .orch-node-mock.orch-node-mock-set { opacity: 1; }
+/* Mermaid 用 #mermaid-xxx .node rect 给节点内所有 rect 上色，优先级高于类选择器，Mock 标记底色要用 !important 才能生效 */
+.orch-node-mock-bg { fill: #fff !important; stroke: #9ca3af !important; stroke-width: 1px !important; }
 .orch-node-mock-icon { fill: #4b5563; font-size: 10px; font-weight: 700; font-family: var(--font-mono, monospace); }
-.orch-node-mock-on .orch-node-mock-bg { fill: #fef3c7; stroke: #b45309; }
+.orch-node-mock-on .orch-node-mock-bg { fill: #fef3c7 !important; stroke: #b45309 !important; }
 .orch-node-mock-on .orch-node-mock-icon { fill: #92400e; }
-.orch-node-mock:hover .orch-node-mock-bg { stroke: #2563eb; }
+.orch-node-mock-set .orch-node-mock-bg { fill: #e5e7eb !important; stroke: #6b7280 !important; }
+.orch-node-mock-set .orch-node-mock-icon { fill: #374151; }
+.orch-node-mock:hover .orch-node-mock-bg { stroke: #2563eb !important; }
 @media (prefers-reduced-motion: reduce) { .orch-node-mock { transition: none; } }
 .mock-modal { width: 920px; max-width: 96vw; max-height: 92vh; overflow-y: auto; }
 .mock-node-name { margin: -4px 0 8px; color: var(--primary); font-size: .92rem; font-weight: 600; }

@@ -9824,6 +9824,12 @@ function orchMockEnabled(instanceId) {
   return !!(cfg && cfg.enabled);
 }
 
+// 节点是否配置过 Mock（不论是否开启）：配置过的节点在流程图上常显 Mock 标记
+function orchMockConfigured(instanceId) {
+  const cfg = _orchMockOverrides && _orchMockOverrides[instanceId];
+  return !!(cfg && typeof cfg === 'object');
+}
+
 async function loadOrchMockFuncs() {
   if (_orchMockFuncs) return _orchMockFuncs;
   const list = await api('/api/node-mock/funcs');
@@ -10247,7 +10253,7 @@ async function orchOpenNodeSwitchEditor(instanceId) {
   const mockBtn = document.getElementById('orch-switch-open-mock');
   if (mockBtn) {
     mockBtn.style.display = orchMockSupported(instanceId) ? '' : 'none';
-    mockBtn.textContent = orchMockEnabled(instanceId) ? '配置 Mock（已开启）' : '配置 Mock';
+    mockBtn.textContent = orchMockEnabled(instanceId) ? '配置 Mock（已开启）' : (orchMockConfigured(instanceId) ? '配置 Mock（未开启）' : '配置 Mock');
   }
   if (getSelectedOrchSubIds().includes(instanceId)) { orchOpenSubSwitchEditor(instanceId, modal); return; }
 
@@ -11017,8 +11023,9 @@ function enhanceOrchPreviewNodes(container) {
       if (oldMock) oldMock.remove();
       if (orchMockSupported(instId)) {
         const mockOn = orchMockEnabled(instId);
+        const mockSet = !mockOn && orchMockConfigured(instId);
         const mock = document.createElementNS(SVGNS, 'g');
-        mock.setAttribute('class', 'orch-node-mock' + (mockOn ? ' orch-node-mock-on' : ''));
+        mock.setAttribute('class', 'orch-node-mock' + (mockOn ? ' orch-node-mock-on' : (mockSet ? ' orch-node-mock-set' : '')));
         mock.setAttribute('transform', `translate(${bbox.x + 11},${bbox.y})`);
         const mockBg = document.createElementNS(SVGNS, 'rect');
         mockBg.setAttribute('x', '-9'); mockBg.setAttribute('y', '-8');
@@ -11031,7 +11038,8 @@ function enhanceOrchPreviewNodes(container) {
         mockText.setAttribute('class', 'orch-node-mock-icon');
         mockText.textContent = 'M';
         const mockTitle = document.createElementNS(SVGNS, 'title');
-        mockTitle.textContent = mockOn ? '节点 Mock 已开启（草稿调试执行时使用），点击修改' : '配置节点 Mock';
+        mockTitle.textContent = mockOn ? '节点 Mock 已开启（草稿调试执行时使用），点击修改'
+          : (mockSet ? '节点 Mock 已配置但未开启，点击修改' : '配置节点 Mock');
         mock.appendChild(mockBg); mock.appendChild(mockText); mock.appendChild(mockTitle);
         g.appendChild(mock);
       }
