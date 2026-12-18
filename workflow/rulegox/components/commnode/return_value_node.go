@@ -95,7 +95,7 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		// 无法解析则原样向下传递，不中断链路
 
 		nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "fail", "error", types.Failure, allParam,
-			allParam.Arguments, allParam.Responses, err)
+			returnValueLogArgs(), allParam.Responses, err)
 		if cliErr == nil && x.nodeLogCli == nil {
 			x.nodeLogCli = nodeCli
 		}
@@ -128,7 +128,7 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	fillMissingResponses(responses, defs)
 
 	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, 0, nodeStr, x.nodeName, "success", "info", types.Success, allParam,
-		allParam.Arguments, responses, nil)
+		returnValueLogArgs(), responses, nil)
 	if cliErr == nil && x.nodeLogCli == nil {
 		x.nodeLogCli = nodeCli
 	}
@@ -209,4 +209,10 @@ func responseZeroValue(typ string) any {
 func init() {
 	Registry.Add(&ReturnValueNode{})
 	_ = rulego.Registry.Register(&ReturnValueNode{})
+}
+
+// returnValueLogArgs 返回值节点日志的参数：返回值节点只汇总输出，没有自己的参数，日志参数固定为空；
+// 整条链的调用入参在入口节点的日志里能看到，这里不再重复记录。
+func returnValueLogArgs() map[string]any {
+	return map[string]any{}
 }

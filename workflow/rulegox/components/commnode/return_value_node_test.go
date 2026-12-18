@@ -107,3 +107,10 @@ func TestReturnValueNode_FillMissingWithZeroValue(t *testing.T) {
 		})
 	}
 }
+
+// 返回值节点日志的参数固定为空对象，不记整条链的调用入参
+func TestReturnValueLogArgsEmpty(t *testing.T) {
+	if got := conv.String(returnValueLogArgs()); got != "{}" {
+		t.Fatalf("return value log args should be empty object, got %s", got)
+	}
+}
