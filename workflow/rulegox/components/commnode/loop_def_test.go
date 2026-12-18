@@ -285,3 +285,57 @@ func TestLoopNodeDef_IterationNodeLogOff(t *testing.T) {
 		t.Fatalf("node log off should skip push: cli=%v err=%v", cli, pushErr)
 	}
 }
+
+// 调用方把 loop_items 作为 JSON 字符串传入时，按 items_type 解析成数组 / 对象记进入参，每一项也是解析后的值
+func TestLoopNodeDef_LoopItemsStringParsed(t *testing.T) {
+	args := `[{"key":"loop_items","value":"{{arguments.list}}","type":"slice"}]`
+	relation, out, err := runLoopChain(t, "loop_def_str_slice", `{"items_type":"slice","body_id":"S000001"}`, args,
+		map[string]any{"list": `[{"phone":"1"},{"phone":"2"}]`})
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	step := out.GetStep("N000020__loop")
+	got, ok := step.Arguments["loop_items"].([]any)
+	if !ok || len(got) != 2 {
+		t.Fatalf("loop_items should be parsed slice: %s", conv.String(step.Arguments["loop_items"]))
+	}
+	result, _ := loopDefResultOf(t, out)
+	list, _ := result.([]any)
+	if len(list) != 2 {
+		t.Fatalf("result: %s", conv.String(result))
+	}
+	first, _ := list[0].(map[string]any)
+	if item, ok := first["item"].(map[string]any); !ok || conv.String(item["phone"]) != "1" {
+		t.Fatalf("item should be object: %s", conv.String(list[0]))
+	}
+
+	relation, out, err = runLoopChain(t, "loop_def_str_obj", `{"items_type":"object","body_id":"S000001"}`, args,
+		map[string]any{"list": `{"a":1,"b":2}`})
+	if err != nil || relation != types.Success {
+		t.Fatalf("relation=%s err=%v", relation, err)
+	}
+	if m, ok := out.GetStep("N000020__loop").Arguments["loop_items"].(map[string]any); !ok || len(m) != 2 {
+		t.Fatalf("loop_items should be parsed object: %s", conv.String(out.GetStep("N000020__loop").Arguments["loop_items"]))
+	}
+}
+
+func TestParseLoopItemsValue(t *testing.T) {
+	cases := []struct {
+		in        any
+		itemsType string
+		want      string
+	}{
+		{nil, LoopItemsSlice, `[]`},
+		{"", LoopItemsObject, `{}`},
+		{"null", LoopItemsSlice, `[]`},
+		{` [1,2] `, LoopItemsSlice, `[1,2]`},
+		{`{"a":1}`, LoopItemsObject, `{"a":1}`},
+		{[]map[string]any{{"a": 1}}, LoopItemsSlice, `[{"a":1}]`},
+		{"abc", LoopItemsSlice, `abc`},
+	}
+	for _, c := range cases {
+		if got := conv.String(parseLoopItemsValue(c.in, c.itemsType)); got != c.want {
+			t.Fatalf("parseLoopItemsValue(%v, %s)=%s want %s", c.in, c.itemsType, got, c.want)
+		}
+	}
+}

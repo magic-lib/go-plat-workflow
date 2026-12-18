@@ -413,7 +413,7 @@ func (x *LoopNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	if x.Config.Mode == LoopModeForeach && strings.TrimSpace(x.Config.Range) != "" {
 		if dataMap, mapErr := allParam.ToMaps(); mapErr == nil {
 			if v, rangeErr := resolveLoopValue(x.Config.Range, dataMap); rangeErr == nil {
-				nodeStep.Arguments[common.LoopItemsKey] = v
+				nodeStep.Arguments[common.LoopItemsKey] = parseLoopItemsValue(v, x.Config.ItemsType)
 			}
 		}
 	}
@@ -882,8 +882,55 @@ func (x *LoopNode) resolveItems(dataMap map[string]any) ([]loopItem, error) {
 		if err := checkLoopItemsType(v, x.Config.ItemsType); err != nil {
 			return nil, err
 		}
+		v = parseLoopItemsValue(v, x.Config.ItemsType)
 	}
 	return toLoopItems(v)
+}
+
+// parseLoopItemsValue 把循环数据统一成数组 []any 或对象 map[string]any：
+// 调用方传入或固定配置的 JSON 字符串按 items_type 解析；空串、null 按类型得到空数组或空对象；
+// 解析不了时原样返回，由类型校验报错。
+func parseLoopItemsValue(v any, itemsType string) any {
+	empty := func() any {
+		if itemsType == LoopItemsObject {
+			return map[string]any{}
+		}
+		return []any{}
+	}
+	switch val := v.(type) {
+	case nil:
+		return empty()
+	case []any, map[string]any:
+		return val
+	case string:
+		s := strings.TrimSpace(val)
+		if s == "" || s == "null" {
+			return empty()
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+			return v
+		}
+		switch parsed.(type) {
+		case []any, map[string]any:
+			return parsed
+		}
+		return v
+	}
+	// 其他具体类型（如 []map[string]any）转成通用的数组 / 对象
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var parsed any
+	if json.Unmarshal(b, &parsed) != nil {
+		return v
+	}
+	switch parsed.(type) {
+	case []any, map[string]any:
+		return parsed
+	}
+	return v
 }
 
 // checkLoopItemsType 节点定义方式下校验 loop_items 的类型与定义一致（空值视为没有数据）。
