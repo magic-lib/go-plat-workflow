@@ -34,9 +34,9 @@ func (x *loopTestBodyNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		return
 	}
 	resp := map[string]any{"item": vars["item"], "index": vars["index"], "uid": fc.Arguments["uid"]}
-	// 记下本轮是否关闭了节点日志，用于校验节点定义方式每一轮子链不写节点日志
-	if v := msg.GetMetadata().GetValue("node_log_off"); v != "" {
-		resp["node_log_off"] = v
+	// 记下本轮子链日志的调用路径，用于校验节点定义方式每一轮子链节点照常写日志并标出轮次
+	if v := msg.GetMetadata().GetValue("call_path"); v != "" {
+		resp["call_path"] = v
 	}
 	fc.SetStep(paramx.StepId(ctx.GetSelfId()), &paramx.Step{
 		Status:    paramx.StepStatusSuccess,

@@ -1,12 +1,12 @@
 package commnode
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
-	"github.com/magic-lib/go-plat-workflow/workflow/rulegox"
 	"github.com/rulego/rulego/api/types"
 )
 
@@ -260,11 +260,11 @@ func TestLoopNodeDef_StepArgumentsHaveLoopItems(t *testing.T) {
 	}
 }
 
-// 节点定义方式每一轮执行的子链不写节点日志，整个循环只由循环节点记一条
-func TestLoopNodeDef_IterationNodeLogOff(t *testing.T) {
+// 节点定义方式每一轮执行的子链节点照常写日志，调用路径标出循环节点实例和轮次
+func TestLoopNodeDef_IterationCallPath(t *testing.T) {
 	cfg := `{"items_type":"slice","body_id":"S000001"}`
 	args := `[{"key":"loop_items","value":"{{steps.N000001__src.responses.list}}","type":"slice"}]`
-	relation, out, err := runLoopChain(t, "loop_def_logoff", cfg, args, nil)
+	relation, out, err := runLoopChain(t, "loop_def_callpath", cfg, args, nil)
 	if err != nil || relation != types.Success {
 		t.Fatalf("relation=%s err=%v", relation, err)
 	}
@@ -275,14 +275,9 @@ func TestLoopNodeDef_IterationNodeLogOff(t *testing.T) {
 	}
 	for i, v := range list {
 		m, _ := v.(map[string]any)
-		if conv.String(m["node_log_off"]) != "1" {
-			t.Fatalf("iteration %d should turn node log off: %s", i, conv.String(v))
+		if want := fmt.Sprintf("N000020__loop[%d]", i); conv.String(m["call_path"]) != want {
+			t.Fatalf("iteration %d call_path=%v want %s", i, m["call_path"], want)
 		}
-	}
-	// 关闭节点日志时直接返回，不连 Redis
-	cli, pushErr := pushNodeLog(nil, &rulegox.ActivityMetaData{Project: "p1", NodeLogOff: "1"}, "span", 0, "N1", "n", "success", "info", types.Success, nil, nil, nil, nil)
-	if cli != nil || pushErr != nil {
-		t.Fatalf("node log off should skip push: cli=%v err=%v", cli, pushErr)
 	}
 }
 

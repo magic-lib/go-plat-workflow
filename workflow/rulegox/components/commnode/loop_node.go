@@ -678,9 +678,7 @@ func (x *LoopNode) runDefIteration(goCtx context.Context, ctx types.RuleContext,
 	iterCtx.Arguments = args
 	// 子链里的节点写日志时标出所在子链与调用路径（循环节点实例[轮次]），区分不同轮次
 	callPath := SubChainCallPath(meta.CallPath, fmt.Sprintf("%s[%v]", string(getNodeId(ctx)), vars["index"]))
-	// 每一轮子链里的节点不写节点日志：整个循环的输入（loop_items）和输出（result）只在循环节点自己的日志里展示，
-	// 各项失败原因记在 loop_stats.errors
-	extra := map[string]string{metaKeyChainID: x.Config.BodyID, metaKeyCallPath: callPath, metaKeyNodeLogOff: "1"}
+	extra := map[string]string{metaKeyChainID: x.Config.BodyID, metaKeyCallPath: callPath}
 	return runLoopSubChain(goCtx, ctx, msg, loopSubChainKey(meta.Project, x.Config.subChainTarget()), iterCtx, extra)
 }
 
