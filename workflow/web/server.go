@@ -1192,10 +1192,15 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 		NodeMockOverrides:     req.NodeMockOverrides,
 		RootResponses:         req.RootResponses,
 		ExecTimeoutSeconds:    req.ExecTimeoutSeconds,
+		BaseEditVersion:       req.BaseEditVersion,
 	}
 
 	def, err := ws.svc.SaveRootChain(r.Context(), buildReq)
 	if err != nil {
+		if errors.Is(err, workflow.ErrRootChainEditConflict) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "root_chain_edit_conflict"})
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1678,6 +1683,8 @@ type executeRequest struct {
 	NodeMockOverrides map[string]*nodemock.Config `json:"node_mock_overrides"`
 	// UseMock 草稿调试执行时是否使用节点 Mock（发布版本执行忽略）
 	UseMock bool `json:"use_mock"`
+	// BaseEditVersion 保存根链时带上打开时的 edit_version，用于乐观锁；不传则不校验（强制覆盖）
+	BaseEditVersion *int `json:"base_edit_version"`
 }
 
 // parsePayload 将请求中的 payload 解析为 map。

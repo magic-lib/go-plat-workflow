@@ -159,6 +159,7 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 		NodeCollapseOverrides: string(nodeCollapseOverridesJSON),
 		NodeMockOverrides:     string(nodeMockOverridesJSON),
 		RootResponses:         string(rootResponsesJSON),
+		BaseEditVersion:       req.BaseEditVersion,
 	}
 	// 先尝试更新（按 project+chain_id），不存在再创建。
 	// 避免每次保存都物理删除重建导致自增主键 id 持续增长。
@@ -168,6 +169,9 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 			if err := b.rootChainStore.Create(ctx, def); err != nil {
 				return nil, fmt.Errorf("%w: save root chain: %v", workflow.ErrDSLBuildFailed, err)
 			}
+		} else if errors.Is(err, workflow.ErrRootChainEditConflict) {
+			// 并发编辑冲突原样返回，接口层据此返回 409 让前端确认是否覆盖
+			return nil, err
 		} else {
 			return nil, fmt.Errorf("%w: update root chain: %v", workflow.ErrDSLBuildFailed, err)
 		}

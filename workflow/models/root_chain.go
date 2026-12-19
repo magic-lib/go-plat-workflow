@@ -30,10 +30,12 @@ type RootChainModel struct {
 	// NodeMockOverrides 每节点实例 Mock 配置 JSON（map[instanceId]nodemock.Config），只在草稿调试执行时使用，不进入发布版本
 	NodeMockOverrides string `gorm:"column:node_mock_overrides;type:text" json:"node_mock_overrides"`
 	// RootResponses 根节点返回值定义 JSON（[]workflow.RootResponseItem），执行结束后据此生成返回结构
-	RootResponses string         `gorm:"column:root_responses;type:text" json:"root_responses"`
-	CreatedAt     time.Time      `json:"created_at"`
-	UpdatedAt     time.Time      `json:"updated_at"`
-	DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`
+	RootResponses string `gorm:"column:root_responses;type:text" json:"root_responses"`
+	// EditVersion 草稿编辑版本号：每次保存加 1，保存时按它做乐观锁，避免多个编辑页互相覆盖
+	EditVersion int            `gorm:"column:edit_version;not null;default:0" json:"edit_version"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // TableName 返回表名。
@@ -60,6 +62,7 @@ func (m *RootChainModel) ToDef() *workflow.RootChainDef {
 		NodeCollapseOverrides: m.NodeCollapseOverrides,
 		NodeMockOverrides:     m.NodeMockOverrides,
 		RootResponses:         m.RootResponses,
+		EditVersion:           m.EditVersion,
 	}
 }
 
