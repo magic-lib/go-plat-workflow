@@ -7777,6 +7777,8 @@ function renderOrchNodeListPage() {
   const pageSize = _orchNodeListPageSize;
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  // 多页时列表固定高度，翻到条数较少的最后一页也不缩短，避免下方内容跟着上下跳；只有一页时按内容自适应
+  container.classList.toggle('orch-node-list-paged', totalPages > 1);
   if (_orchNodeListPage > totalPages) _orchNodeListPage = totalPages;
   if (_orchNodeListPage < 1) _orchNodeListPage = 1;
   const startIdx = (pageSize * (_orchNodeListPage - 1));
@@ -7795,8 +7797,9 @@ function renderOrchNodeListPage() {
     const outCount = (function(){
       try { return (JSON.parse(outputsJson) || []).length; } catch(e){ return 0; }
     })();
+    // 行用 div 而不是 label：label 会把整行点击转发给里面的「+ 添加」按钮，导致点一行就添加；只有点按钮才添加。
     // 悬停提示显示完整名称（列表里过长会被省略号截断）和描述，不改变列表布局
-    return `<label class="orch-select-item" title="${esc(n.node_id)} ${esc(n.name||'')}${n.description ? '&#10;' + esc(n.description) : ''}">
+    return `<div class="orch-select-item orch-select-item-static" title="${esc(n.node_id)} ${esc(n.name||'')}${n.description ? '&#10;' + esc(n.description) : ''}">
       <span class="node-id">${esc(n.node_id)}</span>
       ${nodeRouteBadge(n)}
       <span class="node-name">${esc(n.name||n.node_id)}</span>
@@ -7804,7 +7807,7 @@ function renderOrchNodeListPage() {
       <span class="node-kind badge ${kindClass}">${kindLabel}</span>
       ${outCount ? `<span class="node-out-badge" title="该节点定义了 ${outCount} 个返回值，供下游引用">↩ ${outCount}</span>` : ''}
       <button class="btn btn-sm btn-outline orch-add-btn" type="button" onclick="addOrchNodeInstance('${esc(n.node_id)}')" title="添加到编排（可多次添加同一节点）">+ 添加</button>
-    </label>`;
+    </div>`;
   }).join('');
 
   if (pager) {
