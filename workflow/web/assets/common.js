@@ -7795,7 +7795,8 @@ function renderOrchNodeListPage() {
     const outCount = (function(){
       try { return (JSON.parse(outputsJson) || []).length; } catch(e){ return 0; }
     })();
-    return `<label class="orch-select-item" title="${esc(n.node_id)} - ${esc(n.description||'')}">
+    // 悬停提示显示完整名称（列表里过长会被省略号截断）和描述，不改变列表布局
+    return `<label class="orch-select-item" title="${esc(n.node_id)} ${esc(n.name||'')}${n.description ? '&#10;' + esc(n.description) : ''}">
       <span class="node-id">${esc(n.node_id)}</span>
       ${nodeRouteBadge(n)}
       <span class="node-name">${esc(n.name||n.node_id)}</span>
@@ -8164,7 +8165,8 @@ function renderOrchSubList(filterText) {
   (window._orchSelectedSubIds || []).forEach(id => { const b = orchSubBaseId(id); counts[b] = (counts[b] || 0) + 1; });
   container.innerHTML = filtered.map(s => {
     const n = counts[s.chain_id] || 0;
-    return `<label class="orch-select-item" title="${esc(s.chain_id)} - ${esc(s.description||'')}">
+    // 悬停提示显示完整名称（列表里过长会被省略号截断）和描述，不改变列表布局
+    return `<label class="orch-select-item" title="${esc(s.chain_id)} ${esc(s.name||'')}${s.description ? '&#10;' + esc(s.description) : ''}">
       <span class="node-id" style="color:#d97706">${esc(s.chain_id)}</span>
       <span class="node-name">${esc(s.name||s.chain_id)}</span>
       <span class="node-type-tag">sub</span>
