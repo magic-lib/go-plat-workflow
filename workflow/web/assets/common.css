@@ -326,7 +326,7 @@ body.orch-left-collapsed .orch-left-rail { display: flex; flex-direction: column
 #orch-node-list.orch-node-list-paged { height: max(460px, 70vh); }
 .orch-select-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: .82rem; cursor: pointer; border-bottom: 1px solid #f3f4f6; transition: background .1s; user-select: none; }
 .orch-select-item:hover { background: #eef2ff; }
-/* 只能点「+ 添加」按钮添加的行（编排页 Nodes 列表）：整行不可点，不显示手型 */
+/* 只能点「+ 添加」按钮添加的行（编排页 Nodes / Sub Chains 列表）：整行不可点，不显示手型 */
 .orch-select-item-static { cursor: default; user-select: text; }
 .orch-select-item:last-child { border-bottom: none; }
 .orch-select-item input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); flex-shrink: 0; }

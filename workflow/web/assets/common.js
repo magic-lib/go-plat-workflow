@@ -8168,14 +8168,15 @@ function renderOrchSubList(filterText) {
   (window._orchSelectedSubIds || []).forEach(id => { const b = orchSubBaseId(id); counts[b] = (counts[b] || 0) + 1; });
   container.innerHTML = filtered.map(s => {
     const n = counts[s.chain_id] || 0;
+    // 行用 div 而不是 label：label 会把整行点击转发给里面的「+ 添加」按钮，导致点一行就添加；只有点按钮才添加。
     // 悬停提示显示完整名称（列表里过长会被省略号截断）和描述，不改变列表布局
-    return `<label class="orch-select-item" title="${esc(s.chain_id)} ${esc(s.name||'')}${s.description ? '&#10;' + esc(s.description) : ''}">
+    return `<div class="orch-select-item orch-select-item-static" title="${esc(s.chain_id)} ${esc(s.name||'')}${s.description ? '&#10;' + esc(s.description) : ''}">
       <span class="node-id" style="color:#d97706">${esc(s.chain_id)}</span>
       <span class="node-name">${esc(s.name||s.chain_id)}</span>
       <span class="node-type-tag">sub</span>
       ${n ? `<span class="node-out-badge" title="已添加 ${n} 次，在 Live Preview 中点子链节点的 ✕ 移除">已添加 ${n}</span>` : ''}
       <button class="btn btn-sm btn-outline orch-add-btn" type="button" onclick="addOrchSubInstance('${esc(s.chain_id)}')" title="添加到编排（可多次添加同一子链）">+ 添加</button>
-    </label>`;
+    </div>`;
   }).join('');
 }
 
