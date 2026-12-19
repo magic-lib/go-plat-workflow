@@ -727,4 +727,11 @@ g.node:hover > .orch-node-mock, .orch-node-mock.orch-node-mock-on { opacity: 1; 
 .compare-flow-graph .compare-diff-empty, .compare-flow-graph .compare-diff-error { padding: 12px; color: var(--text-muted); text-align: left; }
 .compare-flow-graph .compare-diff-error { color: #b91c1c; }
 @media (max-width: 900px) { .compare-flow-panes { flex-direction: column; } }
+/* 版本对比整页模式（新标签页 /?compare=链ID）：不显示主页 tab，对比区直接铺满页面，
+   只保留页面自身一条纵向滚动条（文本对比、流程图都不再限制高度，避免两层滚动条） */
+body.compare-page .tabs, body.compare-page .tab-content { display: none !important; }
+body.compare-page #compare-modal-overlay.show { display: block; position: static; inset: auto; background: none; padding: 16px 24px 32px; z-index: auto; }
+body.compare-page #compare-modal-overlay .modal { width: auto; max-width: none; max-height: none; overflow: visible; box-shadow: none; border: 1px solid var(--border); }
+body.compare-page .compare-diff { max-height: none; overflow: visible; }
+body.compare-page .compare-flow-graph { height: auto; min-height: 240px; overflow-x: auto; overflow-y: hidden; }
 .compare-diff .compare-diff-error { padding: 12px; color: #b91c1c; }

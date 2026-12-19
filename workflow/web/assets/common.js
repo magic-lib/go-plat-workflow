@@ -6736,31 +6736,73 @@ async function rollbackToLatestStable() {
 
 // ===================== 发布记录版本 DSL 对比 =====================
 
-// openCompareModal 打开版本对比弹窗，填充左右版本下拉（默认左=最新、右=次新），并渲染 diff。
-function openCompareModal() {
-  const leftSel = document.getElementById('compare-left');
-  const rightSel = document.getElementById('compare-right');
-  const cache = window._releasesCache || {};
-  const versions = Object.keys(cache).sort((x, y) => Number(y) - Number(x)); // 版本号降序
+// openComparePage 在新标签页打开版本对比页（默认左=最新、右=次新）：整页展示，不用弹窗，避免弹窗和对比区两层滚动条。
+function openComparePage() {
+  const versions = Object.keys(window._releasesCache || {}).sort((x, y) => Number(y) - Number(x)); // 版本号降序
   if (!versions.length) { showToast('无发布记录可对比', 'error'); return; }
-  const fill = (sel, defIdx) => {
+  const url = new URL('/', location.origin);
+  const p = getProject();
+  if (p) url.searchParams.set('project', p);
+  url.searchParams.set('compare', _releaseChainId);
+  url.searchParams.set('left', versions[0]);
+  url.searchParams.set('right', versions[Math.min(1, versions.length - 1)]);
+  window.open(url.toString(), '_blank');
+}
+
+// initComparePage 地址栏带 ?compare=链ID 时进入版本对比整页模式：隐藏主页 tab，加载该链发布记录，
+// 按 ?left= / ?right= 选中版本（缺省或不存在时左=最新、右=次新）并渲染对比。
+async function initComparePage() {
+  const params = new URLSearchParams(location.search);
+  const chainId = params.get('compare');
+  if (!chainId) return false;
+  document.body.classList.add('compare-page');
+  document.title = '版本对比 ' + chainId;
+  const ps = document.getElementById('project-select');
+  if (ps) { ps.disabled = true; ps.title = '对比页的项目由地址栏 ?project= 决定'; }
+  document.getElementById('compare-modal-title').textContent = '版本 DSL 对比：' + chainId;
+  document.getElementById('compare-modal-overlay').classList.add('show');
+  const box = document.getElementById('compare-diff');
+  box.innerHTML = '<div class="compare-diff-empty">加载发布记录中...</div>';
+  _releaseChainId = chainId;
+  try {
+    const releases = await api('/api/root-chains/' + encodeURIComponent(chainId) + '/releases');
+    window._releasesCache = {};
+    (releases || []).forEach(r => { window._releasesCache[r.version] = r; });
+  } catch (e) {
+    box.innerHTML = '<div class="compare-diff-error">加载发布记录失败：' + escHtml(e.message) + '</div>';
+    return true;
+  }
+  const cache = window._releasesCache;
+  const versions = Object.keys(cache).sort((x, y) => Number(y) - Number(x));
+  if (!versions.length) { box.innerHTML = '<div class="compare-diff-empty">该链没有发布记录可对比</div>'; return true; }
+  const fill = (sel, want, defIdx) => {
     sel.innerHTML = versions.map(v => {
       const r = cache[v];
       // option 里放不了徽标，稳定版本用「★ 稳定」文字标识，并在下拉列表里显示为绿色加粗
-      const stable = !!(r && r.is_stable);
-      const style = stable ? ' style="color:#15803d;font-weight:600"' : '';
+      const style = (r && r.is_stable) ? ' style="color:#15803d;font-weight:600"' : '';
       return '<option value="' + escAttr(v) + '"' + style + '>' + escHtml(releaseCompareLabel(v, r)) + '</option>';
     }).join('');
-    if (versions[defIdx] != null) sel.value = versions[defIdx];
+    sel.value = cache[want] ? want : versions[defIdx];
   };
-  fill(leftSel, 0);
-  fill(rightSel, Math.min(1, versions.length - 1));
-  document.getElementById('compare-modal-overlay').classList.add('show');
-  renderCompareDiff();
+  fill(document.getElementById('compare-left'), params.get('left'), 0);
+  fill(document.getElementById('compare-right'), params.get('right'), Math.min(1, versions.length - 1));
+  if (params.get('mode') === 'flow') setCompareMode('flow');
+  else renderCompareDiff();
+  return true;
 }
 
-function closeCompareModal() {
-  document.getElementById('compare-modal-overlay').classList.remove('show');
+// syncCompareUrl 把对比页当前的左右版本和对比方式写回地址栏，刷新或复制链接后保持同一对比。
+function syncCompareUrl() {
+  if (!document.body.classList.contains('compare-page')) return;
+  try {
+    const url = new URL(location.href);
+    const l = document.getElementById('compare-left').value, r = document.getElementById('compare-right').value;
+    if (l) url.searchParams.set('left', l);
+    if (r) url.searchParams.set('right', r);
+    if (_compareMode === 'flow') url.searchParams.set('mode', 'flow');
+    else url.searchParams.delete('mode');
+    history.replaceState(null, '', url.toString());
+  } catch (_) {}
 }
 
 // sortJsonKeys 递归按 key 排序对象（数组保持原顺序），避免两版本仅字段顺序不同就被判成改动。
@@ -6786,6 +6828,7 @@ function releaseCompareLabel(version, rel) {
 // renderCompareDiff 取左右版本的 dsl_json（key 排序后美化）用 jsdiff 生成 unified diff，
 // 再交给 diff2html 渲染：支持左右并排 / 上下合并两种视图，行内高亮具体改动的字，默认只显示改动处前后 5 行。
 async function renderCompareDiff() {
+  syncCompareUrl();
   if (_compareMode === 'flow') return renderCompareFlow();
   const leftSel = document.getElementById('compare-left');
   const rightSel = document.getElementById('compare-right');
@@ -12517,6 +12560,8 @@ async function onLoginSuccess(u) {
   else document.body.classList.remove('is-admin');
   // 登录后加载主界面数据
   await loadProjects();
+  // 带 ?compare= 时是发布记录版本对比页（新标签页打开），不切主页 tab
+  if (await initComparePage()) return;
   // 支持从其它页面（如 orch.html）通过 ?tab= 跳转回指定 tab
   applyInitialTab();
 }

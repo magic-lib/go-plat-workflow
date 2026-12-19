@@ -1045,16 +1045,16 @@
       </table>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-primary" onclick="openCompareModal()">对比两个版本</button>
+      <button class="btn btn-primary" onclick="openComparePage()" title="在新标签页打开版本对比">对比两个版本 ↗</button>
       <button class="btn btn-outline" onclick="closeReleaseModal()">关闭</button>
     </div>
   </div>
 </div>
 
-<!-- 发布记录版本 DSL 对比 Modal -->
+<!-- 发布记录版本 DSL 对比：只在新标签页（/?compare=链ID&left=&right=&project=）里以整页显示，不再作为弹窗 -->
 <div class="modal-overlay" id="compare-modal-overlay">
-  <div class="modal" style="width:1480px;max-width:97vw">
-    <h2 id="compare-modal-title">版本 DSL 对比<button class="modal-close" onclick="closeCompareModal()" title="关闭">&times;</button></h2>
+  <div class="modal">
+    <h2 id="compare-modal-title">版本 DSL 对比</h2>
     <div style="display:flex;gap:14px;align-items:center;margin:6px 0 12px;flex-wrap:wrap">
       <label style="font-size:.8rem;color:var(--text-muted)">左（基准）：</label>
       <select id="compare-left" onchange="renderCompareDiff()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.8rem"></select>
@@ -1100,9 +1100,6 @@
           <div id="compare-flow-right" class="compare-flow-graph" tabindex="0" aria-label="右版本流程图，可用方向键滚动"></div>
         </section>
       </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="closeCompareModal()">关闭</button>
     </div>
   </div>
 </div>
