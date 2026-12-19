@@ -32,6 +32,8 @@ const (
 	heartbeatExpectedPerWindow = 6
 	// heartbeatScanInterval 周期扫描单个 redis 心跳 hash 的间隔
 	heartbeatScanInterval = 5 * time.Second
+	// heartbeatReportInterval worker 上报心跳的间隔（与 rulegox 的 heartbeatInterval 一致），用于平台刚启动时折算期望心跳次数
+	heartbeatReportInterval = 10 * time.Second
 	// reconcileInterval 重新发现环境 Redis 配置的间隔（增删监听任务）
 	reconcileInterval = config.DefaultTimeout
 	// logBatchSize 单次从 redis list 拉取的日志条数
@@ -230,6 +232,8 @@ type redisTask struct {
 //  3. 当某个环境的 Redis 配置被移除（或环境被删除）时，对应监听任务被关闭，
 //     避免对无效 redis 进行无用扫描。
 type ActivityCollector struct {
+	// startedAt 收集器创建时间：刚启动时心跳缓存还没攒满 1 分钟，用于折算心跳存活比例
+	startedAt   time.Time
 	logRepo     ActivityLogStore
 	nodeLogRepo NodeLogStore
 	lister      EnvConfigLister
@@ -293,6 +297,7 @@ func NewActivityCollectorWithAlert(logRepo ActivityLogStore, nodeLogRepo NodeLog
 		pubLister:   pubLister,
 		hbCache:     make(map[string][]int64),
 		hbLast:      make(map[string]int64),
+		startedAt:   time.Now(),
 		monitored:   make(map[string]*envAlertSetting),
 		monAddedAt:  make(map[string]time.Time),
 		offline:     make(map[string]*activityOfflineState),
@@ -568,6 +573,8 @@ func (c *ActivityCollector) drainNodeLogKey(cli *redis.Client, key string) {
 
 // heartbeatScanLoop 周期扫描当前 redis 心跳 hash 并写入全局缓存。
 func (c *ActivityCollector) heartbeatScanLoop(t *redisTask) {
+	// 启动后先扫一次，不用等第一个 5s 周期，平台重启后 activity 马上能显示在线
+	c.scanHeartbeats(t)
 	ticker := time.NewTicker(heartbeatScanInterval)
 	defer ticker.Stop()
 	for {
@@ -678,11 +685,29 @@ func (c *ActivityCollector) HeartbeatRatio(project, env, actNamespace, actName s
 			count++
 		}
 	}
-	ratio := float64(count) / float64(heartbeatExpectedPerWindow)
+	ratio := float64(count) / float64(c.expectedHeartbeats(now))
 	if ratio > 1 {
 		ratio = 1
 	}
 	return ratio, count
+}
+
+// expectedHeartbeats 1 分钟窗口内期望的心跳次数。平台刚启动时内存里只有启动之后扫到的心跳，
+// 按 6 次算会让在线的 activity 先显示成红色低比例；这里按已运行时间折算：
+// 运行 t 秒最多能看到 t/10+1 次（启动时 Redis 里那次心跳也算），满 1 分钟后恢复为 6 次。
+func (c *ActivityCollector) expectedHeartbeats(now int64) int {
+	if c.startedAt.IsZero() {
+		return heartbeatExpectedPerWindow
+	}
+	uptime := now - c.startedAt.Unix()
+	if uptime < 0 {
+		uptime = 0
+	}
+	n := int(uptime/int64(heartbeatReportInterval.Seconds())) + 1
+	if n > heartbeatExpectedPerWindow {
+		n = heartbeatExpectedPerWindow
+	}
+	return n
 }
 
 // ============================================================
