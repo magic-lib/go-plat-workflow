@@ -321,6 +321,8 @@ body.orch-left-collapsed .orch-left-rail { display: flex; flex-direction: column
 .orch-section h3 { font-size: .95rem; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
 .orch-section h3 .count { font-size: .75rem; font-weight: 400; color: var(--text-muted); }
 .orch-select-list { border: 1px solid var(--border); border-radius: 6px; max-height: 200px; overflow-y: auto; background: #fafbfc; }
+/* 编排页 Nodes 列表加高到屏幕高度的 70%（至少 460px），一屏能看到更多节点；Sub Chains 列表保持 200px */
+#orch-node-list { max-height: max(460px, 70vh); }
 .orch-select-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: .82rem; cursor: pointer; border-bottom: 1px solid #f3f4f6; transition: background .1s; user-select: none; }
 .orch-select-item:hover { background: #eef2ff; }
 .orch-select-item:last-child { border-bottom: none; }
