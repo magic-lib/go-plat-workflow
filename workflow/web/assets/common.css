@@ -323,8 +323,11 @@ body.orch-left-collapsed .orch-left-rail { display: flex; flex-direction: column
 .orch-select-list { border: 1px solid var(--border); border-radius: 6px; max-height: 200px; overflow-y: auto; background: #fafbfc; }
 /* 编排页 Nodes 列表加高到屏幕高度的 70%（至少 460px），一屏能看到更多节点；Sub Chains 列表保持 200px */
 #orch-node-list { max-height: max(460px, 70vh); }
+#orch-node-list.orch-node-list-paged { height: max(460px, 70vh); }
 .orch-select-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: .82rem; cursor: pointer; border-bottom: 1px solid #f3f4f6; transition: background .1s; user-select: none; }
 .orch-select-item:hover { background: #eef2ff; }
+/* 只能点「+ 添加」按钮添加的行（编排页 Nodes 列表）：整行不可点，不显示手型 */
+.orch-select-item-static { cursor: default; user-select: text; }
 .orch-select-item:last-child { border-bottom: none; }
 .orch-select-item input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); flex-shrink: 0; }
 .orch-select-item .node-id { font-family: 'SF Mono','Fira Code',monospace; font-size: .75rem; color: var(--primary); min-width: 70px; }
