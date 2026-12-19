@@ -28,6 +28,8 @@ var (
 	ErrSubChainNotFound = fmt.Errorf("workflow: sub chain not found")
 	// ErrRootChainNotFound 根链未找到
 	ErrRootChainNotFound = fmt.Errorf("workflow: root chain not found")
+	// ErrRootChainEditConflict 保存根链草稿时编辑版本号已变化（其他页面先保存过），按乐观锁拒绝本次保存
+	ErrRootChainEditConflict = fmt.Errorf("workflow: root chain edit conflict")
 	// ErrProjectNotFound 项目未找到
 	ErrProjectNotFound = fmt.Errorf("workflow: project not found")
 	// ErrDSLBuildFailed DSL 组装失败
@@ -395,6 +397,10 @@ type RootChainDef struct {
 	// RootResponses 根节点返回值定义 JSON（[]RootResponseItem），执行结束后据此生成返回结构。
 	// 同时会注入 DSL 的 ruleChain.additionalInfo.root_responses，发布快照随 dsl_json 一起携带。
 	RootResponses string `json:"root_responses,omitempty"`
+	// EditVersion 草稿编辑版本号：每次保存加 1，编排页保存时带回打开时的值，用于发现并发编辑覆盖
+	EditVersion int `json:"edit_version"`
+	// BaseEditVersion 本次保存所基于的编辑版本号（仅写库时使用，不返回）：非 nil 时按乐观锁校验，不一致返回 ErrRootChainEditConflict
+	BaseEditVersion *int `json:"-"`
 	// HasReleases 是否存在发布记录（存在时不允许删除该根链）
 	HasReleases bool `json:"has_releases"`
 	// MustInputParams 必须输入的参数列表
@@ -783,6 +789,9 @@ type BuildRequest struct {
 	// ExecTimeoutSeconds 根链最长执行时间（秒）：写入 DSL ruleChain.additionalInfo.exec_timeout_seconds，
 	// 执行超过该时间流程停止并返回超时错误。0 表示未配置，按默认 3600 秒；允许 1 ~ 86400。
 	ExecTimeoutSeconds int `json:"exec_timeout_seconds,omitempty"`
+	// BaseEditVersion 编排页打开根链时拿到的 edit_version：传了就按乐观锁校验，与库里不一致时拒绝保存；
+	// 不传（旧页面、其他调用方、用户确认强制覆盖）则不校验。
+	BaseEditVersion *int `json:"base_edit_version,omitempty"`
 }
 
 // BuildSubChainRequest 编排方式组装子链请求。

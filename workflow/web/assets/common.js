@@ -1137,6 +1137,23 @@ async function apiSubChainSaveWithConfirm(doRequest) {
   }
 }
 
+// 编排页打开的根链草稿编辑版本号（edit_version），保存时作为 base_edit_version 提交做乐观锁。
+// 记录 chainId 防止切换到别的链后误用；新建未保存的链为 null，不校验。
+let _orchRootEdit = null;
+
+// 保存根链：其他页面已先保存过时后端返回 409 + code=root_chain_edit_conflict，
+// 提示后由用户决定是否强制覆盖，确认后 doRequest(true) 不带版本号重新提交，取消返回 null。
+async function apiRootChainSaveWithConfirm(doRequest) {
+  try {
+    return await doRequest(false);
+  } catch (e) {
+    if (e.code !== 'root_chain_edit_conflict') throw e;
+    const msg = String(e.message || '').replace(/^workflow: root chain edit conflict:\s*/, '');
+    if (!window.confirm('⚠️ ' + msg + '\n\n继续保存会覆盖对方的修改。确定仍然覆盖吗？\n（取消则不保存，可刷新页面查看最新内容）')) return null;
+    return await doRequest(true);
+  }
+}
+
 function escHtml(s) {
   if (!s) return '';
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -11827,11 +11844,19 @@ async function generateOrchRootChain() {
   const method = isSub && chainId ? 'PUT' : 'POST';
 
   try {
-    const doSave = confirmed => api(endpoint, { method, headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(confirmed ? Object.assign({}, body, { confirm_published: true }) : body) });
-    // 子链被已发布根链引用时后端要求确认，确认后带 confirm_published 重新提交；取消则不保存
-    const saved = isSub ? await apiSubChainSaveWithConfirm(doSave) : await doSave(false);
+    // 根链带上打开时的编辑版本号做乐观锁；用户确认强制覆盖时（force）不带
+    const baseEditVersion = (!isSub && chainId && _orchRootEdit && _orchRootEdit.chainId === chainId) ? _orchRootEdit.version : null;
+    const doSave = confirmed => {
+      let payload = body;
+      if (isSub && confirmed) payload = Object.assign({}, body, { confirm_published: true });
+      if (!isSub && !confirmed && baseEditVersion !== null) payload = Object.assign({}, body, { base_edit_version: baseEditVersion });
+      return api(endpoint, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+    };
+    // 子链被已发布根链引用时后端要求确认，确认后带 confirm_published 重新提交；
+    // 根链被其他页面先保存过时确认是否覆盖；取消则不保存
+    const saved = isSub ? await apiSubChainSaveWithConfirm(doSave) : await apiRootChainSaveWithConfirm(doSave);
     if (!saved) return;
+    if (!isSub && saved.chain_id) _orchRootEdit = { chainId: saved.chain_id, version: saved.edit_version || 0 };
     const savedId = (saved && saved.chain_id) || chainId;
     showToast((isSub ? 'Sub Chain' : 'Root Chain') + ' 已保存: ' + (savedId || '(自动生成)'), 'success');
     if (isSub) {
@@ -12843,6 +12868,7 @@ async function orchLoadRootChainById(chainId) {
     // 编排需要全量定义，这里按 ID 单条获取。
     const c = await api('/api/root-chains/' + encodeURIComponent(chainId));
     if (!c) { showToast('未找到根链: ' + chainId, 'error'); return; }
+    _orchRootEdit = { chainId: c.chain_id, version: c.edit_version || 0 };
     document.getElementById('orch-chain-id').value = c.chain_id || '';
     document.getElementById('orch-chain-key').value = c.chain_key || '';
     document.getElementById('orch-chain-name').value = c.name || '';

@@ -128,22 +128,28 @@ func (r *RootChainRepo) List(ctx context.Context, project string) ([]*workflow.R
 	return defs, nil
 }
 
-// Update 更新根链。
+// Update 更新根链，每次更新 edit_version 加 1，成功后把新版本号回填到 def.EditVersion。
+// def.BaseEditVersion 非 nil 时按乐观锁更新（条件只比较整数 edit_version）：版本已变化返回 ErrRootChainEditConflict。
 func (r *RootChainRepo) Update(ctx context.Context, def *workflow.RootChainDef) error {
-	result := r.db.WithContext(ctx).
+	query := r.db.WithContext(ctx).
 		Model(&models.RootChainModel{}).
-		Where("project = ? AND chain_id = ?", def.Project, def.ChainID).
+		Where("project = ? AND chain_id = ?", def.Project, def.ChainID)
+	if def.BaseEditVersion != nil {
+		query = query.Where("edit_version = ?", *def.BaseEditVersion)
+	}
+	result := query.
 		Updates(map[string]interface{}{
-			"name":                 def.Name,
-			"description":          def.Description,
-			"dsl_json":             def.DSLJSON,
-			"status":               def.Status,
-			"node_ids":             def.NodeIDs,
-			"sub_chain_ids":        def.SubChainIDs,
-			"connections_data":     def.ConnectionsData,
-			"node_param_overrides": def.NodeParamOverrides,
-			"node_switch_overrides": def.NodeSwitchOverrides,
-			"node_name_overrides":  def.NodeNameOverrides,
+			"edit_version":            gorm.Expr("edit_version + 1"),
+			"name":                    def.Name,
+			"description":             def.Description,
+			"dsl_json":                def.DSLJSON,
+			"status":                  def.Status,
+			"node_ids":                def.NodeIDs,
+			"sub_chain_ids":           def.SubChainIDs,
+			"connections_data":        def.ConnectionsData,
+			"node_param_overrides":    def.NodeParamOverrides,
+			"node_switch_overrides":   def.NodeSwitchOverrides,
+			"node_name_overrides":     def.NodeNameOverrides,
 			"node_collapse_overrides": def.NodeCollapseOverrides,
 			"node_mock_overrides":     def.NodeMockOverrides,
 			"root_responses":          def.RootResponses,
@@ -151,8 +157,28 @@ func (r *RootChainRepo) Update(ctx context.Context, def *workflow.RootChainDef) 
 	if result.Error != nil {
 		return result.Error
 	}
+	var cur models.RootChainModel
+	err := r.db.WithContext(ctx).
+		Select("edit_version", "updated_at").
+		Where("project = ? AND chain_id = ?", def.Project, def.ChainID).
+		First(&cur).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return workflow.ErrRootChainNotFound
+		}
+		return fmt.Errorf("query root chain edit version: %w", err)
+	}
 	if result.RowsAffected == 0 {
-		return workflow.ErrRootChainNotFound
+		if def.BaseEditVersion == nil {
+			return workflow.ErrRootChainNotFound
+		}
+		return fmt.Errorf("%w: 该根链已被其他页面保存过（打开时版本 %d，当前版本 %d，更新于 %s）",
+			workflow.ErrRootChainEditConflict, *def.BaseEditVersion, cur.EditVersion, cur.UpdatedAt.Format("2006-01-02 15:04:05"))
+	}
+	def.EditVersion = cur.EditVersion
+	if def.BaseEditVersion != nil {
+		// 乐观锁命中时本次更新的结果就是 base+1；查询前若又被别人保存，不能把对方的版本号当成自己的
+		def.EditVersion = *def.BaseEditVersion + 1
 	}
 	return nil
 }
