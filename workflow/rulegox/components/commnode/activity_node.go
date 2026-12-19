@@ -439,8 +439,8 @@ func pushNodeLog(nodeLogCli *redis.Client, metaData *rulegox.ActivityMetaData, n
 		DurationMs:         durationMs,
 		Level:              level,
 		Timestamp:          now.Unix(),
-		Payload:            json.RawMessage(conv.String(payload)),
-		Arguments:          json.RawMessage(conv.String(arguments)),
+		Payload:            nodeLogRawJSON(payload),
+		Arguments:          nodeLogRawJSON(arguments),
 		Result:             conv.String(result),
 		TraceID:            metaData.TraceId,
 		RootChainID:        metaData.RootChainID,
@@ -494,6 +494,23 @@ func pushNodeLog(nodeLogCli *redis.Client, metaData *rulegox.ActivityMetaData, n
 		}
 	})
 	return nodeLogCli, nil
+}
+
+// nodeLogRawJSON 把节点日志的 payload/arguments 转成 JSON：为空（如 flow_total 汇总日志没有入参）时返回 nil，
+// 不是合法 JSON 时按字符串编码。避免空或非法的 RawMessage 让整条日志序列化失败。
+func nodeLogRawJSON(v any) json.RawMessage {
+	s := conv.String(v)
+	if s == "" {
+		return nil
+	}
+	if json.Valid([]byte(s)) {
+		return json.RawMessage(s)
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // pushFlowTotalNodeLog 整条流程执行结束时写入一条“流程总耗时”汇总日志到 wf_node_logs。

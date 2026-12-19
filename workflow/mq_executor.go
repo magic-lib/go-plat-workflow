@@ -62,10 +62,36 @@ type commnodeNodeLogSaverAdapter struct {
 	repo nodeLogSaverForCommnode
 }
 
+// 按字段直接赋值，不走 JSON 序列化：payload/arguments 为空的 RawMessage 时 json.Marshal 会失败，
+// conv.String 会退回 %v 文本，conv.Unmarshal 解析失败却不报错，整条日志变成空记录落库。
 func (a commnodeNodeLogSaverAdapter) CreateNodeLog(ctx context.Context, def *commnode.NodeLogDef) error {
-	var wDef NodeLogDef
-	if err := conv.Unmarshal(conv.String(def), &wDef); err != nil {
-		return err
+	if def == nil {
+		return nil
+	}
+	wDef := NodeLogDef{
+		ID:                 def.ID,
+		Project:            def.Project,
+		Env:                def.Env,
+		NodeID:             def.NodeID,
+		NodeName:           def.NodeName,
+		EventID:            def.EventID,
+		Level:              def.Level,
+		Timestamp:          def.Timestamp,
+		DurationMs:         def.DurationMs,
+		Payload:            def.Payload,
+		Arguments:          def.Arguments,
+		Result:             def.Result,
+		ErrorMsg:           def.ErrorMsg,
+		Error:              def.Error,
+		TraceID:            def.TraceID,
+		RootChainID:        def.RootChainID,
+		RootChainReleaseID: def.RootChainReleaseID,
+		SpanID:             def.SpanID,
+		ChainID:            def.ChainID,
+		CallPath:           def.CallPath,
+		ExecID:             def.ExecID,
+		RelationType:       def.RelationType,
+		CreatedAt:          def.CreatedAt,
 	}
 	return a.repo.Create(ctx, &wDef)
 }
