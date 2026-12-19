@@ -6753,21 +6753,33 @@ async function rollbackToLatestStable() {
 
 // ===================== 发布记录版本 DSL 对比 =====================
 
-// openComparePage 在新标签页打开版本对比页（默认左=最新、右=次新）：整页展示，不用弹窗，避免弹窗和对比区两层滚动条。
+// releaseCompareDefaults 对比页默认选中的版本：右=当前生效版本，左=它之前最近的稳定版本。
+// 没有当前生效版本时右边取最新版本；它之前没有稳定版本时，左边取它的上一个版本（只有一个版本时左右相同）。
+// cache 为 { 版本号: 发布记录 }，返回版本号字符串 { left, right }。
+function releaseCompareDefaults(cache) {
+  const versions = Object.keys(cache || {}).sort((x, y) => Number(y) - Number(x)); // 版本号降序
+  if (!versions.length) return { left: '', right: '' };
+  const right = versions.find(v => cache[v] && cache[v].is_current) || versions[0];
+  const older = versions.filter(v => Number(v) < Number(right));
+  const left = older.find(v => cache[v] && cache[v].is_stable) || older[0] || right;
+  return { left, right };
+}
+
+// openComparePage 在新标签页打开版本对比页（默认右=当前生效、左=上一个稳定版本）：整页展示，不用弹窗，避免弹窗和对比区两层滚动条。
 function openComparePage() {
-  const versions = Object.keys(window._releasesCache || {}).sort((x, y) => Number(y) - Number(x)); // 版本号降序
-  if (!versions.length) { showToast('无发布记录可对比', 'error'); return; }
+  const def = releaseCompareDefaults(window._releasesCache);
+  if (!def.right) { showToast('无发布记录可对比', 'error'); return; }
   const url = new URL('/', location.origin);
   const p = getProject();
   if (p) url.searchParams.set('project', p);
   url.searchParams.set('compare', _releaseChainId);
-  url.searchParams.set('left', versions[0]);
-  url.searchParams.set('right', versions[Math.min(1, versions.length - 1)]);
+  url.searchParams.set('left', def.left);
+  url.searchParams.set('right', def.right);
   window.open(url.toString(), '_blank');
 }
 
 // initComparePage 地址栏带 ?compare=链ID 时进入版本对比整页模式：隐藏主页 tab，加载该链发布记录，
-// 按 ?left= / ?right= 选中版本（缺省或不存在时左=最新、右=次新）并渲染对比。
+// 按 ?left= / ?right= 选中版本（缺省或不存在时右=当前生效、左=上一个稳定版本，见 releaseCompareDefaults）并渲染对比。
 async function initComparePage() {
   const params = new URLSearchParams(location.search);
   const chainId = params.get('compare');
@@ -6792,17 +6804,18 @@ async function initComparePage() {
   const cache = window._releasesCache;
   const versions = Object.keys(cache).sort((x, y) => Number(y) - Number(x));
   if (!versions.length) { box.innerHTML = '<div class="compare-diff-empty">该链没有发布记录可对比</div>'; return true; }
-  const fill = (sel, want, defIdx) => {
+  const def = releaseCompareDefaults(cache);
+  const fill = (sel, want, defVer) => {
     sel.innerHTML = versions.map(v => {
       const r = cache[v];
       // option 里放不了徽标，稳定版本用「★ 稳定」文字标识，并在下拉列表里显示为绿色加粗
       const style = (r && r.is_stable) ? ' style="color:#15803d;font-weight:600"' : '';
       return '<option value="' + escAttr(v) + '"' + style + '>' + escHtml(releaseCompareLabel(v, r)) + '</option>';
     }).join('');
-    sel.value = cache[want] ? want : versions[defIdx];
+    sel.value = cache[want] ? want : defVer;
   };
-  fill(document.getElementById('compare-left'), params.get('left'), 0);
-  fill(document.getElementById('compare-right'), params.get('right'), Math.min(1, versions.length - 1));
+  fill(document.getElementById('compare-left'), params.get('left'), def.left);
+  fill(document.getElementById('compare-right'), params.get('right'), def.right);
   if (params.get('mode') === 'flow') setCompareMode('flow');
   else renderCompareDiff();
   return true;
