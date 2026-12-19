@@ -128,7 +128,8 @@ func main() {
 		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 		<-quit
 		log.Info().Msg("shutting down server...")
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// 先等在途请求（正在执行的根链）结束再退出，避免发布服务时把执行到一半的流程打断
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
 		defer cancel()
 
 		// 停止 workflow 引擎
@@ -150,7 +151,13 @@ func main() {
 	if err := ws.ListenAndServe(listenAddr); err != nil {
 		log.Fatal().Err(err).Msg("server failed")
 	}
+	// 走到这里说明收到退出信号、HTTP 服务已关闭；退出由上面的优雅退出协程在清理完成后 os.Exit 完成
+	select {}
 }
+
+// shutdownGracePeriod 收到退出信号后等待在途请求结束的最长时间。
+// 需小于部署平台强制杀进程的时间（如 k8s terminationGracePeriodSeconds 默认 30 秒）。
+const shutdownGracePeriod = 25 * time.Second
 
 // appConfigOnce 缓存一次配置文件加载结果，避免多次重复读文件。
 var (

@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -41,6 +42,9 @@ type WebServer struct {
 	mux              *http.ServeMux
 	logCleanupCancel context.CancelFunc
 	mqWarmupCancel   context.CancelFunc
+	// httpSrv ListenAndServe 启动的 HTTP 服务，Shutdown 时先停止接收新请求并等待在途请求（含正在执行的流程）结束
+	httpSrvMu sync.Mutex
+	httpSrv   *http.Server
 }
 
 type signRequest struct {
@@ -84,6 +88,15 @@ func (ws *WebServer) Handler() http.Handler {
 
 // Shutdown 关闭工作流引擎与收集器，释放资源。
 func (ws *WebServer) Shutdown(ctx context.Context) error {
+	// 先停止 HTTP 服务：不再接收新请求，等待在途请求（含正在执行的根链）处理完，最长到 ctx 截止
+	ws.httpSrvMu.Lock()
+	srv := ws.httpSrv
+	ws.httpSrvMu.Unlock()
+	if srv != nil {
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Warn().Err(err).Msg("http server shutdown: in-flight requests not finished before deadline")
+		}
+	}
 	if ws.collector != nil {
 		ws.collector.Stop()
 	}
@@ -92,6 +105,9 @@ func (ws *WebServer) Shutdown(ctx context.Context) error {
 	}
 	if ws.mqWarmupCancel != nil {
 		ws.mqWarmupCancel()
+	}
+	if ws.svc == nil {
+		return nil
 	}
 	return ws.svc.Shutdown(ctx)
 }
@@ -2772,5 +2788,12 @@ func (ws *WebServer) ListenAndServe(addr string) error {
 		Handler:           ws.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	return srv.ListenAndServe()
+	ws.httpSrvMu.Lock()
+	ws.httpSrv = srv
+	ws.httpSrvMu.Unlock()
+	// Shutdown 主动关闭时返回 ErrServerClosed，属于正常退出
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
