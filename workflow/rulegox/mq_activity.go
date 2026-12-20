@@ -35,6 +35,8 @@ const (
 
 	// 心跳上报间隔：每 10s 统一上报一次，多个 actName 只需一次 HSET 即可完成，减少请求量
 	heartbeatInterval = 10 * time.Second
+	// heartbeatSoonDelay 新注册 activity 后多久立即上报一次心跳（合并同一批注册），不用等第一个 10s 周期
+	heartbeatSoonDelay = 200 * time.Millisecond
 
 	// MQ worker 空闲轮询 Redis 取任务的间隔；越小任务入队→被消费延迟越低，但 Redis 轻量轮询压力越大。
 	mqWorkerTaskCheckInterval = 100 * time.Millisecond
@@ -128,6 +130,8 @@ type MQWorker struct {
 	heartbeats map[string]*activityHeartbeat
 	hbStarted  bool
 	hbCancel   chan struct{}
+	// hbSoonTimer 新注册 activity 后的立即上报（防抖合并）：启动时连续注册几十个 activity 只上报一次
+	hbSoonTimer *time.Timer
 }
 
 // activityHeartbeat 心跳注册项
@@ -246,6 +250,16 @@ func (w *MQWorker) registerHeartbeat(actNamespace, actName string) {
 	})
 	if _, ok := w.heartbeats[key]; !ok {
 		w.heartbeats[key] = &activityHeartbeat{ActNamespace: actNamespace, ActName: actName}
+		// 新注册的 activity 立即上报一次心跳（防抖合并同一批注册），平台马上就能看到在线，
+		// 不用等心跳协程的第一个 10s 周期
+		if w.hbSoonTimer == nil {
+			w.hbSoonTimer = time.AfterFunc(heartbeatSoonDelay, func() {
+				w.hbMu.Lock()
+				w.hbSoonTimer = nil
+				w.hbMu.Unlock()
+				w.reportHeartbeatOnce()
+			})
+		}
 	}
 	if !w.hbStarted {
 		w.hbStarted = true
@@ -623,6 +637,10 @@ func (w *MQWorker) Stop() {
 	if w.hbStarted {
 		w.hbStarted = false
 		close(w.hbCancel)
+	}
+	if w.hbSoonTimer != nil {
+		w.hbSoonTimer.Stop()
+		w.hbSoonTimer = nil
 	}
 	w.hbMu.Unlock()
 	// 最后再上报一次，确保服务端能看到最新状态

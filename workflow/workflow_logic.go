@@ -7,8 +7,8 @@ import (
 	"github.com/magic-lib/go-plat-startupcfg/startupcfg"
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/utils"
-	"github.com/samber/lo"
 	"log"
+	"time"
 )
 
 // WfConfig 工作流 worker
@@ -110,44 +110,108 @@ func (l *WfLogic) InvokeWorkerFlowAPI(ctx context.Context, invokeReq *InvokeRequ
 	return data, nil
 }
 
-func (l *WfLogic) RegisterActivities(ctx context.Context, allActivities []*RegActivityInfo) error {
-	return backoffretry.AsyncBackoffRetry(ctx, func() error {
-		return l.registerActivities(ctx, allActivities)
-	})
-}
-func (l *WfLogic) registerActivities(ctx context.Context, allActivities []*RegActivityInfo) error {
-	w, err := l.getWfWorker(ctx)
-	if err != nil {
-		log.Println("RegisterActivities err:", err)
-		return err
-	}
-	if w == nil {
-		log.Println("RegisterActivities err: w is nil")
-		return fmt.Errorf("w is nil")
-	}
+// 注册 activity 失败后的重试间隔：从 1 秒开始翻倍，最长 10 秒一次。
+// 不传间隔时 backoffretry 默认最长 1 小时一次，客户端先于 workflow 平台启动时，连续失败几次后
+// 要等好几分钟才重试，导致重启后很久 activity 才全部注册上线。
+const (
+	registerRetryInitialDelay = time.Second
+	registerRetryMaxDelay     = 10 * time.Second
+)
 
-	var regErrs []error
-	lo.ForEach(allActivities, func(method *RegActivityInfo, _ int) {
-		if method.ActivityHandler == nil {
-			regErrs = append(regErrs, fmt.Errorf("ActivityHandler is nil: %s/%s", method.Namespace, method.ActivityName))
-			return
+// activitySubscriber 注册 activity 所需的 worker 能力（WfWorker 实现），便于单测替换。
+type activitySubscriber interface {
+	SubscribeActivity(actNamespace, actName string, handler utils.ContextAnyHandler) error
+	Start() error
+}
+
+// activityRegistrar 一次 RegisterActivities 的注册状态：worker 只创建一次，重试时只重新订阅失败的 activity，
+// 不再每次重试都新建 worker、把全部 activity 重订阅一遍（旧 worker 的连接和心跳协程会泄漏）。
+// backoffretry 串行调用 run，无并发。
+type activityRegistrar struct {
+	getWorker func(ctx context.Context) (activitySubscriber, error)
+	worker    activitySubscriber
+	pending   []*RegActivityInfo
+}
+
+func newActivityRegistrar(getWorker func(ctx context.Context) (activitySubscriber, error), allActivities []*RegActivityInfo) *activityRegistrar {
+	r := &activityRegistrar{getWorker: getWorker}
+	seen := make(map[string]struct{}, len(allActivities))
+	for _, m := range allActivities {
+		if m == nil {
+			continue
 		}
-		if e := w.SubscribeActivity(method.Namespace, method.ActivityName, method.ActivityHandler); e != nil {
-			log.Println("RegisterActivities failed namespace:", method.Namespace, " name:", method.ActivityName, " error:", e)
-			regErrs = append(regErrs, e)
+		if m.ActivityHandler == nil {
+			// 没有处理函数重试也不会成功，只记日志不进入重试
+			log.Println("RegisterActivities skip: ActivityHandler is nil:", m.Namespace, "/", m.ActivityName)
+			continue
 		}
-	})
-	// 所有 activity 注册完成后，再启动消费端 server。
-	// 现在每个 activity 使用独立的 asynq 队列（namespace:activity/...），
-	// 必须等全部注册完、队列集合确定后才能启动，否则会漏消费某些队列。
-	if startErr := w.Start(); startErr != nil {
-		log.Println("RegisterActivities start server error:", startErr)
-		regErrs = append(regErrs, startErr)
+		key := m.Namespace + "|" + m.ActivityName
+		if _, ok := seen[key]; ok {
+			// 重复注册同一个 activity 会一直报 topic already start，去重后不进入重试
+			log.Println("RegisterActivities skip duplicate:", m.Namespace, "/", m.ActivityName)
+			continue
+		}
+		seen[key] = struct{}{}
+		r.pending = append(r.pending, m)
 	}
-	if len(regErrs) > 0 {
-		return fmt.Errorf("some activities failed to register (%d/%d): %v", len(regErrs), len(allActivities), regErrs)
+	return r
+}
+
+func (r *activityRegistrar) run(ctx context.Context) error {
+	if r.worker == nil {
+		w, err := r.getWorker(ctx)
+		if err != nil {
+			log.Println("RegisterActivities err:", err)
+			return err
+		}
+		if w == nil {
+			return fmt.Errorf("RegisterActivities: worker is nil")
+		}
+		r.worker = w
+	}
+	if len(r.pending) == 0 {
+		return nil
+	}
+	var (
+		failed     []*RegActivityInfo
+		regErrs    []error
+		subscribed int
+	)
+	for _, m := range r.pending {
+		if e := r.worker.SubscribeActivity(m.Namespace, m.ActivityName, m.ActivityHandler); e != nil {
+			log.Println("RegisterActivities failed namespace:", m.Namespace, " name:", m.ActivityName, " error:", e)
+			failed = append(failed, m)
+			regErrs = append(regErrs, e)
+			continue
+		}
+		subscribed++
+	}
+	// 本轮有新订阅成功的 activity 才（重新）启动消费端 server：每个 activity 是独立的 asynq 队列，
+	// 必须在订阅完成、队列集合确定后启动才能消费到。
+	if subscribed > 0 {
+		if startErr := r.worker.Start(); startErr != nil {
+			log.Println("RegisterActivities start server error:", startErr)
+			return startErr
+		}
+	}
+	r.pending = failed
+	if len(failed) > 0 {
+		return fmt.Errorf("some activities failed to register (%d): %v", len(failed), regErrs)
 	}
 	return nil
+}
+
+func (l *WfLogic) RegisterActivities(ctx context.Context, allActivities []*RegActivityInfo) error {
+	r := newActivityRegistrar(func(ctx context.Context) (activitySubscriber, error) {
+		w, err := l.getWfWorker(ctx)
+		if err != nil || w == nil {
+			return nil, err
+		}
+		return w, nil
+	}, allActivities)
+	return backoffretry.AsyncBackoffRetry(ctx, func() error {
+		return r.run(ctx)
+	}, registerRetryInitialDelay, registerRetryMaxDelay)
 }
 
 func (l *WfLogic) RegisterNamespaceActivities(ctx context.Context, activityNamespace string, actionMap map[string]utils.ContextAnyHandler) error {
