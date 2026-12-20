@@ -1325,7 +1325,10 @@ func (s *WorkflowService) ExecuteRootChainByID(ctx context.Context, ruleChain *t
 	// 整体执行加超时，防止流程长时间不返回导致阻塞。
 	// 超时时间取根链设置（DSL ruleChain.additionalInfo.exec_timeout_seconds），未配置时默认 3600 秒。
 	execTimeout := workflow.ChainExecTimeout(ruleChain.RuleChain.AdditionalInfo)
-	execCtx, cancel := context.WithTimeout(ctx, execTimeout)
+	// 与调用方的 ctx 脱钩（保留 trace 等上下文值，不继承取消）：调用方断开连接（如发布服务时旧实例停止、
+	// HTTP 客户端超时）会取消请求 ctx，流程若继续用它，后续节点入队 MQ 会报 context canceled，执行到一半中断。
+	// 流程是否停止只由执行超时决定。
+	execCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), execTimeout)
 	defer cancel()
 
 	rootChainID := ruleChain.RuleChain.ID
