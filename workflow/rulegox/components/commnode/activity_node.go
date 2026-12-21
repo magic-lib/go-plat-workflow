@@ -513,15 +513,15 @@ func nodeLogRawJSON(v any) json.RawMessage {
 	return b
 }
 
-// pushFlowTotalNodeLog 整条流程执行结束时写入一条“流程总耗时”汇总日志到 wf_node_logs。
-// 单 node 相关字段（NodeID/NodeName/EventID/RelationType/Payload/Arguments/Result）按需求留空，
-// 仅保留流程级标识（TraceID/RootChainID/RootChainReleaseID）与总耗时 DurationMs，
-// 便于用 traceId 查询时直接看到整条流程用了多少时间。runErr 为流程级错误（无则 nil）。
-func pushFlowTotalNodeLog(metaData *rulegox.ActivityMetaData, durationMs int64, runErr error) {
+// pushFlowTotalNodeLog 整条流程执行结束时写入一条“流程汇总”日志到 wf_node_logs。
+// Arguments 为流程入口的输入参数，Result 为流程最后一个节点的返回（取法见 rulegox.flowEndResult），DurationMs 为总耗时；
+// NodeID/NodeName/EventID/RelationType/Payload 留空：前端按「NodeID 为空且 level=flow_total」识别汇总行，画执行路径时跳过。
+// runErr 为流程级错误（无则 nil）。
+func pushFlowTotalNodeLog(metaData *rulegox.ActivityMetaData, durationMs int64, arguments map[string]any, result any, runErr error) {
 	if metaData == nil {
 		return
 	}
-	_, _ = pushNodeLog(nil, metaData, "", durationMs, "", "", "", "flow_total", "", nil, nil, nil, runErr)
+	_, _ = pushNodeLog(nil, metaData, "", durationMs, "", "", "", "flow_total", "", nil, arguments, result, runErr)
 }
 
 func (x *ActivityNode) getNodeFlowContext(ctx types.RuleContext, allParam *paramx.FlowContext) (*paramx.FlowContext, error) {

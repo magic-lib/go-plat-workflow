@@ -23,10 +23,10 @@ import (
 const metadataRedisConfigKey = "redis_config"
 
 // FlowCompletedHook 在整条流程（每次 StartWorkFlow 执行的根链/子链）执行结束时触发，
-// 入参为流程级元数据、总耗时（毫秒）、流程级错误。由 commnode 包在注入 NodeLogSaver 时注册，
-// 用于把“整个流程耗时”作为一条 NodeID 为空的汇总记录写入 wf_node_logs，便于按 traceId 查询整条流程耗时。
-// 未注入（nil）时不触发，保持兼容。
-var FlowCompletedHook func(metaData *ActivityMetaData, durationMs int64, runErr error)
+// 入参为流程级元数据、总耗时（毫秒）、流程入口的输入参数、流程最后一个节点的返回（见 flowEndResult）、流程级错误。
+// 由 commnode 包在注入 NodeLogSaver 时注册，用于把“整个流程”作为一条 NodeID 为空的 flow_total 汇总记录
+// 写入 wf_node_logs，便于按 traceId 查询整条流程的耗时、入参和最终结果。未注入（nil）时不触发，保持兼容。
+var FlowCompletedHook func(metaData *ActivityMetaData, durationMs int64, arguments map[string]any, result any, runErr error)
 
 type ActivityFlowConfig struct {
 	RootChainDSL *types.RuleChain //根配置
@@ -234,6 +234,7 @@ func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData 
 		endMsg       types.RuleMsg
 		endErr       error
 		endRelation  string
+		endNodeId    string // 选中的结束分支的终点节点 ID，用于取「流程最后一个节点」的返回
 		endCallOnce  sync.Once
 		endRecordOne = func(ruleCtx types.RuleContext, m types.RuleMsg, err error, relationType string) {
 			endMu.Lock()
@@ -247,13 +248,14 @@ func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData 
 			endMsg = m
 			endErr = err
 			endRelation = relationType
+			endNodeId = ruleCtx.GetSelfId()
 		}
 	)
 	endOption := types.WithOnEnd(endRecordOne)
 	endCompletedOption := types.WithOnAllNodeCompleted(func() {
 		endCallOnce.Do(func() {
 			endMu.Lock()
-			gotCtx, gotMsg, gotErr, gotRelation := endCtx, endMsg, endErr, endRelation
+			gotCtx, gotMsg, gotErr, gotRelation, gotNodeId := endCtx, endMsg, endErr, endRelation, endNodeId
 			endMu.Unlock()
 			if gotCtx == nil {
 				gotCtx = ctx
@@ -264,7 +266,8 @@ func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData 
 			}
 			actConfig.EndFunc(gotCtx, gotRelation, resultParam, gotErr)
 			if FlowCompletedHook != nil {
-				FlowCompletedHook(metaData, time.Since(flowStartTime).Milliseconds(), gotErr)
+				FlowCompletedHook(metaData, time.Since(flowStartTime).Milliseconds(),
+					actConfig.FlowContext.Arguments, flowEndResult(resultParam, gotNodeId), gotErr)
 			}
 		})
 	})
@@ -275,6 +278,20 @@ func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData 
 		engineIns.OnMsgAndWait(msg, endOption, endCompletedOption, types.WithContext(ctx))
 	}
 	return nil
+}
+
+// flowEndResult 取整条流程的最终结果：结束分支终点节点（OnEnd 选中的那条，失败分支优先）在 Steps 里的返回；
+// 终点节点没有返回（如 end 节点、未记录 step）时，用流程全局返回（返回值节点写入的 Responses）兜底。
+func flowEndResult(resultParam *paramx.FlowContext, endNodeId string) any {
+	if resultParam == nil {
+		return nil
+	}
+	if endNodeId != "" && resultParam.Steps != nil {
+		if step, ok := resultParam.Steps[paramx.StepId(endNodeId)]; ok && step != nil && step.Responses != nil {
+			return step.Responses
+		}
+	}
+	return resultParam.GetResponses()
 }
 
 func commDebugFunction(chainId string, flowType string, nodeId string, msg types.RuleMsg, relationType string, err error) {
