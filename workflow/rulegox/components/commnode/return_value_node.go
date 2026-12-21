@@ -1,11 +1,13 @@
 package commnode
 
 import (
+	"log"
 	"strings"
 
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/templates"
+	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
 	"github.com/magic-lib/go-plat-workflow/workflow/rulegox"
 	"github.com/redis/go-redis/v9"
@@ -112,6 +114,7 @@ func (x *ReturnValueNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	if len(x.Configuration.Arguments) > 0 {
 		allDataMap, _ := allParam.ToMaps()
 		resolved = replaceBindConfig(x.ruleObj, allDataMap, x.Configuration.Arguments)
+		convertFormulaResponses(resolved, x.Configuration.Arguments, defs)
 	}
 
 	responses := map[string]any{}
@@ -183,6 +186,41 @@ func fillMissingResponses(responses map[string]any, defs []chainResponseDef) {
 			continue
 		}
 		responses[key] = responseZeroValue(strings.TrimSpace(d.Type))
+	}
+}
+
+// convertFormulaResponses 本节点参数里类型为 formula 的 Key，计算结果按所在链返回值定义里该 Key 的类型转换，
+// 使返回值类型与定义一致；定义里没有该 Key、类型为空或 formula 时保留计算结果，转换失败时也保留并记日志。
+func convertFormulaResponses(resolved map[string]any, args []*param.BindConfig, defs []chainResponseDef) {
+	if len(resolved) == 0 || len(defs) == 0 {
+		return
+	}
+	defTypes := make(map[string]string, len(defs))
+	for _, d := range defs {
+		key, typ := strings.TrimSpace(d.Key), strings.TrimSpace(d.Type)
+		if key == "" || typ == "" || typ == "formula" {
+			continue
+		}
+		defTypes[key] = typ
+	}
+	for _, a := range args {
+		if a == nil || a.Type != "formula" {
+			continue
+		}
+		typ, ok := defTypes[a.Key]
+		if !ok {
+			continue
+		}
+		val, ok := resolved[a.Key]
+		if !ok {
+			continue
+		}
+		converted, ok := conv.ConvertForTypeString(typ, val)
+		if !ok {
+			log.Printf("returnValueNode convertFormulaResponses: key %s value %v convert to %s failed", a.Key, val, typ)
+			continue
+		}
+		resolved[a.Key] = converted
 	}
 }
 

@@ -1,11 +1,13 @@
 package commnode
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/plugins/paramx"
+	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
 	"github.com/rulego/rulego"
 	"github.com/rulego/rulego/api/types"
 )
@@ -112,5 +114,42 @@ func TestReturnValueNode_FillMissingWithZeroValue(t *testing.T) {
 func TestReturnValueLogArgsEmpty(t *testing.T) {
 	if got := conv.String(returnValueLogArgs()); got != "{}" {
 		t.Fatalf("return value log args should be empty object, got %s", got)
+	}
+}
+
+// formula 参数的计算结果按链返回值定义的类型转换；非 formula 参数、定义里没有的 Key、转换失败的值保持不变
+func TestConvertFormulaResponses(t *testing.T) {
+	defs := []chainResponseDef{
+		{Key: "score", Type: "int64"},
+		{Key: "rate", Type: "float64"},
+		{Key: "flag", Type: "bool"},
+		{Key: "name", Type: "string"},
+		{Key: "bad", Type: "int64"},
+		{Key: "plain", Type: "int64"},
+		{Key: "expr", Type: "formula"},
+	}
+	args := []*param.BindConfig{
+		{Key: "score", Type: "formula"},
+		{Key: "rate", Type: "formula"},
+		{Key: "flag", Type: "formula"},
+		{Key: "name", Type: "formula"},
+		{Key: "bad", Type: "formula"},
+		{Key: "plain", Type: "string"},
+		{Key: "expr", Type: "formula"},
+		{Key: "undefined", Type: "formula"},
+	}
+	resolved := map[string]any{
+		"score": float64(3), "rate": 2, "flag": "true", "name": 123,
+		"bad": "abc", "plain": "5", "expr": 1.5, "undefined": 7,
+	}
+	convertFormulaResponses(resolved, args, defs)
+	want := map[string]string{
+		"score": "int64:3", "rate": "float64:2", "flag": "bool:true", "name": "string:123",
+		"bad": "string:abc", "plain": "string:5", "expr": "float64:1.5", "undefined": "int:7",
+	}
+	for k, w := range want {
+		if got := fmt.Sprintf("%T:%v", resolved[k], resolved[k]); got != w {
+			t.Errorf("%s = %s, want %s", k, got, w)
+		}
 	}
 }
