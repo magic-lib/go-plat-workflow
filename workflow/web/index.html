@@ -413,24 +413,24 @@
           <option value="node">Node 运行日志</option>
           <option value="activity">Activity 执行日志</option>
         </select>
-        <select id="all-log-env" onchange="loadAllLogs()" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem">
+        <select id="all-log-env" onchange="searchAllLogs()" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem">
           <option value="">全部环境</option>
         </select>
-        <select id="all-log-level" onchange="loadAllLogs()" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem">
+        <select id="all-log-level" onchange="searchAllLogs()" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem">
           <option value="">全部级别</option>
           <option value="info">info</option>
           <option value="error">error</option>
           <option value="flow_total">flow_total（流程汇总）</option>
         </select>
-        <select id="all-log-root-chain-id" onchange="loadAllLogs()" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem;max-width:260px">
+        <select id="all-log-root-chain-id" onchange="searchAllLogs()" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem;max-width:260px">
           <option value="">全部 Root Chain</option>
         </select>
-        <select id="all-log-chain-id" onchange="loadAllLogs()" title="Node 日志按节点所在子链过滤" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem;max-width:220px">
+        <select id="all-log-chain-id" onchange="searchAllLogs()" title="Node 日志按节点所在子链过滤" style="padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:.82rem;max-width:220px">
           <option value="">全部所属链</option>
         </select>
-        <input id="all-log-trace-id" placeholder="trace_id" style="width:240px;height:34px;padding:0 12px" onkeydown="if(event.key==='Enter')loadAllLogs()">
-        <input id="all-log-payload" placeholder="payload 内容（模糊匹配，留空忽略）" style="width:260px;height:34px;padding:0 12px" onkeydown="if(event.key==='Enter')loadAllLogs()">
-        <button class="btn btn-primary" onclick="loadAllLogs()">搜索</button>
+        <input id="all-log-trace-id" placeholder="trace_id" style="width:240px;height:34px;padding:0 12px" onkeydown="if(event.key==='Enter')searchAllLogs()">
+        <input id="all-log-payload" placeholder="payload 内容（模糊匹配，留空忽略）" style="width:260px;height:34px;padding:0 12px" onkeydown="if(event.key==='Enter')searchAllLogs()">
+        <button class="btn btn-primary" onclick="searchAllLogs()">搜索</button>
         <button class="btn btn-outline" id="all-log-flow-btn" onclick="openAllLogFlowView()" style="display:none" title="在新页面打开该根链（选了所属链时为该子链）的流程图，并标出这个 trace 的执行路径">查看流程图</button>
         <button class="btn btn-outline" onclick="clearAllLogFilters()">重置</button>
       </div>

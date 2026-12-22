@@ -4509,7 +4509,15 @@ async function loadAllLogEnvOptions() {
 }
 
 // 加载所有日志列表（默认最新 20 条，按时间倒序）
+// 改筛选条件或点搜索：从第 1 页开始查，避免停在新条件下不存在的页码
+function searchAllLogs() {
+  _allLogPage = 1;
+  loadAllLogs();
+}
+
+let _allLogReqSeq = 0; // 查询序号：只渲染最后一次查询，避免先发后到的旧结果覆盖新结果
 async function loadAllLogs() {
+  const seq = ++_allLogReqSeq;
   const box = document.getElementById('all-log-list');
   const p = getProject();
   if (!p) { showToast('请先选择项目', 'error'); return; }
@@ -4528,6 +4536,13 @@ async function loadAllLogs() {
   if (rootChainId) params.set('root_chain_id', rootChainId);
   if (chainId && _allLogType !== 'activity') params.set('chain_id', chainId);
   if (payload) params.set('keyword', payload);
+  if (_allLogType === 'activity' && !trace) {
+    // Activity 日志接口必须带 trace_id
+    box.innerHTML = '<div class="log-empty">请先输入 trace_id 再查询 Activity 执行日志</div>';
+    setAllLogFlowTarget(null);
+    renderAllLogPager(0);
+    return;
+  }
   params.set('page', String(_allLogPage));
   params.set('page_size', String(_allLogPageSize));
 
@@ -4536,6 +4551,7 @@ async function loadAllLogs() {
   try {
     const endpoint = _allLogType === 'activity' ? '/api/activity-logs' : '/api/node-logs';
     const resp = await api(endpoint + '?' + params.toString());
+    if (seq !== _allLogReqSeq) return;
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
@@ -4549,6 +4565,7 @@ async function loadAllLogs() {
     // 选了子链时流程图画该子链的节点图
     if ((rootChainId || chainId) && trace) setAllLogFlowTarget({ chainId: rootChainId, subChainId: chainId, traceId: trace });
   } catch (e) {
+    if (seq !== _allLogReqSeq) return;
     box.innerHTML = '<div class="log-empty">加载日志失败: ' + esc(e.message) + '</div>';
   }
 }
