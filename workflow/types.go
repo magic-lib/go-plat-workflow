@@ -354,7 +354,7 @@ type SubChainDef struct {
 	MustInputParams []string `json:"must_input_params"`
 }
 
-// RootChainUsageRef 引用某条记录（节点 / 子链 / activity）的根链信息，用于列表「Root 引用」列展示。
+// RootChainUsageRef 引用某条记录（节点 / 子链 / activity / 根链）的根链信息，用于列表「Root 引用」列展示。
 type RootChainUsageRef struct {
 	// ChainID 根链 ID
 	ChainID string `json:"chain_id"`
@@ -410,6 +410,9 @@ type RootChainDef struct {
 	HasReleases bool `json:"has_releases"`
 	// MustInputParams 必须输入的参数列表
 	MustInputParams []string `json:"must_input_params"`
+	// RootChainRefs 引用了该根链的其他根链（经调用根链节点或循环体，含子链里的调用），标明已发布还是仅草稿引用。
+	// 由列表接口实时计算填充，不入库；用于 RootChains 列表「Root 引用」列展示。
+	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
 }
 
 // RootChainCallSignature 根链当前发布版本的调用签名，供「调用根链节点」生成参数与返回值。

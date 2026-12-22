@@ -6193,7 +6193,7 @@ function clearActParamRows() {
 // project 记录 rows 所属项目，切换项目后回到第 1 页。
 const _chainListPagers = {
   sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 8, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
-  root: { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#root-table tbody', search: '#tab-root-chains .search-box', storageKey: 'wf_root_page_size' },
+  root: { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 8, tbody: '#root-table tbody', search: '#tab-root-chains .search-box', storageKey: 'wf_root_page_size' },
 };
 
 // 根链线上版本映射（chain_id → version），loadRootChains 时刷新，供行渲染与搜索使用
@@ -6397,7 +6397,7 @@ async function saveSubChain() {
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
 }
 
-// Nodes / SubChains / Activities 列表「Root 引用」列：显示引用该记录的根链总数（已发布 + 草稿，含子链嵌套传递引用），
+// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：显示引用该记录的根链总数（已发布 + 草稿，含子链嵌套传递引用），
 // 悬停列出根链 ID / 名称 / 最新版本号 / 已发布或草稿。数据源为后端回填的 root_chain_refs。
 function rootChainRefs(c) {
   return (c && Array.isArray(c.root_chain_refs)) ? c.root_chain_refs : [];
@@ -6456,7 +6456,7 @@ async function loadRootChains() {
     const tbody = document.querySelector('#root-table tbody');
     if (!chains.length) {
       _chainListPagers.root.rows = [];
-      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="icon">🌳</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无根链数据，通过 Execute 页面执行工作流后会自动生成</p></div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="icon">🌳</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无根链数据，通过 Execute 页面执行工作流后会自动生成</p></div></td></tr>';
       renderChainListPager('root', 0);
       return;
     }
@@ -6502,6 +6502,7 @@ function rootChainRowHtml(c, i) {
     <td style="min-width:7em" title="${esc(c.description||'')}">${esc(c.name)}</td>
     <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
     <td>${curVer ? '<span class="badge badge-info">v' + curVer + '</span>' : '<span style="color:var(--text-muted);font-size:.8rem">未发布</span>'}</td>
+    <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
     <td>${paramsHtml}</td>
     <td><div class="actions">
       <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="orchOpenInPageRoot('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
@@ -12303,7 +12304,7 @@ function attachCountPopover(opts) {
   window.addEventListener('scroll', () => pop.classList.remove('show'), true);
 }
 
-// Nodes / SubChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
+// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
 attachCountPopover({
   popId: 'rootref-popover',
   selector: 'td.rootref-count',

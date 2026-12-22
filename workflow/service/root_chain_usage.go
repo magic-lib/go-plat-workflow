@@ -26,6 +26,11 @@ func (s *WorkflowService) buildRootChainUsage(ctx context.Context, project strin
 	if err != nil {
 		return nil, err
 	}
+	return s.buildRootChainUsageOf(ctx, project, roots)
+}
+
+// buildRootChainUsageOf 同 buildRootChainUsage，根链列表由调用方传入（已查过时避免重复查询）。
+func (s *WorkflowService) buildRootChainUsageOf(ctx context.Context, project string, roots []*workflow.RootChainDef) (*rootChainUsage, error) {
 	subs, err := s.subChainRepo.List(ctx, project, false)
 	if err != nil {
 		return nil, err
@@ -52,7 +57,7 @@ func (s *WorkflowService) buildRootChainUsage(ctx context.Context, project strin
 	return u, nil
 }
 
-// indexDraftChainRefs 把一条根链草稿 DSL 里引用的节点、activity、子链记入 idx（归属根链 cur），并递归子链：
+// indexDraftChainRefs 把一条根链草稿 DSL 里引用的节点、activity、子链以及调用的根链记入 idx（归属根链 cur），并递归子链：
 // 子链内容优先取 DSL 里嵌入的，未嵌入的取当前子链配置；DSL 解析失败时回退溯源字段 node_ids / sub_chain_ids。
 func indexDraftChainRefs(idx *publishedRefIndex, dslJSON, nodeIDsCSV, subChainIDsCSV string, subByID map[string]*workflow.SubChainDef, cur *workflow.PublishedRootChainRef) {
 	visited := make(map[string]bool)
@@ -89,6 +94,7 @@ func indexDraftChainRefs(idx *publishedRefIndex, dslJSON, nodeIDsCSV, subChainID
 		if err := json.Unmarshal([]byte(dsl), chain); err != nil {
 			return
 		}
+		idx.addRootChainCalls(chain.Metadata.Nodes, cur)
 		for _, ft := range engine.FlowTargets(chain.Metadata.Nodes) {
 			sub, isEmbedded := embedded[ft.TargetID]
 			if !isEmbedded {
