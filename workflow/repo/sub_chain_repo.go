@@ -80,7 +80,7 @@ func (r *SubChainRepo) BatchUpsert(ctx context.Context, defs []*workflow.SubChai
 		modelsList = append(modelsList, m)
 	}
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "project"}, {Name: "chain_id"}},
+		Columns: []clause.Column{{Name: "project"}, {Name: "chain_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"name", "description", "dsl_json", "status",
 			"node_ids", "sub_chain_ids", "connections_data", "node_param_overrides", "node_switch_overrides", "node_name_overrides",
@@ -148,16 +148,16 @@ func (r *SubChainRepo) Update(ctx context.Context, def *workflow.SubChainDef) er
 		Model(&models.SubChainModel{}).
 		Where("project = ? AND chain_id = ?", def.Project, def.ChainID).
 		Updates(map[string]interface{}{
-			"name":               def.Name,
-			"description":        def.Description,
-			"dsl_json":           def.DSLJSON,
-			"status":             def.Status,
-			"node_ids":           def.NodeIDs,
-			"sub_chain_ids":      def.SubChainIDs,
-			"connections_data":    def.ConnectionsData,
-			"node_param_overrides": def.NodeParamOverrides,
-			"node_switch_overrides": def.NodeSwitchOverrides,
-			"node_name_overrides":  def.NodeNameOverrides,
+			"name":                    def.Name,
+			"description":             def.Description,
+			"dsl_json":                def.DSLJSON,
+			"status":                  def.Status,
+			"node_ids":                def.NodeIDs,
+			"sub_chain_ids":           def.SubChainIDs,
+			"connections_data":        def.ConnectionsData,
+			"node_param_overrides":    def.NodeParamOverrides,
+			"node_switch_overrides":   def.NodeSwitchOverrides,
+			"node_name_overrides":     def.NodeNameOverrides,
 			"node_collapse_overrides": def.NodeCollapseOverrides,
 		})
 	if result.Error != nil {

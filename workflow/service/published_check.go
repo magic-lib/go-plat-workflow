@@ -38,6 +38,9 @@ type publishedRefIndex struct {
 	// subChainChains 子链 ID →（根链 ChainID → 根链信息），含子链嵌套传递引用，语义同 nodeChains。
 	// 用于 SubChains 列表判断子链是否被已发布根链使用（禁止删除）。
 	subChainChains map[string]map[string]*workflow.PublishedRootChainRef
+	// callChains 被调用的根链 ID →（发起调用的根链 ChainID → 根链信息），调用方含其子链里的调用节点，语义同 nodeChains。
+	// 用于 RootChains 列表展示「被哪些根链引用」。
+	callChains map[string]map[string]*workflow.PublishedRootChainRef
 }
 
 // addRef 记录某次引用：键 → 根链。keyType 由调用方保证一致性（节点 ID 或 activity 键）。
@@ -52,6 +55,15 @@ func addRef(m map[string]map[string]*workflow.PublishedRootChainRef, key string,
 	}
 	if _, exists := bucket[cur.ChainID]; !exists {
 		bucket[cur.ChainID] = cur
+	}
+}
+
+// addRootChainCalls 把链中会调用根链的节点（调用根链节点、循环体为根链的循环节点）记为 cur 对目标根链的引用。
+func (idx *publishedRefIndex) addRootChainCalls(nodes []*types.RuleNode, cur *workflow.PublishedRootChainRef) {
+	for _, n := range nodes {
+		if target, _, ok := rootChainCallTarget(n); ok {
+			addRef(idx.callChains, target, cur)
+		}
 	}
 }
 
@@ -147,6 +159,7 @@ func newRefIndex() *publishedRefIndex {
 		nodeChains:     make(map[string]map[string]*workflow.PublishedRootChainRef),
 		activityChains: make(map[string]map[string]*workflow.PublishedRootChainRef),
 		subChainChains: make(map[string]map[string]*workflow.PublishedRootChainRef),
+		callChains:     make(map[string]map[string]*workflow.PublishedRootChainRef),
 	}
 }
 
@@ -213,6 +226,7 @@ func (s *WorkflowService) buildPublishedRefIndex(ctx context.Context, project st
 		if err := json.Unmarshal([]byte(dslJSON), chain); err != nil {
 			return
 		}
+		idx.addRootChainCalls(chain.Metadata.Nodes, cur)
 		for _, ft := range engine.FlowTargets(chain.Metadata.Nodes) {
 			sub, isEmbedded := embedded[ft.TargetID]
 			if !isEmbedded {

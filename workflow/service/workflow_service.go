@@ -182,6 +182,9 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		bgFlows:                 newBackgroundFlows(maxBackgroundFlows),
 	}
 
+	// 根链保存前检查循环引用，存在则拒绝保存
+	s.dslBuilder.SetBeforeSaveRoot(s.checkRootChainCycle)
+
 	// 注入环境配置仓储，使所有告警（Node 执行失败 / 活动返回 nil 等）均按
 	// 环境变量级告警配置（各自飞书群）发送；环境未开启告警则不发送。
 	workflow.SetAlertEnvConfigStore(envConfigRepo)
@@ -935,7 +938,7 @@ func (s *WorkflowService) GetRootChainByKey(ctx context.Context, project, chainK
 	return s.rootChainRepo.GetByKey(ctx, project, chainKey)
 }
 
-// ListRootChains 列出指定项目下所有可用根链，并填充每个根链是否存在发布记录（用于前端隐藏删除按钮）。
+// ListRootChains 列出指定项目下所有可用根链，并填充每个根链是否存在发布记录（用于前端隐藏删除按钮）、被哪些根链引用。
 func (s *WorkflowService) ListRootChains(ctx context.Context, project string) ([]*workflow.RootChainDef, error) {
 	chains, err := s.rootChainRepo.List(ctx, project)
 	if err != nil {
@@ -963,7 +966,29 @@ func (s *WorkflowService) ListRootChains(ctx context.Context, project string) ([
 		}
 	}
 
+	s.fillRootChainRefs(ctx, project, chains)
 	return chains, nil
+}
+
+// fillRootChainRefs 填充每条根链被哪些根链引用（已发布版本 + 草稿），用于列表「Root 引用」列。
+// 仅为展示参考，统计失败时记日志并留空，不影响列表返回。
+func (s *WorkflowService) fillRootChainRefs(ctx context.Context, project string, chains []*workflow.RootChainDef) {
+	if len(chains) == 0 {
+		return
+	}
+	idx, err := s.buildPublishedRefIndex(ctx, project)
+	if err != nil {
+		log.Ctx(ctx).Warn().Err(err).Str("project", project).Msg("build published ref index failed, skip root chain root_chain_refs")
+		return
+	}
+	usage, err := s.buildRootChainUsageOf(ctx, project, chains)
+	if err != nil {
+		log.Ctx(ctx).Warn().Err(err).Str("project", project).Msg("build root chain usage failed, root chain root_chain_refs only has published refs")
+		usage = &rootChainUsage{draft: newRefIndex()}
+	}
+	for _, c := range chains {
+		c.RootChainRefs = usage.merge(sortedRefs(idx.callChains, c.ChainID), usage.draft.callChains[c.ChainID])
+	}
 }
 
 // DeleteRootChain 物理删除根链草稿；若存在发布记录则拒绝删除。

@@ -26,6 +26,8 @@ type DSLBuilder struct {
 	nodeStore      workflow.NodeStore
 	subChainStore  workflow.SubChainStore
 	rootChainStore workflow.RootChainStore
+	// beforeSaveRoot 根链组装完成、写库之前的校验，返回错误则不保存；未设置时不校验
+	beforeSaveRoot func(ctx context.Context, def *workflow.RootChainDef) error
 }
 
 // NewDSLBuilder 创建 DSL 组装器实例。
@@ -35,6 +37,11 @@ func NewDSLBuilder(nodeStore workflow.NodeStore, subChainStore workflow.SubChain
 		subChainStore:  subChainStore,
 		rootChainStore: rootChainStore,
 	}
+}
+
+// SetBeforeSaveRoot 设置根链写库前的校验，错误会原样返回给调用方。
+func (b *DSLBuilder) SetBeforeSaveRoot(check func(ctx context.Context, def *workflow.RootChainDef) error) {
+	b.beforeSaveRoot = check
 }
 
 // Build 根据 BuildRequest 组装生成 RootChainDSL JSON。
@@ -160,6 +167,11 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 		NodeMockOverrides:     string(nodeMockOverridesJSON),
 		RootResponses:         string(rootResponsesJSON),
 		BaseEditVersion:       req.BaseEditVersion,
+	}
+	if b.beforeSaveRoot != nil {
+		if err := b.beforeSaveRoot(ctx, def); err != nil {
+			return nil, err
+		}
 	}
 	// 先尝试更新（按 project+chain_id），不存在再创建。
 	// 避免每次保存都物理删除重建导致自增主键 id 持续增长。

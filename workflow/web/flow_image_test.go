@@ -216,3 +216,21 @@ func TestBuildFlowDot_CondSwitchOnlyBlue(t *testing.T) {
 		t.Fatalf("CondSwitch should be blue: %s", condSwitch)
 	}
 }
+
+// 子链按大类与普通节点同配色（没有大类按查询），边框加粗到 4
+func TestBuildFlowDot_SubChainKind(t *testing.T) {
+	d := flowImageTestData()
+	d.Chain.NodeIDs = ""
+	d.Chain.SubChainIDs = "F1__a,F2__b,F3__c"
+	d.Chain.ConnectionsData = "[]"
+	d.SubChains = []flowShareSubChain{{ChainID: "F1", Kind: "condition"}, {ChainID: "F2", Kind: "action"}}
+	d.Logs = nil
+	dot := buildFlowDot(d, time.Now())
+	for id, kind := range map[string]string{"F1__a": "condition", "F2__b": "action", "F3__c": "condition"} {
+		l := dotLine(dot, `"`+id+`" [`)
+		pal := flowImageKindPalette[kind]
+		if !strings.Contains(l, pal.fill) || !strings.Contains(l, pal.stroke) || !strings.Contains(l, "penwidth=4") {
+			t.Errorf("%s 应为 %s 配色加粗边框: %s", id, kind, l)
+		}
+	}
+}

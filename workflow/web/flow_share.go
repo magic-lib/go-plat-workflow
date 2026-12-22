@@ -258,6 +258,12 @@ type flowShareNode struct {
 	HasSwitchCondition bool   `json:"has_switch_condition,omitempty"`
 }
 
+// flowShareSubChain 本链引用到的子链：只带画图配色要用的大类。
+type flowShareSubChain struct {
+	ChainID string `json:"chain_id"`
+	Kind    string `json:"kind,omitempty"`
+}
+
 // flowShareLog 分享接口返回的节点执行记录：用于标出执行路径，并在节点上显示耗时、悬停查看入参与返回值。
 type flowShareLog struct {
 	ID           uint            `json:"id"`
@@ -380,6 +386,12 @@ func splitCommaIDs(s string) []string {
 	return out
 }
 
+// flowBaseID 去掉实例 ID 的随机后缀，得到节点 / 子链 ID（F000006__3g1ga → F000006）。
+func flowBaseID(id string) string {
+	base, _, _ := strings.Cut(id, "__")
+	return base
+}
+
 // flowShareData 凭分享 token 取到的画图数据：分享取数接口直接返回 JSON，图片接口据此生成流程图。
 type flowShareData struct {
 	Project string
@@ -390,6 +402,7 @@ type flowShareData struct {
 	SubChainID string
 	Chain      flowShareChain
 	Nodes      []flowShareNode
+	SubChains  []flowShareSubChain
 	Logs       []flowShareLog
 	ExpiresAt  int64
 }
@@ -485,6 +498,24 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 		}
 	}
 
+	subChains := []flowShareSubChain{}
+	seenSub := map[string]bool{}
+	for _, instID := range splitCommaIDs(view.SubChainIDs) {
+		id := flowBaseID(instID)
+		if seenSub[id] {
+			continue
+		}
+		seenSub[id] = true
+		sub, err := ws.svc.GetSubChain(r.Context(), p.Project, id)
+		if err != nil {
+			if errors.Is(err, workflow.ErrSubChainNotFound) {
+				continue
+			}
+			return nil, http.StatusInternalServerError, fmt.Errorf("get sub chain %s: %w", id, err)
+		}
+		subChains = append(subChains, flowShareSubChain{ChainID: sub.ChainID, Kind: sub.Kind})
+	}
+
 	logs := []flowShareLog{}
 	if traceID != "" {
 		const pageSize = 200
@@ -531,6 +562,7 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 		SubChainID: subChainID,
 		Chain:      view,
 		Nodes:      nodes,
+		SubChains:  subChains,
 		Logs:       logs,
 		ExpiresAt:  p.ExpiresAt,
 	}, http.StatusOK, nil
@@ -551,6 +583,7 @@ func (ws *WebServer) handleGetFlowShare(w http.ResponseWriter, r *http.Request) 
 		"sub_chain_id": data.SubChainID,
 		"chain":        data.Chain,
 		"nodes":        data.Nodes,
+		"sub_chains":   data.SubChains,
 		"logs":         data.Logs,
 		"expires_at":   time.Unix(data.ExpiresAt, 0).Format(time.RFC3339),
 	})

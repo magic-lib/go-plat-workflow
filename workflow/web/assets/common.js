@@ -1143,15 +1143,28 @@ let _orchRootEdit = null;
 
 // 保存根链：其他页面已先保存过时后端返回 409 + code=root_chain_edit_conflict，
 // 提示后由用户决定是否强制覆盖，确认后 doRequest(true) 不带版本号重新提交，取消返回 null。
+// 存在循环引用时后端拒绝保存（code=root_chain_cycle），只提示循环路径，不提供强制保存，返回 null。
 async function apiRootChainSaveWithConfirm(doRequest) {
   try {
     return await doRequest(false);
   } catch (e) {
+    if (e.code === 'root_chain_cycle') { alertRootChainCycle(e); return null; }
     if (e.code !== 'root_chain_edit_conflict') throw e;
     const msg = String(e.message || '').replace(/^workflow: root chain edit conflict:\s*/, '');
     if (!window.confirm('⚠️ ' + msg + '\n\n继续保存会覆盖对方的修改。确定仍然覆盖吗？\n（取消则不保存，可刷新页面查看最新内容）')) return null;
-    return await doRequest(true);
+    try {
+      return await doRequest(true);
+    } catch (e2) {
+      if (e2.code !== 'root_chain_cycle') throw e2;
+      alertRootChainCycle(e2);
+      return null;
+    }
   }
+}
+
+function alertRootChainCycle(e) {
+  const path = String(e.message || '').replace(/^workflow: root chain cycle:\s*/, '');
+  window.alert('⚠️ 没有保存：根链存在循环引用。\n\n' + path + '\n\n请去掉其中一处引用后再保存。');
 }
 
 function escHtml(s) {
@@ -1345,6 +1358,11 @@ const NODE_KIND_META = {
 function nodeKindMeta(kind) {
   const k = NODE_KIND_META[kind] ? kind : 'action';
   return Object.assign({ kind: k }, NODE_KIND_META[k]);
+}
+
+// 子链大类由后端按有无返回值定义判断：有=查询获取，没有=策略执行；名称和样式与节点共用
+function subChainKind(s) {
+  return s && s.kind === 'action' ? 'action' : 'condition';
 }
 
 // 内置节点类型对应的固定大类；其它类型只能选「查询获取 / 策略执行」
@@ -6187,8 +6205,8 @@ function clearActParamRows() {
 // rows 为最近一次接口返回的全量列表；搜索在前端按字段匹配，筛选/翻页时保留原始下标（编辑等按钮按下标取数据）。
 // project 记录 rows 所属项目，切换项目后回到第 1 页。
 const _chainListPagers = {
-  sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
-  root: { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#root-table tbody', search: '#tab-root-chains .search-box', storageKey: 'wf_root_page_size' },
+  sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 8, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
+  root: { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 8, tbody: '#root-table tbody', search: '#tab-root-chains .search-box', storageKey: 'wf_root_page_size' },
 };
 
 // 根链线上版本映射（chain_id → version），loadRootChains 时刷新，供行渲染与搜索使用
@@ -6321,7 +6339,7 @@ async function loadSubChains() {
     const tbody = document.querySelector('#sub-table tbody');
     if (!chains.length) {
       _chainListPagers.sub.rows = [];
-      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="icon">🔗</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无子链数据</p></div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="icon">🔗</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无子链数据</p></div></td></tr>';
       renderChainListPager('sub', 0);
       return;
     }
@@ -6332,10 +6350,12 @@ async function loadSubChains() {
 
 // 子链列表单行（i 为 _subChainsForEdit 中的原始下标）
 function subChainRowHtml(c, i) {
+  const kindMeta = nodeKindMeta(subChainKind(c));
   return `
       <tr>
         <td class="code-cell" title="${esc(c.chain_id)}">${esc(c.chain_id)}</td>
         <td>${esc(c.name)}</td>
+        <td><span class="badge ${kindMeta.cls}">${kindMeta.label}</span></td>
         <td title="${esc(c.description||'')}">${esc(trunc(c.description, 40))}</td>
         <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
         <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
@@ -6388,7 +6408,7 @@ async function saveSubChain() {
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
 }
 
-// Nodes / SubChains / Activities 列表「Root 引用」列：显示引用该记录的根链总数（已发布 + 草稿，含子链嵌套传递引用），
+// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：显示引用该记录的根链总数（已发布 + 草稿，含子链嵌套传递引用），
 // 悬停列出根链 ID / 名称 / 最新版本号 / 已发布或草稿。数据源为后端回填的 root_chain_refs。
 function rootChainRefs(c) {
   return (c && Array.isArray(c.root_chain_refs)) ? c.root_chain_refs : [];
@@ -6447,7 +6467,7 @@ async function loadRootChains() {
     const tbody = document.querySelector('#root-table tbody');
     if (!chains.length) {
       _chainListPagers.root.rows = [];
-      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="icon">🌳</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无根链数据，通过 Execute 页面执行工作流后会自动生成</p></div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="icon">🌳</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无根链数据，通过 Execute 页面执行工作流后会自动生成</p></div></td></tr>';
       renderChainListPager('root', 0);
       return;
     }
@@ -6493,6 +6513,7 @@ function rootChainRowHtml(c, i) {
     <td style="min-width:7em" title="${esc(c.description||'')}">${esc(c.name)}</td>
     <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
     <td>${curVer ? '<span class="badge badge-info">v' + curVer + '</span>' : '<span style="color:var(--text-muted);font-size:.8rem">未发布</span>'}</td>
+    <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
     <td>${paramsHtml}</td>
     <td><div class="actions">
       <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="orchOpenInPageRoot('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
@@ -8204,6 +8225,7 @@ function renderOrchSubList(filterText) {
       <span class="node-id" style="color:#d97706">${esc(s.chain_id)}</span>
       <span class="node-name">${esc(s.name||s.chain_id)}</span>
       <span class="node-type-tag">sub</span>
+      <span class="node-kind badge ${nodeKindMeta(subChainKind(s)).cls}">${subChainKind(s) === 'action' ? '执行' : '查询'}</span>
       ${n ? `<span class="node-out-badge" title="已添加 ${n} 次，在 Live Preview 中点子链节点的 ✕ 移除">已添加 ${n}</span>` : ''}
       <button class="btn btn-sm btn-outline orch-add-btn" type="button" onclick="addOrchSubInstance('${esc(s.chain_id)}')" title="添加到编排（可多次添加同一子链）">+ 添加</button>
     </div>`;
@@ -8785,6 +8807,7 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   let lines = ['flowchart TD'];
   // 按节点 kind 分组收集 safe id，动态生成配色 classDef
   const kindSafeIds = {};
+  const subKindSafeIds = {};
   nodeSet.forEach(id => {
     const safe = idMap[id];
     const inst = (window._orchNodeInstances || []).find(i => i.instanceId === id);
@@ -8834,7 +8857,9 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     // 子链实例配置了路由条件时与路由节点一样在节点内显示条件（样式见 .orch-sw-cond）
     const subExpr = String((_orchSwitchOverrides || {})[id] || '').replace(/\s+/g, ' ').trim();
     const subSwLine = subExpr ? `<span class='orch-sw-cond'>⑂ ${escMermaidText(subExpr)}</span>` : '';
-    lines.push(`    ${safe}(["<b>🔗 ${esc(label)}</b>${subLabel ? '<br/><small>'+esc(subLabel)+'</small>' : ''}${subSwLine}"])`);
+    lines.push(`    ${safe}["<b>🔗 ${esc(label)}</b>${subLabel ? '<br/><small>'+esc(subLabel)+'</small>' : ''}${subSwLine}"]`);
+    const subKind = subChainKind(s);
+    (subKindSafeIds[subKind] = subKindSafeIds[subKind] || []).push(safe);
   });
   allIds.forEach(id => {
     if (!nodeSet.has(id) && !subSet.has(id)) {
@@ -8870,7 +8895,6 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   mergedEdges.forEach(m => {
     lines.push(`    ${m.from} -->|${m.types.join(',')}| ${m.to}`);
   });
-  const subClasses = [...subSet].map(id => idMap[id]).filter(Boolean).join(',');
   // 根据节点 kind 类型动态生成不同背景色（每种 kind 一组 classDef）
   // condition=查询获取（浅绿）；action=策略执行（淡红）；custom/CondSwitch 条件分支节点统一用淡蓝
   const kindPalette = {
@@ -8891,8 +8915,12 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
     lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
   });
-  lines.push('    classDef subCls fill:#ede9fe,stroke:#7c3aed,color:#4c1d95,stroke-width:2px,text-align:left');
-  if (subClasses) lines.push(`    class ${subClasses} subCls`);
+  // 子链与普通节点同为长方形、按大类同配色，只用加粗边框区分
+  Object.keys(subKindSafeIds).forEach(kind => {
+    const c = kindPalette[kind];
+    lines.push(`    classDef subKind_${kind} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:4px,text-align:left`);
+    lines.push(`    class ${subKindSafeIds[kind].join(',')} subKind_${kind}`);
+  });
   // 暴露 id 映射供预览图叠加删除叉时反向查询原始实例 ID
   window._orchIdMap = idMap;
   return lines.join('\n');
@@ -12285,7 +12313,7 @@ function attachCountPopover(opts) {
   window.addEventListener('scroll', () => pop.classList.remove('show'), true);
 }
 
-// Nodes / SubChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
+// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
 attachCountPopover({
   popId: 'rootref-popover',
   selector: 'td.rootref-count',
@@ -12980,20 +13008,24 @@ function getOrchSubSig(instanceId) {
 }
 
 // 子链实例的参数：子链所需的入参。签名加载后同步实例的参数配置：
-// 新增的入参预置来源=调用传入（同名参数，与子链直接读取本链入参的行为一致），子链已没有的入参删除。
+// 新增的入参预置来源=调用传入（同名参数，与子链直接读取本链入参的行为一致），子链已没有的入参删除；
+// 类型跟随子链当前定义，子链改了类型后重新打开并保存本链即可更新（「固定配置」里手动选择的类型保留）。
 function getOrchSubParams(instanceId) {
   const sig = getOrchSubSig(instanceId);
   if (!sig) return [];
   const keys = (sig.arguments || []).filter(Boolean);
-  syncOrchSubParamPreset(instanceId, keys);
-  return keys.map(k => ({ key: k, label: k, type: 'string', required: false }));
+  const types = sig.argument_types || {};
+  syncOrchSubParamPreset(instanceId, keys, types);
+  return keys.map(k => ({ key: k, label: k, type: types[k] || 'string', required: false }));
 }
 
-function syncOrchSubParamPreset(instanceId, keys) {
+function syncOrchSubParamPreset(instanceId, keys, types) {
   if (!_orchParamPreset[instanceId]) _orchParamPreset[instanceId] = {};
   const preset = _orchParamPreset[instanceId];
   keys.forEach(k => {
-    if (!preset[k]) preset[k] = { src: PARAM_SRC_ENTRY, value: k, type: 'string' };
+    const type = types[k] || 'string';
+    if (!preset[k]) preset[k] = { src: PARAM_SRC_ENTRY, value: k, type: type };
+    else if (preset[k].src !== PARAM_SRC_FIXED) preset[k].type = type;
   });
   Object.keys(preset).forEach(k => {
     if (!keys.includes(k)) delete preset[k];

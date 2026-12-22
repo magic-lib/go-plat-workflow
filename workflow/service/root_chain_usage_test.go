@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/magic-lib/go-plat-workflow/workflow"
@@ -51,5 +52,38 @@ func TestRootChainUsageMerge(t *testing.T) {
 	}
 	if u.merge(nil, nil) != nil {
 		t.Errorf("no refs should return nil")
+	}
+}
+
+// 根链引用：调用根链节点、循环体为根链的循环节点、以及子链里的调用节点都算；同一根链多处调用只计一次；
+// 循环体为子链、调用节点未选目标时不算根链引用。
+func TestIndexDraftRootChainCalls(t *testing.T) {
+	subByID := map[string]*workflow.SubChainDef{
+		"F1": {ChainID: "F1", DSLJSON: `{"ruleChain":{"id":"F1"},"metadata":{"nodes":[{"id":"N3__a","type":"custom/RootChainCall","configuration":{"target_chain_id":"R4"}}]}}`},
+	}
+	idx := newRefIndex()
+	indexDraftChainRefs(idx, `{"ruleChain":{"id":"R1"},"metadata":{"nodes":[
+		{"id":"N1__a","type":"custom/RootChainCall","configuration":{"target_chain_id":"R2"}},
+		{"id":"N1__b","type":"custom/RootChainCall","configuration":{"target_chain_id":"R2"}},
+		{"id":"N1__c","type":"custom/RootChainCall","configuration":{}},
+		{"id":"N2__a","type":"custom/Loop","configuration":{"loop":{"body_type":"rootchain","body_id":"R3"}}},
+		{"id":"N2__b","type":"custom/Loop","configuration":{"loop":{"body_type":"subchain","body_id":"F1"}}}
+	]}}`, "", "", subByID, &workflow.PublishedRootChainRef{ChainID: "R1"})
+	indexDraftChainRefs(idx, `{"ruleChain":{"id":"R5"},"metadata":{"nodes":[{"id":"N1__d","type":"custom/RootChainCall","configuration":{"target_chain_id":"R2"}}]}}`,
+		"", "", subByID, &workflow.PublishedRootChainRef{ChainID: "R5"})
+
+	want := map[string][]string{"R2": {"R1", "R5"}, "R3": {"R1"}, "R4": {"R1"}}
+	if len(idx.callChains) != len(want) {
+		t.Errorf("callChains = %v, want keys %v", idx.callChains, want)
+	}
+	for target, callers := range want {
+		refs := sortedRefs(idx.callChains, target)
+		got := make([]string, 0, len(refs))
+		for _, r := range refs {
+			got = append(got, r.ChainID)
+		}
+		if strings.Join(got, ",") != strings.Join(callers, ",") {
+			t.Errorf("root chain %s callers = %v, want %v", target, got, callers)
+		}
 	}
 }

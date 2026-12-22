@@ -30,6 +30,8 @@ var (
 	ErrRootChainNotFound = fmt.Errorf("workflow: root chain not found")
 	// ErrRootChainEditConflict 保存根链草稿时编辑版本号已变化（其他页面先保存过），按乐观锁拒绝本次保存
 	ErrRootChainEditConflict = fmt.Errorf("workflow: root chain edit conflict")
+	// ErrRootChainCycle 根链沿引用关系向下会回到自己（循环引用），拒绝保存
+	ErrRootChainCycle = fmt.Errorf("workflow: root chain cycle")
 	// ErrProjectNotFound 项目未找到
 	ErrProjectNotFound = fmt.Errorf("workflow: project not found")
 	// ErrDSLBuildFailed DSL 组装失败
@@ -321,6 +323,9 @@ type SubChainDef struct {
 	Name string `json:"name"`
 	// Description 子链描述
 	Description string `json:"description,omitempty"`
+	// Kind 子链大类，按有无返回值定义自动判断：有=condition（查询获取），没有=action（策略执行）。
+	// 只读：从库里读出时由 DSLJSON 算出，不入库，传入的值会被忽略；仅用于展示与流程图配色。
+	Kind string `json:"kind,omitempty"`
 	// DSLJSON 完整的 rulego SubChainRuleChain DSL JSON
 	DSLJSON string `json:"dsl_json"`
 	// Status 状态：1=启用，0=禁用
@@ -349,7 +354,7 @@ type SubChainDef struct {
 	MustInputParams []string `json:"must_input_params"`
 }
 
-// RootChainUsageRef 引用某条记录（节点 / 子链 / activity）的根链信息，用于列表「Root 引用」列展示。
+// RootChainUsageRef 引用某条记录（节点 / 子链 / activity / 根链）的根链信息，用于列表「Root 引用」列展示。
 type RootChainUsageRef struct {
 	// ChainID 根链 ID
 	ChainID string `json:"chain_id"`
@@ -405,6 +410,9 @@ type RootChainDef struct {
 	HasReleases bool `json:"has_releases"`
 	// MustInputParams 必须输入的参数列表
 	MustInputParams []string `json:"must_input_params"`
+	// RootChainRefs 引用了该根链的其他根链（经调用根链节点或循环体，含子链里的调用），标明已发布还是仅草稿引用。
+	// 由列表接口实时计算填充，不入库；用于 RootChains 列表「Root 引用」列展示。
+	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
 }
 
 // RootChainCallSignature 根链当前发布版本的调用签名，供「调用根链节点」生成参数与返回值。
@@ -431,6 +439,8 @@ type SubChainCallSignature struct {
 	Name string `json:"name"`
 	// Arguments 子链需要的入参名（子链及与它共用入参的下级子链里所有 {{arguments.xxx}}）
 	Arguments []string `json:"arguments"`
+	// ArgumentTypes 入参类型（入参名 -> 类型），取子链节点参数上配置的类型；没有列出的入参按 string 处理
+	ArgumentTypes map[string]string `json:"argument_types"`
 	// Responses 子链返回值定义（子链 DSL 的 additionalInfo.root_responses）
 	Responses []RootResponseItem `json:"responses"`
 }
