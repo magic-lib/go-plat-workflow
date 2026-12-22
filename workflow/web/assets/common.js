@@ -13008,20 +13008,24 @@ function getOrchSubSig(instanceId) {
 }
 
 // 子链实例的参数：子链所需的入参。签名加载后同步实例的参数配置：
-// 新增的入参预置来源=调用传入（同名参数，与子链直接读取本链入参的行为一致），子链已没有的入参删除。
+// 新增的入参预置来源=调用传入（同名参数，与子链直接读取本链入参的行为一致），子链已没有的入参删除；
+// 类型跟随子链当前定义，子链改了类型后重新打开并保存本链即可更新（「固定配置」里手动选择的类型保留）。
 function getOrchSubParams(instanceId) {
   const sig = getOrchSubSig(instanceId);
   if (!sig) return [];
   const keys = (sig.arguments || []).filter(Boolean);
-  syncOrchSubParamPreset(instanceId, keys);
-  return keys.map(k => ({ key: k, label: k, type: 'string', required: false }));
+  const types = sig.argument_types || {};
+  syncOrchSubParamPreset(instanceId, keys, types);
+  return keys.map(k => ({ key: k, label: k, type: types[k] || 'string', required: false }));
 }
 
-function syncOrchSubParamPreset(instanceId, keys) {
+function syncOrchSubParamPreset(instanceId, keys, types) {
   if (!_orchParamPreset[instanceId]) _orchParamPreset[instanceId] = {};
   const preset = _orchParamPreset[instanceId];
   keys.forEach(k => {
-    if (!preset[k]) preset[k] = { src: PARAM_SRC_ENTRY, value: k, type: 'string' };
+    const type = types[k] || 'string';
+    if (!preset[k]) preset[k] = { src: PARAM_SRC_ENTRY, value: k, type: type };
+    else if (preset[k].src !== PARAM_SRC_FIXED) preset[k].type = type;
   });
   Object.keys(preset).forEach(k => {
     if (!keys.includes(k)) delete preset[k];

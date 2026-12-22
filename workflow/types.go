@@ -439,6 +439,8 @@ type SubChainCallSignature struct {
 	Name string `json:"name"`
 	// Arguments 子链需要的入参名（子链及与它共用入参的下级子链里所有 {{arguments.xxx}}）
 	Arguments []string `json:"arguments"`
+	// ArgumentTypes 入参类型（入参名 -> 类型），取子链节点参数上配置的类型；没有列出的入参按 string 处理
+	ArgumentTypes map[string]string `json:"argument_types"`
 	// Responses 子链返回值定义（子链 DSL 的 additionalInfo.root_responses）
 	Responses []RootResponseItem `json:"responses"`
 }

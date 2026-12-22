@@ -126,3 +126,56 @@ func paramInputDefaultKeys(raw any) map[string]bool {
 	}
 	return keys
 }
+
+// CollectInputArgumentTypes 返回各入参的类型（入参名 -> 类型）：取 value 整个就是 {{arguments.xxx}} 的节点参数上配置的类型。
+// 以下情况不返回，由使用方按 string 处理：
+//   - 没有配置类型，或只在公式、拼接文本里引用；
+//   - 多个节点参数对同一入参配置的类型不一致；
+//   - 参数输入节点、条件判断节点里配置了默认值的 bool / slice / map 参数：这几类空值转换后是 false / [] / {}，
+//     提前转换会被当成调用方已传值，默认值不再生效。
+func CollectInputArgumentTypes(nodes []*types.RuleNode) map[string]string {
+	out := make(map[string]string)
+	skip := make(map[string]bool)
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		list, ok := node.Configuration["arguments"].([]any)
+		if !ok {
+			continue
+		}
+		var defaultKeys map[string]bool
+		if node.Type == common.ParamInputNodeTypeName || node.Type == common.CondSwitchNodeTypeName {
+			defaultKeys = paramInputDefaultKeys(node.Configuration[common.ParamInputConfigKey])
+		}
+		for _, item := range list {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := m["type"].(string)
+			if typ == "" || typ == "formula" {
+				continue
+			}
+			value, _ := m["value"].(string)
+			value = strings.TrimSpace(value)
+			match := argKeyRe.FindStringSubmatch(value)
+			if match == nil || match[0] != value {
+				continue
+			}
+			name := match[1]
+			key, _ := m["key"].(string)
+			if defaultKeys[key] && (typ == "bool" || typ == "slice" || typ == "map") {
+				skip[name] = true
+			}
+			if prev, has := out[name]; has && prev != typ {
+				skip[name] = true
+			}
+			out[name] = typ
+		}
+	}
+	for name := range skip {
+		delete(out, name)
+	}
+	return out
+}

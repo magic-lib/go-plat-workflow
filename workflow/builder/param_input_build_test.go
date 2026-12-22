@@ -63,3 +63,34 @@ func TestCollectAllInputArguments_ParamInputDefault(t *testing.T) {
 		t.Fatalf("all got %v", all)
 	}
 }
+
+func TestCollectInputArgumentTypes(t *testing.T) {
+	rc := &types.RuleChain{}
+	dsl := `{"ruleChain":{"id":"F1"},"metadata":{"nodes":[
+	  {"id":"N1__a","type":"custom/ParamInput","configuration":{
+	    "input_params":[{"key":"cash_in","value":"100"},{"key":"flag","value":"true"},{"key":"open"}],
+	    "arguments":[
+	      {"key":"cash_in","type":"int64","value":"{{arguments.cash_in}}"},
+	      {"key":"flag","type":"bool","value":"{{arguments.flag}}"},
+	      {"key":"open","type":"bool","value":"{{arguments.open}}"}]}},
+	  {"id":"N2__b","type":"custom/Activity","configuration":{"arguments":[
+	      {"key":"amount","type":"int64","value":" {{arguments.cash_in}} "},
+	      {"key":"m1","type":"int64","value":"{{arguments.mixed}}"},
+	      {"key":"m2","type":"string","value":"{{arguments.mixed}}"},
+	      {"key":"m3","type":"int64","value":"{{arguments.mixed}}"},
+	      {"key":"text","type":"int64","value":"a-{{arguments.joined}}"},
+	      {"key":"two","type":"int64","value":"{{arguments.p}}{{arguments.q}}"},
+	      {"key":"calc","type":"formula","value":"{{arguments.calc}}"},
+	      {"key":"none","value":"{{arguments.none}}"},
+	      {"key":"mobile","type":"string","value":"{{arguments.N1__a.mobile}}"},
+	      {"key":"fixed","type":"int64","value":1}]}}
+	]}}`
+	if err := json.Unmarshal([]byte(dsl), rc); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(CollectInputArgumentTypes(rc.Metadata.Nodes))
+	want := `{"N1__a.mobile":"string","cash_in":"int64","open":"bool"}`
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
