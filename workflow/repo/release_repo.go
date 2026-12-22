@@ -1,9 +1,11 @@
 package repo
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,15 +33,18 @@ func (r *RootChainReleaseRepo) Create(ctx context.Context, def *workflow.RootCha
 }
 
 // ListByChain 列出指定根链的所有发布版本（按版本号倒序）。
+// 整行带 dsl_json 等大字段，放在数据库里排序可能超出 sort_buffer_size（Error 1038），因此取回后在内存里排序。
 func (r *RootChainReleaseRepo) ListByChain(ctx context.Context, project, chainID string) ([]*workflow.RootChainReleaseDef, error) {
 	var modelsList []models.RootChainReleaseModel
 	err := r.db.WithContext(ctx).
 		Where("project = ? AND chain_id = ?", project, chainID).
-		Order("version DESC").
 		Find(&modelsList).Error
 	if err != nil {
 		return nil, err
 	}
+	slices.SortFunc(modelsList, func(a, b models.RootChainReleaseModel) int {
+		return cmp.Compare(b.Version, a.Version)
+	})
 	defs := make([]*workflow.RootChainReleaseDef, 0, len(modelsList))
 	for i := range modelsList {
 		defs = append(defs, modelsList[i].ToDef())
@@ -52,7 +57,7 @@ func (r *RootChainReleaseRepo) GetByVersion(ctx context.Context, project, chainI
 	var m models.RootChainReleaseModel
 	err := r.db.WithContext(ctx).
 		Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
-		First(&m).Error
+		Take(&m).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, workflow.ErrReleaseNotFound
@@ -63,11 +68,17 @@ func (r *RootChainReleaseRepo) GetByVersion(ctx context.Context, project, chainI
 }
 
 // GetCurrent 查询当前生产环境使用的发布版本。
+// 整行带 dsl_json 等大字段，参与排序会超出 sort_buffer_size（Error 1038），因此只在子查询里按 id 排序，再按主键取整行；
+// 发布过程中可能短暂存在两条生效记录，取 id 最小（切换前）的一条。
 func (r *RootChainReleaseRepo) GetCurrent(ctx context.Context, project, chainID string) (*workflow.RootChainReleaseDef, error) {
 	var m models.RootChainReleaseModel
-	err := r.db.WithContext(ctx).
+	currentID := r.db.WithContext(ctx).
+		Model(&models.RootChainReleaseModel{}).
+		Select("id").
 		Where("project = ? AND chain_id = ? AND is_current = ?", project, chainID, true).
-		First(&m).Error
+		Order("id").
+		Limit(1)
+	err := r.db.WithContext(ctx).Where("id = (?)", currentID).Take(&m).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, workflow.ErrReleaseNotFound
@@ -171,7 +182,7 @@ func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, cha
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var m models.RootChainReleaseModel
 		if err := tx.Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
-			First(&m).Error; err != nil {
+			Take(&m).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return workflow.ErrReleaseNotFound
 			}
