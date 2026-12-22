@@ -41,7 +41,8 @@ type ParamInputParam struct {
 // 编排时为每个实例动态定义参数列表，并为每个参数配置来源（固定配置 / 引用节点 / 调用传入）；
 // 执行时按来源解析出各参数的值，同时写入本节点的 steps.<实例ID>.arguments 与 steps.<实例ID>.responses，
 // 下游节点可直接引用。只有定义过的参数会被输出；来源取不到值（未配置或为空）时使用默认值，
-// 没有默认值则输出 nil。
+// 没有默认值（或默认值也取不到）时 arguments 里为 nil（表示调用方没传），
+// responses 里按参数配置的类型补零值，未配置类型和 formula 仍为 nil。
 type ParamInputNode struct {
 	Configuration *ParamInputConfiguration
 	ruleObj       *templates.RuleExprEngine
@@ -107,10 +108,11 @@ func (x *ParamInputNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	resolved := replaceBindConfig(x.ruleObj, allDataMap, x.Configuration.Arguments)
 	fillPrivateArguments(resolved, allParam.GetStepArguments(currNodeId), nodeStr, x.Configuration.Arguments)
 	values := x.collectValues(allDataMap, resolved)
+	responses := x.zeroFilledResponses(values)
 
 	allParam.SetStep(currNodeId, &paramx.Step{
 		Arguments:   values,
-		Responses:   values,
+		Responses:   responses,
 		Status:      paramx.StepStatusSuccess,
 		StartTimeMs: startTime.UnixMilli(),
 		EndTimeMs:   time.Now().UnixMilli(),
@@ -118,7 +120,7 @@ func (x *ParamInputNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	msg.SetData(conv.String(allParam))
 
 	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, time.Since(startTime).Milliseconds(), nodeStr, x.nodeName, "success", "info", types.Success, allParam,
-		values, values, nil)
+		values, responses, nil)
 	if cliErr == nil && x.nodeLogCli == nil {
 		x.nodeLogCli = nodeCli
 	}
@@ -126,7 +128,7 @@ func (x *ParamInputNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 }
 
 // collectValues 按参数定义输出参数值：定义了的参数都输出；来源取不到值（未配置或为空）时按默认值解析，
-// 并按转换类型转换（formula 时把默认值当公式计算）；没有默认值则为 nil。
+// 并按转换类型转换（formula 时把默认值当公式计算）；没有默认值或默认值也取不到时为 nil，表示调用方没传。
 // 没有参数定义时（如旧 DSL）原样输出解析结果。
 func (x *ParamInputNode) collectValues(allDataMap map[string]any, resolved map[string]any) map[string]any {
 	if len(x.Configuration.InputParams) == 0 {
@@ -145,12 +147,14 @@ func (x *ParamInputNode) collectValues(allDataMap map[string]any, resolved map[s
 		}
 		v, ok := resolved[p.Key]
 		if !ok || isEmptyParamValue(v, exprs[p.Key]) {
-			if p.Value == "" {
-				values[p.Key] = nil
-				continue
+			var def any
+			if p.Value != "" {
+				def = replaceBindConfig(x.ruleObj, allDataMap, []*param.BindConfig{{Key: p.Key, Value: p.Value, Type: p.Type}})[p.Key]
 			}
-			def := replaceBindConfig(x.ruleObj, allDataMap, []*param.BindConfig{{Key: p.Key, Value: p.Value, Type: p.Type}})
-			values[p.Key] = def[p.Key]
+			if isEmptyParamValue(def, p.Value) {
+				def = nil
+			}
+			values[p.Key] = def
 			continue
 		}
 		if p.Type != "" && p.Type != "formula" {
@@ -161,6 +165,26 @@ func (x *ParamInputNode) collectValues(allDataMap map[string]any, resolved map[s
 		values[p.Key] = v
 	}
 	return values
+}
+
+// zeroFilledResponses 节点返回值：在 collectValues 结果的基础上，值为 nil 的参数按定义类型补零值
+// （与返回值节点的 responseZeroValue 一致），下游引用 responses 时不用判空；arguments 保留 nil 表示没传。
+// 没有参数定义时（如旧 DSL）原样返回。
+func (x *ParamInputNode) zeroFilledResponses(values map[string]any) map[string]any {
+	if len(x.Configuration.InputParams) == 0 {
+		return values
+	}
+	responses := make(map[string]any, len(values))
+	for k, v := range values {
+		responses[k] = v
+	}
+	for _, p := range x.Configuration.InputParams {
+		if p == nil || p.Key == "" || responses[p.Key] != nil {
+			continue
+		}
+		responses[p.Key] = responseZeroValue(strings.TrimSpace(p.Type))
+	}
+	return responses
 }
 
 // isEmptyParamValue 来源解析结果是否为空，为空时使用默认值：

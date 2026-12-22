@@ -68,11 +68,35 @@ func TestParamInputNode_OnMsg(t *testing.T) {
 	if step == nil || step.Status != paramx.StepStatusSuccess {
 		t.Fatalf("unexpected step: %+v", step)
 	}
+	// 没传的 unset：arguments 为 null 表示没传，responses 按 string 类型补零值
 	resp := conv.String(step.Responses)
-	if resp != `{"flag":true,"level":3,"phone":"138","raw":"7","score":100,"src":"web","uid":7,"unset":null}` {
+	if resp != `{"flag":true,"level":3,"phone":"138","raw":"7","score":100,"src":"web","uid":7,"unset":""}` {
 		t.Fatalf("unexpected responses: %s", resp)
 	}
-	if conv.String(step.Arguments) != resp {
-		t.Fatalf("arguments should equal responses: %s", conv.String(step.Arguments))
+	args := conv.String(step.Arguments)
+	if args != `{"flag":true,"level":3,"phone":"138","raw":"7","score":100,"src":"web","uid":7,"unset":null}` {
+		t.Fatalf("unexpected arguments: %s", args)
+	}
+}
+
+// 来源取不到值且没有默认值（或默认值也取不到）时：arguments 为 nil 表示没传，responses 按类型补零值，
+// 未配置类型和 formula 仍为 nil
+func TestParamInputNode_ZeroFilledResponses(t *testing.T) {
+	x := (&ParamInputNode{}).New().(*ParamInputNode)
+	x.Configuration.InputParams = []*ParamInputParam{
+		{Key: "s", Type: "string"}, {Key: "b", Type: "bool"}, {Key: "n", Type: "int64"},
+		{Key: "f", Type: "float64"}, {Key: "list", Type: "slice"}, {Key: "m", Type: "map"}, {Key: "raw"}, {Key: "fx", Type: "formula"},
+		{Key: "d", Type: "int64", Value: "{{arguments.missing}}"},
+	}
+	values := x.collectValues(map[string]any{}, map[string]any{})
+	if got := conv.String(values); got != `{"b":null,"d":null,"f":null,"fx":null,"list":null,"m":null,"n":null,"raw":null,"s":null}` {
+		t.Fatalf("arguments = %s", got)
+	}
+	responses := x.zeroFilledResponses(values)
+	if got := conv.String(responses); got != `{"b":false,"d":0,"f":0,"fx":null,"list":[],"m":{},"n":0,"raw":null,"s":""}` {
+		t.Fatalf("responses = %s", got)
+	}
+	if values["s"] != nil {
+		t.Fatalf("filling responses should not change arguments: %v", values["s"])
 	}
 }
