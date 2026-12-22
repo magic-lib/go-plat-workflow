@@ -906,6 +906,12 @@ func (s *WorkflowService) buildSubChainDef(ctx context.Context, req *workflow.Bu
 // 不再物理删除重建，避免自增主键 id 持续增长。
 // 仅影响测试环境草稿，已发布的版本快照不受影响。
 func (s *WorkflowService) SaveRootChain(ctx context.Context, req *workflow.BuildRequest) (*workflow.RootChainDef, error) {
+	err := s.checkParamOptions(ctx, req.Project, req.NodeIDs, req.NodeParamOverrides, func() (string, error) {
+		return s.savedRootChainOverrides(ctx, req.Project, req.ChainID)
+	})
+	if err != nil {
+		return nil, err
+	}
 	// 构建 DSL 并 upsert（Build 内部先更新、不存在则创建）
 	return s.dslBuilder.Build(ctx, req)
 }

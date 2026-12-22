@@ -18,6 +18,12 @@ import (
 // 更新时若子链被已发布根链引用且编排内容有变化，需 req.ConfirmPublished=true 才保存，
 // 否则返回 ErrSubChainPublishedNeedConfirm（错误信息里列出需要重新保存并发布的根链）。
 func (s *WorkflowService) SaveSubChainBuild(ctx context.Context, req *workflow.BuildSubChainRequest) (*workflow.SubChainDef, error) {
+	err := s.checkParamOptions(ctx, req.Project, req.NodeIDs, req.NodeParamOverrides, func() (string, error) {
+		return s.savedSubChainOverrides(ctx, req.Project, req.ChainID)
+	})
+	if err != nil {
+		return nil, err
+	}
 	if req.ChainID == "" {
 		return s.CreateSubChainBuild(ctx, req)
 	}

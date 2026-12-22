@@ -1327,6 +1327,7 @@ function openNodeModal(node) {
     }
     // 循环节点：返回值定义重新渲染后补上 result（类型跟循环数据类型一致）
     if (document.getElementById('node-type').value === NODE_LOOP_TYPE) applyNodeLoopItemsType();
+    refreshNodeParamOptions();
     // 缓存就绪后命名空间选项才完整，重新填充并回显选中值
     refreshNodeNamespaceOptions();
     document.getElementById('node-namespace').value = node ? node.namespace || '' : '';
@@ -2317,7 +2318,7 @@ function onArgSourceChange(sel) {
     '<option value="' + escAttr('{{arguments.' + p.key + '}}') + '">' + escHtml((p.label || p.key) + ' (' + p.key + ')') + '</option>'
   ).join('');
   const bind = liveBinds[key] || {};
-  wrap.innerHTML = argRenderArgInput(key, bind, { prevs: prevs, nodeParams: nodeParams, nodeRefOptions: nodeRefOptions });
+  wrap.innerHTML = argRenderArgInput(key, bind, { prevs: prevs, nodeParams: nodeParams, nodeRefOptions: nodeRefOptions, argDef: activityArgDef(actItem, key) });
   // 回填联动初值（引用前序/引用节点时）
   if (bind.ref) {
     const parsed = argParseRefPath(bind.ref);
@@ -2442,12 +2443,13 @@ function removeActivityItem(btn) {
 // 将二维 activities 编排同步进 Configuration.node_config.activities
 // 每个 stage 为数组，元素结构：{ act_namespace, act_name, id, arguments:[{key,value}] }
 function syncActivityConfig() {
-  if (document.getElementById('node-type').value !== 'custom/Activity') return;
+  if (document.getElementById('node-type').value !== 'custom/Activity') { refreshNodeParamOptions(); return; }
   // 把每个 activity 当前 DOM 中的参数绑定实时值同步回 data-args，
   // 作为后续整卡重渲染（来源切换/移除/缓存加载）的权威快照，避免多行之间互相覆盖
   document.querySelectorAll('#node-activity-stages .act-item').forEach(row => {
     try { row.setAttribute('data-args', JSON.stringify(collectActivityArgBinds(row))); } catch (e) {}
   });
+  refreshNodeParamOptions();
   let cfg;
   try {
     cfg = JSON.parse(document.getElementById('node-configuration').value || '{}');
@@ -3099,7 +3101,7 @@ function openActivityModal(act) {
   let args = act ? act.arguments : null;
   if (typeof args === 'string') { try { args = JSON.parse(args); } catch(e) { args = null; } }
   if (Array.isArray(args) && args.length > 0) {
-    args.forEach(p => addActParamRow(p.key, p.label, p.type, p.required, p.value !== undefined && p.value !== null ? p.value : p.default_value, p.description, p.policy));
+    args.forEach(p => addActParamRow(p.key, p.label, p.type, p.required, p.value !== undefined && p.value !== null ? p.value : p.default_value, p.description, p.policy, p.options));
   }
   // Responses 保持为 JSON 字符串
   let resp = act ? act.responses : null;
@@ -3548,6 +3550,8 @@ async function saveActivity() {
   if (!aName) { showToast('活动名称不能为空', 'error'); return; }
   // 参数定义：从逐条编辑区收集为 arguments 数组（后端按 []*param.BindConfig 解析）
   let argumentsVal = collectActParams();
+  const defaultErr = actParamDefaultError(argumentsVal);
+  if (defaultErr) { showToast(defaultErr, 'error'); return; }
   let responsesVal = null;
   const respRaw = document.getElementById('act-responses').value.trim();
   if (respRaw) {
@@ -5225,7 +5229,7 @@ function addParamRow(key, label, type, required, defaultValue, description, poli
     `<option value="${o.v}" ${(policy||'frontend+')===o.v?'selected':''}>${o.t}</option>`
   ).join('');
   row.innerHTML = `
-    <input class="param-key" placeholder="参数键" value="${esc(key||'')}">
+    <input class="param-key" placeholder="参数键" value="${esc(key||'')}" onchange="refreshNodeParamOptions()">
     <input class="param-label" placeholder="显示名" value="${esc(label||'')}">
     <select class="param-type">
       ${ARG_TYPE_OPTIONS.map(t => `<option value="${t}" ${t===type?'selected':''}>${t}</option>`).join('')}
@@ -6014,7 +6018,7 @@ function clearOutputRows() {
 // ============================================================
 let actParamSeq = 0;
 
-function addActParamRow(key, label, type, required, value, description, policy) {
+function addActParamRow(key, label, type, required, value, description, policy, options) {
   actParamSeq++;
   const container = document.getElementById('act-params-container');
   const emptyEl = document.getElementById('act-param-rows-empty');
@@ -6044,9 +6048,15 @@ function addActParamRow(key, label, type, required, value, description, policy) 
     <select class="param-policy">${policyHTML}</select>
     <input class="param-default" placeholder="默认值" value="${esc(value||'')}">
     <input class="param-desc" placeholder="描述" value="${esc(description||'')}">
+    <button class="btn btn-sm btn-outline param-options-btn" type="button" aria-expanded="false" onclick="toggleActParamOptions(this)" title="设置后，节点和编排里只能从这些值中选择">可选值</button>
     <button class="btn-remove-param" onclick="removeActParamRow('act-param-row-${actParamSeq}')" title="删除此参数">&times;</button>
+    <div class="param-options-panel" hidden>
+      <textarea class="param-options-text" rows="5" aria-label="可选值，每行一个" placeholder="每行一个可选值，可整段粘贴" oninput="onActParamOptionsInput(this)">${esc(normalizeParamOptions(options).join('\n'))}</textarea>
+      <div class="param-options-hint">每行一个，保存时自动去掉空行和重复项。设置后，节点和编排里这个参数的固定值只能从中选择；留空表示不限制。</div>
+    </div>
   `;
   container.appendChild(row);
+  onActParamOptionsInput(row.querySelector('.param-options-text'));
 }
 
 function removeActParamRow(rowId) {
@@ -6080,7 +6090,10 @@ function collectActParams() {
     } else if (type === 'json' && value) {
       try { value = JSON.parse(value); } catch (e) { /* 非法 JSON 保持原字符串 */ }
     }
-    params.push({ key, label, type, required, policy, value: value === '' ? '' : value, description });
+    const item = { key, label, type, required, policy, value: value === '' ? '' : value, description };
+    const options = actParamRowOptions(row);
+    if (options.length) item.options = options;
+    params.push(item);
   });
   return params;
 }
@@ -7979,7 +7992,7 @@ function seedOrchReturnDefaults(instanceId) {
   });
 }
 
-// 为新加入的节点实例预置参数默认值：每个参数默认来源=调用传入(内部 entry)
+// 为新加入的节点实例预置参数默认值：每个参数默认来源=调用传入(内部 entry)；设置了可选值的参数默认为固定配置，直接选择
 // 仅对"新增"节点生效，编辑已保存链时由 applyOrchParamOverrides 恢复既有配置，不覆盖
 function seedOrchParamDefaults(instanceId) {
   const inst = (window._orchNodeInstances || []).find(i => i.instanceId === instanceId);
@@ -7990,7 +8003,7 @@ function seedOrchParamDefaults(instanceId) {
   if (!params.length) return;
   const preset = {};
   params.forEach(p => {
-    preset[p.key] = { src: PARAM_SRC_ENTRY, value: '' };
+    preset[p.key] = { src: orchParamOptions(instanceId, p.key).length ? PARAM_SRC_FIXED : PARAM_SRC_ENTRY, value: '' };
   });
   // 不覆盖已存在（理论上新增节点不会存在），确保默认生效
   if (!_orchParamPreset[instanceId]) _orchParamPreset[instanceId] = preset;
@@ -8438,6 +8451,295 @@ function addOrchConnRow(fromId, toId, connType) {
   row.querySelector('[data-role="orch-type"]').addEventListener('input', onOrchChange);
   bindConnTypeCombo(row.querySelector('.conn-type-combo'));
   refreshOrchConnWarns();
+}
+
+// ============================================================
+// 参数可选值
+// 可选值只在 Activity 参数定义（arguments[].options）里维护；节点参数顺着「Activity 参数 → 引用节点」的绑定自动继承，
+// 编排页用后端算好的 param_options。设置了可选值的参数，固定值只能从下拉里选。
+// ============================================================
+
+// 清洗可选值：去首尾空格、空项、重复项
+function normalizeParamOptions(list) {
+  const out = [];
+  (Array.isArray(list) ? list : []).forEach(v => {
+    const s = v === null || v === undefined ? '' : String(v).trim();
+    if (s && !out.includes(s)) out.push(s);
+  });
+  return out;
+}
+
+// 可选值下拉。隐藏 input 带 cls，读值方式与原来的文本框一致；选中后触发它的 input 事件。
+// opt: { emptyText 未选时的提示, oninput 选中后执行的内联代码, style, label 无障碍名称 }
+function optSelectHtml(cls, options, value, opt) {
+  const o = opt || {};
+  const val = value === null || value === undefined ? '' : String(value).trim();
+  const emptyText = o.emptyText || '请选择';
+  return `<span class="opt-select${val && !options.includes(val) ? ' is-invalid' : ''}" data-options="${esc(JSON.stringify(options))}" data-empty="${esc(emptyText)}"${o.style ? ` style="${esc(o.style)}"` : ''}>` +
+    `<input type="hidden" class="${cls}" value="${esc(val)}"${o.oninput ? ` oninput="${esc(o.oninput)}"` : ''}>` +
+    `<button type="button" class="opt-select-btn${val ? '' : ' is-empty'}" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc((o.label ? o.label + '：' : '') + (val || emptyText))}" data-label="${esc(o.label || '')}" title="${esc(val || emptyText)}" onclick="toggleOptPop(this)">` +
+      `<span class="opt-select-text">${esc(val || emptyText)}</span><span class="opt-select-arrow" aria-hidden="true">▾</span></button>` +
+    `<span class="opt-select-warn">⚠️ 不在可选值中</span></span>`;
+}
+
+function optSelectOptions(box) {
+  try { return JSON.parse(box.getAttribute('data-options') || '[]'); } catch (e) { return []; }
+}
+
+let _optPop = null;      // 共享的下拉层（挂在 body 上，fixed 定位，避免被滚动容器裁剪）
+let _optPopBox = null;   // 当前下拉对应的 .opt-select
+let _optPopActive = -1;  // 键盘高亮项
+
+function ensureOptPop() {
+  if (_optPop) return _optPop;
+  const pop = document.createElement('div');
+  pop.className = 'opt-pop';
+  pop.style.display = 'none';
+  pop.innerHTML = '<input type="text" class="opt-pop-search" placeholder="搜索" role="combobox" aria-label="搜索可选值" aria-expanded="true" aria-controls="opt-pop-list" autocomplete="off">' +
+    '<div class="opt-pop-list" id="opt-pop-list" role="listbox"></div>';
+  const search = pop.querySelector('.opt-pop-search');
+  search.addEventListener('input', () => { _optPopActive = -1; renderOptPopList(); });
+  search.addEventListener('keydown', onOptPopKeydown);
+  pop.addEventListener('click', e => {
+    const item = e.target.closest('.opt-pop-item');
+    if (item) pickOptPopItem(item);
+  });
+  document.addEventListener('mousedown', e => {
+    if (_optPopBox && !pop.contains(e.target) && !_optPopBox.contains(e.target)) hideOptPop();
+  });
+  const follow = e => { if (_optPopBox && !(e && e.target instanceof Node && pop.contains(e.target))) positionOptPop(); };
+  window.addEventListener('scroll', follow, true);
+  window.addEventListener('resize', follow);
+  document.body.appendChild(pop);
+  _optPop = pop;
+  return pop;
+}
+
+function toggleOptPop(btn) {
+  const box = btn.closest('.opt-select');
+  if (_optPopBox === box) { hideOptPop(true); return; }
+  hideOptPop();
+  const pop = ensureOptPop();
+  _optPopBox = box;
+  _optPopActive = -1;
+  btn.setAttribute('aria-expanded', 'true');
+  const search = pop.querySelector('.opt-pop-search');
+  search.value = '';
+  pop.style.display = '';
+  renderOptPopList();
+  positionOptPop();
+  const cur = pop.querySelector('.opt-pop-item.is-current');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+  search.focus({ preventScroll: true });
+}
+
+function hideOptPop(refocus) {
+  if (!_optPopBox) return;
+  const btn = _optPopBox.querySelector('.opt-select-btn');
+  _optPopBox = null;
+  _optPop.style.display = 'none';
+  if (btn) {
+    btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus({ preventScroll: true });
+  }
+}
+
+// 下方放不下时改为向上展开，左右不超出窗口
+function positionOptPop() {
+  if (!_optPopBox || !_optPopBox.isConnected) { hideOptPop(); return; }
+  const r = _optPopBox.querySelector('.opt-select-btn').getBoundingClientRect();
+  _optPop.style.minWidth = Math.round(Math.max(r.width, 220)) + 'px';
+  const h = _optPop.offsetHeight, w = _optPop.offsetWidth;
+  const up = r.bottom + 4 + h > window.innerHeight && r.top - 4 - h >= 0;
+  _optPop.style.top = Math.round(up ? r.top - 4 - h : r.bottom + 4) + 'px';
+  _optPop.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8))) + 'px';
+}
+
+function renderOptPopList() {
+  const list = _optPop.querySelector('.opt-pop-list');
+  const q = _optPop.querySelector('.opt-pop-search').value.trim().toLowerCase();
+  const cur = _optPopBox.querySelector('input[type="hidden"]').value;
+  const items = optSelectOptions(_optPopBox).filter(v => !q || v.toLowerCase().includes(q));
+  // 已选过值时才给「清空选择」
+  const clear = cur && !q ? '<div class="opt-pop-item opt-pop-clear" role="option" aria-selected="false" data-value="">清空选择</div>' : '';
+  list.innerHTML = clear + (items.map(v =>
+    `<div class="opt-pop-item${v === cur ? ' is-current' : ''}" role="option" aria-selected="${v === cur}" data-value="${esc(v)}">${esc(v)}</div>`).join('') ||
+    '<div class="opt-pop-none">没有匹配的可选值。需要新值时，请到 Activity 的参数里添加</div>');
+  markOptPopActive();
+}
+
+function markOptPopActive() {
+  const search = _optPop.querySelector('.opt-pop-search');
+  search.removeAttribute('aria-activedescendant');
+  _optPop.querySelectorAll('.opt-pop-item').forEach((el, i) => {
+    el.id = 'opt-pop-item-' + i;
+    el.classList.toggle('is-active', i === _optPopActive);
+    if (i === _optPopActive) {
+      search.setAttribute('aria-activedescendant', el.id);
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  });
+}
+
+function onOptPopKeydown(e) {
+  if (e.isComposing) return; // 中文输入法选词时的回车不当作选中
+  const items = _optPop.querySelectorAll('.opt-pop-item');
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!items.length) return;
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    _optPopActive = _optPopActive < 0 ? (step > 0 ? 0 : items.length - 1) : (_optPopActive + step + items.length) % items.length;
+    markOptPopActive();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    // 没用方向键高亮时，只剩一项匹配就直接选中
+    const real = Array.from(items).filter(el => !el.classList.contains('opt-pop-clear'));
+    const target = items[_optPopActive] || (real.length === 1 ? real[0] : null);
+    if (target) pickOptPopItem(target);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    hideOptPop(true);
+  } else if (e.key === 'Tab') {
+    hideOptPop(true);
+  }
+}
+
+function pickOptPopItem(item) {
+  const box = _optPopBox;
+  if (!box) return;
+  hideOptPop(true);
+  setOptSelectValue(box, item.getAttribute('data-value') || '');
+  box.querySelector('input[type="hidden"]').dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function setOptSelectValue(box, value) {
+  const btn = box.querySelector('.opt-select-btn');
+  const text = value || box.getAttribute('data-empty') || '';
+  const label = btn.getAttribute('data-label');
+  box.querySelector('input[type="hidden"]').value = value;
+  btn.querySelector('.opt-select-text').textContent = text;
+  btn.title = text;
+  btn.setAttribute('aria-label', (label ? label + '：' : '') + text);
+  btn.classList.toggle('is-empty', !value);
+  box.classList.toggle('is-invalid', !!value && !optSelectOptions(box).includes(value));
+}
+
+// 参数行的「默认值」：有可选值时用下拉，没有时用文本框；选项没变化则不动，避免打断输入
+function setParamDefaultControl(row, options) {
+  const box = row.querySelector('.opt-select');
+  const cur = row.querySelector('.param-default');
+  if (!cur) return;
+  if (box ? JSON.stringify(options) === box.getAttribute('data-options') : !options.length) return;
+  (box || cur).outerHTML = options.length
+    ? optSelectHtml('param-default', options, cur.value, { emptyText: '默认值', label: '默认值' })
+    : `<input class="param-default" placeholder="默认值" value="${esc(cur.value)}">`;
+}
+
+// ---- Activity 编辑页：维护可选值 ----
+function actParamRowOptions(row) {
+  const ta = row.querySelector('.param-options-text');
+  return normalizeParamOptions(ta ? ta.value.split('\n') : []);
+}
+
+function toggleActParamOptions(btn) {
+  const panel = btn.closest('.param-row').querySelector('.param-options-panel');
+  panel.hidden = !panel.hidden;
+  btn.setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) {
+    panel.querySelector('textarea').focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// 可选值改动后：更新按钮上的数量，并把默认值切成下拉 / 文本框
+function onActParamOptionsInput(ta) {
+  const row = ta.closest('.param-row');
+  const options = actParamRowOptions(row);
+  row.querySelector('.param-options-btn').textContent = options.length ? '可选值 (' + options.length + ')' : '可选值';
+  setParamDefaultControl(row, options);
+}
+
+// 默认值不在可选值里的参数，返回提示文案；都合规返回空串
+function actParamDefaultError(params) {
+  const bad = params.find(p => p.options && p.value !== '' && !p.options.includes(String(p.value)));
+  return bad ? '参数 ' + bad.key + ' 的默认值「' + bad.value + '」不在可选值中，请重新选择或清空默认值' : '';
+}
+
+// ---- Node 编辑页：继承可选值 ----
+// 取某个 Activity 参数的定义（可选值 + 类型）
+function activityArgDef(actItem, key) {
+  const ns = actItem.getAttribute('data-ns') || '';
+  const name = actItem.getAttribute('data-name') || '';
+  const act = (window._activityCache || []).find(a => a.act_namespace === ns && a.act_name === name);
+  let params = act ? act.arguments : null;
+  if (typeof params === 'string') { try { params = JSON.parse(params || '[]'); } catch (e) { params = []; } }
+  const def = (Array.isArray(params) ? params : []).find(p => p && p.key === key) || {};
+  return { activityId: act ? act.activity_id : '', type: def.type || def.value_type || '', options: normalizeParamOptions(def.options) };
+}
+
+// 当前表单里各节点参数继承到的可选值：{ 参数 key: { options, from: [activity_id] } }
+// 规则与后端 NodeDef.ResolveParamOptions 一致：多处引用取交集，交集为空则不限制
+function nodeFormParamOptions() {
+  const out = {};
+  if (document.getElementById('node-type').value !== 'custom/Activity') return out;
+  document.querySelectorAll('#node-activity-stages .act-item').forEach(row => {
+    let binds = {};
+    try { binds = JSON.parse(row.getAttribute('data-args') || '{}') || {}; } catch (e) { binds = {}; }
+    Object.keys(binds).forEach(key => {
+      const b = binds[key] || {};
+      const m = /^\{\{\s*(?:arguments\.)?([^{}.\s]+)\s*\}\}$/.exec(String(b.ref || b.value || '').trim());
+      if (!m) return;
+      const def = activityArgDef(row, key);
+      if (!def.options.length) return;
+      const cur = out[m[1]];
+      if (!cur) out[m[1]] = { options: def.options, from: [def.activityId] };
+      else {
+        cur.options = cur.options.filter(v => def.options.includes(v));
+        if (!cur.from.includes(def.activityId)) cur.from.push(def.activityId);
+      }
+    });
+  });
+  Object.keys(out).forEach(k => { if (!out[k].options.length) delete out[k]; });
+  return out;
+}
+
+// 按当前绑定刷新各节点参数的默认值控件和「可选值来自」说明
+function refreshNodeParamOptions() {
+  const inherited = nodeFormParamOptions();
+  document.querySelectorAll('#node-params-container .param-row').forEach(row => {
+    const info = inherited[row.querySelector('.param-key').value.trim()];
+    setParamDefaultControl(row, info ? info.options : []);
+    let note = row.querySelector('.param-options-note');
+    if (!info) { if (note) note.remove(); return; }
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'param-options-note';
+      row.appendChild(note);
+    }
+    note.textContent = '可选值（' + info.options.length + ' 个）来自 ' + info.from.join('、') + '，编排时直接选择；要增减请编辑该 Activity';
+  });
+}
+
+// Activity 参数绑定里选了可选值：类型回到参数定义的类型
+function onArgOptionPicked(input) {
+  const typeSel = input.closest('.arg-input-wrap').querySelector('.arg-type');
+  if (typeSel) typeSel.value = typeSel.getAttribute('data-def-type') || typeSel.value;
+  syncActivityConfig();
+}
+
+// ---- 编排页：固定配置改为选择 ----
+function orchParamOptions(instanceId, key) {
+  const inst = (window._orchNodeInstances || []).find(i => i.instanceId === instanceId);
+  const def = inst ? (_orchNodes || []).find(n => n.node_id === inst.nodeId) : null;
+  return normalizeParamOptions(def && def.param_options ? def.param_options[key] : null);
+}
+
+function onOrchOptionPicked(input) {
+  const field = input.closest('.override-field');
+  const typeSel = field.querySelector('.param-type');
+  if (typeSel) typeSel.value = orchParamDefType(field.getAttribute('data-node'), field.getAttribute('data-key'));
+  storeParamPreset();
 }
 
 // ============ Connections 连接类型下拉（替代原生 datalist）============
@@ -9483,7 +9785,7 @@ function onParamSrcChange(sel) {
   const typeSel = field.querySelector('.param-type');
   if (typeSel) {
     if (src === PARAM_SRC_VALUE) {
-      typeSel.disabled = false;
+      typeSel.disabled = orchParamOptions(nodeId, key).length > 0; // 有可选值时类型跟随参数定义
     } else {
       typeSel.disabled = true;
       typeSel.value = orchParamDefType(nodeId, key);
@@ -9772,6 +10074,16 @@ function renderFixedInput(slot, value, placeholder) {
   // 固定配置输入框独占整行，与来源选择框换行展示
   slot.style.flex = '1 1 100%';
   slot.style.flexWrap = 'wrap';
+  const field = slot.closest('.override-field');
+  const key = field ? field.getAttribute('data-key') : '';
+  const options = field ? orchParamOptions(field.getAttribute('data-node'), key) : [];
+  if (options.length) {
+    // 设置了可选值：只能选择，类型跟随参数定义，不可手动修改
+    slot.innerHTML = optSelectHtml('param-value-input', options, value, { oninput: 'onOrchOptionPicked(this)', label: key, style: 'flex:1;min-width:200px' });
+    const typeSel = field.querySelector('.param-type');
+    if (typeSel) typeSel.disabled = true;
+    return;
+  }
   slot.innerHTML = `<input class="param-value-input" style="flex:1;min-width:200px" placeholder="${esc(placeholder || '')}" value="${esc(value || '')}" oninput="storeParamPreset()">`;
 }
 
@@ -12325,6 +12637,12 @@ function argRenderArgInput(key, bind, argCtx) {
       ARG_TYPE_OPTIONS.map(t =>
         '<option value="' + t + '"' + (t === typ ? ' selected' : '') + '>' + t + '</option>'
       ).join('') + '</select>';
+    const argDef = argCtx.argDef || {};
+    if ((argDef.options || []).length) {
+      // 该参数设置了可选值：固定配置只能选择，类型跟随参数定义（选中后还原），不可手动修改
+      return optSelectHtml('arg-val', argDef.options, valVal, { emptyText: defVal ? '不选则用活动默认值' : '请选择', oninput: 'onArgOptionPicked(this)', label: key, style: 'flex:1' }) +
+        typeSel.replace('<select ', '<select disabled data-def-type="' + escAttr(argDefaultBindType(argDef.type)) + '" ');
+    }
     return '<input class="arg-val" value="' + escAttr(valVal) + '" placeholder="' + escAttr(ph) + '" oninput="syncActivityConfig()" style="flex:1;min-width:0;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:.78rem">' + typeSel;
   } else if (src === 'ref_node') {
     const parsed = argParseRefPath(bind.ref);
@@ -12370,7 +12688,7 @@ function argRenderArgBindRow(row, key, bind, argCtx) {
   return '<div class="arg-bind-row" data-arg-key="' + escAttr(key) + '" style="display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px dotted #eef0f3;min-width:0">' +
       '<span style="font-family:monospace;font-weight:600;font-size:.78rem;flex:0 0 130px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escAttr(key) + '">' + escHtml(key) + '</span>' +
       '<select class="arg-src" onchange="onArgSourceChange(this)" style="flex:0 0 auto;width:auto;max-width:140px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:.78rem">' + srcOptions + '</select>' +
-      '<span class="arg-input-wrap" style="display:flex;flex:1;gap:6px;min-width:0;overflow:hidden">' + argRenderArgInput(key, bind, argCtx) + '</span>' +
+      '<span class="arg-input-wrap" style="display:flex;flex:1;gap:6px;min-width:0;overflow:hidden">' + argRenderArgInput(key, bind, Object.assign({ argDef: activityArgDef(row, key) }, argCtx)) + '</span>' +
     '</div>';
 }
 // 切换前序 activity 或取值类型时，重建第三级字段下拉内容（全局函数，供 onRefChange 跨作用域调用）
