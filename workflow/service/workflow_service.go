@@ -78,6 +78,8 @@ type WorkflowService struct {
 	// invalidateBus 根链版本变更的跨副本广播（Redis pub/sub）。
 	// 多副本部署时用于通知其他副本失效本地缓存，使其立即切到新版本。
 	invalidateBus *invalidatePubSub
+	// bgFlows 后台执行的流程（no_wait 调用）：限制并发数，停机时等待执行完
+	bgFlows *backgroundFlows
 }
 
 // cacheKeyOf 计算根链的进程内缓存 key（与 InvokeRootChain 中保持一致）。
@@ -177,6 +179,7 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		invokeRootChainMapCache: cmap.New[*invokeCacheEntry](),
 		invokeCacheGen:          make(map[string]uint64),
 		chainPoolVersions:       cmap.New[*chainPoolEntry](),
+		bgFlows:                 newBackgroundFlows(maxBackgroundFlows),
 	}
 
 	// 注入环境配置仓储，使所有告警（Node 执行失败 / 活动返回 nil 等）均按
@@ -1947,6 +1950,16 @@ const invokeCacheTTL = time.Minute
 func (s *WorkflowService) InvokeRootChain(ctx context.Context, project, chainKey, envName, traceId string, payload map[string]any, isAsync bool) (any, error) {
 	// 发布版本执行一律不使用节点 Mock（Mock 只在根链草稿调试执行时生效）
 	ctx = nodemock.WithoutConfigs(ctx)
+	ruleChain, actConfig, err := s.resolvePublishedRootChain(ctx, project, chainKey)
+	if err != nil {
+		return nil, err
+	}
+	actConfig.IsAsync = isAsync
+	return s.ExecuteRootChainByID(ctx, ruleChain, payload, project, envName, traceId, actConfig)
+}
+
+// resolvePublishedRootChain 通过 project + chain_key 取「发布在线」的根链 DSL 和执行配置（引擎池 key、发布版本标识）。
+func (s *WorkflowService) resolvePublishedRootChain(ctx context.Context, project, chainKey string) (*types.RuleChain, *rulegox.ActivityFlowConfig, error) {
 	cacheKey := id.GetUUID(project + "-" + chainKey)
 
 	// 1. 先查缓存
@@ -1969,17 +1982,17 @@ func (s *WorkflowService) InvokeRootChain(ctx context.Context, project, chainKey
 		// 2.1 通过 project + chain_key 查根链（得到 chain_id）
 		rootDef, err := s.rootChainRepo.GetByKey(ctx, project, chainKey)
 		if err != nil {
-			return nil, fmt.Errorf("get root chain by key failed: %w", err)
+			return nil, nil, fmt.Errorf("get root chain by key failed: %w", err)
 		}
 		// 2.2 查询发布在线版本（is_current）
 		release, err := s.releaseRepo.GetCurrent(ctx, project, rootDef.ChainID)
 		if err != nil {
-			return nil, fmt.Errorf("get current release failed: %w", err)
+			return nil, nil, fmt.Errorf("get current release failed: %w", err)
 		}
 		// 2.3 解析 DSL
 		rc := &types.RuleChain{}
 		if err := json.Unmarshal([]byte(release.DSLJSON), rc); err != nil {
-			return nil, fmt.Errorf("parse root chain dsl failed: %w", err)
+			return nil, nil, fmt.Errorf("parse root chain dsl failed: %w", err)
 		}
 		// 注意：不可将 rc.RuleChain.ID 覆写为 cacheKey（UUID），否则该 UUID 会经
 		// metaData.RootChainID 流入节点日志 root_chain_id 字段，污染数据。
@@ -2010,12 +2023,11 @@ func (s *WorkflowService) InvokeRootChain(ctx context.Context, project, chainKey
 	// 再按策略巡检一次：有流量时即可快速回收超量版本（尤其纯数量策略需立即生效）。
 	s.trackPoolVersion(cacheKey, releaseVersion, poolKey, releasePublishedAt)
 	s.sweepChainPool(cacheKey)
-	return s.ExecuteRootChainByID(ctx, ruleChain, payload, project, envName, traceId, &rulegox.ActivityFlowConfig{
-		IsAsync:            isAsync,
+	return ruleChain, &rulegox.ActivityFlowConfig{
 		UseCache:           true,
 		PoolKey:            poolKey,
 		RootChainReleaseID: releaseID,
-	})
+	}, nil
 }
 
 // ExecutePublishedRootChain 加载并执行生产环境当前发布版本。
