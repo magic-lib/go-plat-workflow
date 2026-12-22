@@ -1360,7 +1360,7 @@ function nodeKindMeta(kind) {
   return Object.assign({ kind: k }, NODE_KIND_META[k]);
 }
 
-// 子链大类与节点共用名称和样式，只有查询获取 / 策略执行两种；为空按「查询获取」处理
+// 子链大类由后端按有无返回值定义判断：有=查询获取，没有=策略执行；名称和样式与节点共用
 function subChainKind(s) {
   return s && s.kind === 'action' ? 'action' : 'condition';
 }
@@ -6374,7 +6374,6 @@ function openSubChainModal(chain) {
   document.getElementById('sub-chain-id').value = chain ? chain.chain_id : '';
   document.getElementById('sub-chain-id').readOnly = !!chain;
   document.getElementById('sub-name').value = chain ? chain.name || '' : '';
-  document.getElementById('sub-kind').value = subChainKind(chain);
   document.getElementById('sub-status').value = chain ? String(chain.status) : '1';
   document.getElementById('sub-description').value = chain ? chain.description || '' : '';
   document.getElementById('sub-dsl-json').value = chain ? prettyJson(chain.dsl_json) : '{\n  "ruleChain": {\n    "id": "sub1",\n    "name": "sub chain"\n  },\n  "metadata": {\n    "nodes": [],\n    "connections": []\n  }\n}';
@@ -6390,7 +6389,6 @@ async function saveSubChain() {
   const body = {
     chain_id: document.getElementById('sub-chain-id').value.trim(),
     name: document.getElementById('sub-name').value.trim(),
-    kind: document.getElementById('sub-kind').value,
     status: parseInt(document.getElementById('sub-status').value),
     description: document.getElementById('sub-description').value.trim(),
     dsl_json: document.getElementById('sub-dsl-json').value,
@@ -11713,7 +11711,6 @@ function orchSubChainByIndex(i) {
   document.getElementById('orch-chain-key').value = c.chain_key || '';
   document.getElementById('orch-chain-name').value = c.name || '';
   document.getElementById('orch-chain-desc').value = c.description || '';
-  document.getElementById('orch-sub-kind').value = subChainKind(c);
 
   // 从 dsl_json 中恢复 Debug Mode
   let debugMode = false;
@@ -11859,7 +11856,6 @@ async function generateOrchRootChain() {
     chain_key: document.getElementById('orch-chain-key').value.trim(),
     chain_name: document.getElementById('orch-chain-name').value.trim(),
     description: document.getElementById('orch-chain-desc').value.trim(),
-    kind: isSub ? document.getElementById('orch-sub-kind').value : undefined,
     node_ids: nodeIds,
     sub_chain_ids: subIds,
     connections: conns,

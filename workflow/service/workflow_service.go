@@ -749,12 +749,6 @@ func (s *WorkflowService) DeleteNode(ctx context.Context, project, nodeID string
 
 // RegisterSubChain 注册子链到数据库。
 func (s *WorkflowService) RegisterSubChain(ctx context.Context, def *workflow.SubChainDef) error {
-	if err := checkSubChainKind(def.Kind); err != nil {
-		return err
-	}
-	if def.Kind == "" {
-		def.Kind = models.NodeKindCondition
-	}
 	// 强制将 DSL 中的 ruleChain.id 还原为子链 ID，name 同步为子链名称，
 	// 防止用户手动修改 DSL 导致 id 与子链不一致（id 始终固定为 ChainID）。
 	// ChainID 为空时先用临时编号写进 DSL，入库时由仓储层替换为按自增主键生成的正式编号
@@ -773,11 +767,6 @@ func (s *WorkflowService) GenerateSubChainID(ctx context.Context) (string, error
 
 // BatchRegisterSubChains 批量注册子链（upsert：project+chain_id 冲突则更新，否则插入）。
 func (s *WorkflowService) BatchRegisterSubChains(ctx context.Context, defs []*workflow.SubChainDef) error {
-	for _, def := range defs {
-		if err := checkSubChainKind(def.Kind); err != nil {
-			return fmt.Errorf("sub chain %s: %w", def.ChainID, err)
-		}
-	}
 	return s.subChainRepo.BatchUpsert(ctx, defs)
 }
 
@@ -820,9 +809,6 @@ func (s *WorkflowService) ListSubChains(ctx context.Context, project string, onl
 
 // UpdateSubChain 更新子链配置。被未停用的根链引用时不允许停用。
 func (s *WorkflowService) UpdateSubChain(ctx context.Context, def *workflow.SubChainDef) error {
-	if err := checkSubChainKind(def.Kind); err != nil {
-		return err
-	}
 	if def.Status != models.NodeStatusEnabled {
 		if err := s.checkSubChainNotReferenced(ctx, def.Project, def.ChainID); err != nil {
 			return err
@@ -870,12 +856,6 @@ func (s *WorkflowService) DeleteSubChain(ctx context.Context, project, chainID s
 
 // CreateSubChainBuild 编排方式创建子链：ChainID 为空时自动生成（如 F000012）。
 func (s *WorkflowService) CreateSubChainBuild(ctx context.Context, req *workflow.BuildSubChainRequest) (*workflow.SubChainDef, error) {
-	if err := checkSubChainKind(req.Kind); err != nil {
-		return nil, err
-	}
-	if req.Kind == "" {
-		req.Kind = models.NodeKindCondition
-	}
 	if req.ChainID == "" {
 		// 组装 DSL 需要 ruleChain.id，先用临时编号，入库时由仓储层替换为按自增主键生成的正式编号
 		req.ChainID = workflow.NewTempBizID()
@@ -892,9 +872,6 @@ func (s *WorkflowService) CreateSubChainBuild(ctx context.Context, req *workflow
 func (s *WorkflowService) UpdateSubChainBuild(ctx context.Context, req *workflow.BuildSubChainRequest) (*workflow.SubChainDef, error) {
 	if req.ChainID == "" {
 		return nil, fmt.Errorf("chain_id is required")
-	}
-	if err := checkSubChainKind(req.Kind); err != nil {
-		return nil, err
 	}
 	def, err := s.dslBuilder.AssembleSubChain(ctx, req)
 	if err != nil {

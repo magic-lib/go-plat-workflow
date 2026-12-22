@@ -58,8 +58,6 @@ var (
 	ErrSubChainReferencedByRootChain = fmt.Errorf("workflow: sub chain referenced by enabled root chain, cannot delete or disable")
 	// ErrSubChainPublishedNeedConfirm 子链被根链的当前发布版本引用（直接或经嵌套子链），修改后需重新保存并发布根链才生效，需调用方确认后再保存
 	ErrSubChainPublishedNeedConfirm = fmt.Errorf("workflow: sub chain referenced by published root chain, confirm required")
-	// ErrSubChainKindInvalid 子链大类取值不合法
-	ErrSubChainKindInvalid = fmt.Errorf("workflow: invalid sub chain kind")
 	// ErrActivityPublishedInRootChain activity 已被发布到根链（生产快照引用），禁止编辑/删除
 	ErrActivityPublishedInRootChain = fmt.Errorf("workflow: activity already published in root chain, cannot edit or delete")
 )
@@ -325,8 +323,8 @@ type SubChainDef struct {
 	Name string `json:"name"`
 	// Description 子链描述
 	Description string `json:"description,omitempty"`
-	// Kind 子链大类，取值与节点相同：condition（查询获取类，默认）/ action（策略执行类）；仅用于展示与流程图配色，不写入 DSL。
-	// 更新时留空表示沿用原值。
+	// Kind 子链大类，按有无返回值定义自动判断：有=condition（查询获取），没有=action（策略执行）。
+	// 只读：从库里读出时由 DSLJSON 算出，不入库，传入的值会被忽略；仅用于展示与流程图配色。
 	Kind string `json:"kind,omitempty"`
 	// DSLJSON 完整的 rulego SubChainRuleChain DSL JSON
 	DSLJSON string `json:"dsl_json"`
@@ -816,8 +814,6 @@ type BuildSubChainRequest struct {
 	ChainName string `json:"chain_name"`
 	// Description 子链描述
 	Description string `json:"description,omitempty"`
-	// Kind 子链大类：condition / action，留空时新增取 condition、更新沿用原值
-	Kind string `json:"kind,omitempty"`
 	// NodeIDs 需要包含的节点 ID 列表
 	NodeIDs []string `json:"node_ids"`
 	// SubChainIDs 需要嵌套引用的子链 ID 列表（可选）

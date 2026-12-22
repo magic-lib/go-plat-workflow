@@ -1,6 +1,8 @@
 package models
 
 import (
+	"encoding/json"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -15,7 +17,6 @@ type SubChainModel struct {
 	ChainID               string         `gorm:"column:chain_id;type:varchar(128);uniqueIndex:uk_project_chain_id,priority:2;not null" json:"chain_id"`
 	Name                  string         `gorm:"type:varchar(255);not null" json:"name"`
 	Description           string         `gorm:"type:varchar(512)" json:"description"`
-	Kind                  string         `gorm:"column:kind;type:varchar(32);default:condition" json:"kind"` // 子链大类，取值见 NodeKindCondition / NodeKindAction
 	DSLJSON               string         `gorm:"type:json;not null" json:"dsl_json"`
 	Status                int8           `gorm:"default:1;index" json:"status"`
 	NodeIDs               string         `gorm:"column:node_ids;type:text" json:"node_ids"`
@@ -35,6 +36,29 @@ func (SubChainModel) TableName() string {
 	return "wf_sub_chains"
 }
 
+// subChainKind 按子链有无返回值定义（DSL 的 ruleChain.additionalInfo.root_responses）判断大类：
+// 有返回值为查询获取，没有（含 DSL 解析失败）为策略执行。
+func subChainKind(dslJSON string) string {
+	var dsl struct {
+		RuleChain struct {
+			AdditionalInfo struct {
+				RootResponses []struct {
+					Key string `json:"key"`
+				} `json:"root_responses"`
+			} `json:"additionalInfo"`
+		} `json:"ruleChain"`
+	}
+	if err := json.Unmarshal([]byte(dslJSON), &dsl); err != nil {
+		return NodeKindAction
+	}
+	for _, r := range dsl.RuleChain.AdditionalInfo.RootResponses {
+		if strings.TrimSpace(r.Key) != "" {
+			return NodeKindCondition
+		}
+	}
+	return NodeKindAction
+}
+
 // ToDef 将数据库模型转换为 SubChainDef。
 func (m *SubChainModel) ToDef() *workflow.SubChainDef {
 	return &workflow.SubChainDef{
@@ -42,7 +66,7 @@ func (m *SubChainModel) ToDef() *workflow.SubChainDef {
 		ChainID:               m.ChainID,
 		Name:                  m.Name,
 		Description:           m.Description,
-		Kind:                  m.Kind,
+		Kind:                  subChainKind(m.DSLJSON),
 		DSLJSON:               m.DSLJSON,
 		Status:                m.Status,
 		SubChainIDs:           m.SubChainIDs,
@@ -61,10 +85,6 @@ func (m *SubChainModel) FromDef(def *workflow.SubChainDef) {
 	m.ChainID = def.ChainID
 	m.Name = def.Name
 	m.Description = def.Description
-	m.Kind = def.Kind
-	if m.Kind == "" {
-		m.Kind = NodeKindCondition
-	}
 	m.DSLJSON = def.DSLJSON
 	m.Status = def.Status
 	m.NodeIDs = def.NodeIDs

@@ -957,7 +957,7 @@ func (ws *WebServer) handleCreateSubChain(w http.ResponseWriter, r *http.Request
 		def.Status = 1
 	}
 	if err := ws.svc.RegisterSubChain(r.Context(), &def); err != nil {
-		writeSubChainSaveError(w, err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	log.Info().Str("project", project).Str("chain_id", def.ChainID).Msg("sub chain created via web")
@@ -1295,7 +1295,6 @@ type buildSubChainRequest struct {
 	ChainID               string                            `json:"chain_id"`
 	ChainName             string                            `json:"chain_name"`
 	Description           string                            `json:"description"`
-	Kind                  string                            `json:"kind"`
 	NodeIDs               []string                          `json:"node_ids"`
 	SubChainIDs           []string                          `json:"sub_chain_ids"`
 	Connections           []workflow.ConnectionDef          `json:"connections"`
@@ -1314,7 +1313,6 @@ func (r *buildSubChainRequest) toBuildRequest(project string) *workflow.BuildSub
 		ChainID:               r.ChainID,
 		ChainName:             r.ChainName,
 		Description:           r.Description,
-		Kind:                  r.Kind,
 		NodeIDs:               r.NodeIDs,
 		SubChainIDs:           r.SubChainIDs,
 		Connections:           r.Connections,
@@ -1360,10 +1358,6 @@ func (ws *WebServer) handleBuildSubChain(w http.ResponseWriter, r *http.Request)
 
 // writeSubChainSaveError 子链保存失败：被已发布根链引用且未确认时返回 409 + code，前端据此弹确认框后带 confirm_published 重试。
 func writeSubChainSaveError(w http.ResponseWriter, err error) {
-	if errors.Is(err, workflow.ErrSubChainKindInvalid) {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	if errors.Is(err, workflow.ErrSubChainPublishedNeedConfirm) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "sub_chain_published"})
 		return
