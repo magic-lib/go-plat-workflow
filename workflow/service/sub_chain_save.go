@@ -11,6 +11,7 @@ import (
 	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/magic-lib/go-plat-workflow/workflow/builder"
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
+	"github.com/magic-lib/go-plat-workflow/workflow/models"
 	"github.com/rulego/rulego/api/types"
 )
 
@@ -18,6 +19,9 @@ import (
 // 更新时若子链被已发布根链引用且编排内容有变化，需 req.ConfirmPublished=true 才保存，
 // 否则返回 ErrSubChainPublishedNeedConfirm（错误信息里列出需要重新保存并发布的根链）。
 func (s *WorkflowService) SaveSubChainBuild(ctx context.Context, req *workflow.BuildSubChainRequest) (*workflow.SubChainDef, error) {
+	if err := checkSubChainKind(req.Kind); err != nil {
+		return nil, err
+	}
 	if req.ChainID == "" {
 		return s.CreateSubChainBuild(ctx, req)
 	}
@@ -34,6 +38,9 @@ func (s *WorkflowService) SaveSubChainBuild(ctx context.Context, req *workflow.B
 	}
 	// 编排保存不改启停状态，沿用原状态
 	def.Status = existing.Status
+	if def.Kind == "" {
+		def.Kind = existing.Kind
+	}
 	if subChainDSLChanged(existing.DSLJSON, def.DSLJSON) {
 		if err := s.checkSubChainPublishedChange(ctx, req.Project, req.ChainID, req.ConfirmPublished); err != nil {
 			return nil, err
@@ -64,7 +71,16 @@ func (s *WorkflowService) UpdateSubChainWithConfirm(ctx context.Context, def *wo
 	return s.UpdateSubChain(ctx, def)
 }
 
-// mergeSubChainOrchFields 子链管理弹框只提交 name/description/status/dsl_json，
+// checkSubChainKind 校验子链大类：取值与节点的查询获取 / 策略执行相同，留空由新增取默认、更新沿用原值。
+func checkSubChainKind(kind string) error {
+	switch kind {
+	case "", models.NodeKindCondition, models.NodeKindAction:
+		return nil
+	}
+	return fmt.Errorf("%w: %q，只支持 %s / %s", workflow.ErrSubChainKindInvalid, kind, models.NodeKindCondition, models.NodeKindAction)
+}
+
+// mergeSubChainOrchFields 子链管理弹框只提交 name/description/kind/status/dsl_json，
 // 请求里没带的编排字段（节点、子链、连线、各类覆盖）沿用库里原值，避免整行更新时被清空：
 // 清空后编排页无法恢复，sub_chain_ids 丢失还会让删除/停用、已发布引用检查漏判嵌套引用。
 // 手动改了 DSL 时，sub_chain_ids 按 DSL 里的 flow 节点重新计算，保证引用检查以实际执行内容为准。
@@ -77,6 +93,7 @@ func mergeSubChainOrchFields(def, existing *workflow.SubChainDef) {
 			*dst = old
 		}
 	}
+	keep(&def.Kind, existing.Kind)
 	keep(&def.NodeIDs, existing.NodeIDs)
 	keep(&def.ConnectionsData, existing.ConnectionsData)
 	keep(&def.NodeParamOverrides, existing.NodeParamOverrides)

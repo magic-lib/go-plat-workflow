@@ -358,7 +358,7 @@
     </div>
     <div class="table-wrap">
       <table id="sub-table">
-        <thead><tr><th>Chain ID</th><th>名称</th><th>描述</th><th>状态</th><th>Root 引用</th><th>必需参数</th><th>操作</th></tr></thead>
+        <thead><tr><th>Chain ID</th><th>名称</th><th>大类</th><th>描述</th><th>状态</th><th>Root 引用</th><th>必需参数</th><th>操作</th></tr></thead>
         <tbody></tbody>
       </table>
       <div class="log-pager" id="sub-pager" style="display:none">
@@ -972,6 +972,13 @@
       </div>
     </div>
     <div class="form-row">
+      <div class="form-group">
+        <label for="sub-kind">子链大类</label>
+        <select id="sub-kind">
+          <option value="condition" selected>查询获取</option>
+          <option value="action">策略执行</option>
+        </select>
+      </div>
       <div class="form-group">
         <label>状态</label>
         <select id="sub-status">

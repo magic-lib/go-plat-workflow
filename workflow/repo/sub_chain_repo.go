@@ -69,23 +69,42 @@ func (r *SubChainRepo) Create(ctx context.Context, def *workflow.SubChainDef) er
 }
 
 // BatchUpsert 批量 upsert 子链：project + chain_id 冲突时更新全部字段，否则插入。
+// 大类（kind）留空的子链：新增取默认值，更新沿用原值，因此与带大类的分两批写，放在同一事务里。
 func (r *SubChainRepo) BatchUpsert(ctx context.Context, defs []*workflow.SubChainDef) error {
 	if len(defs) == 0 {
 		return nil
 	}
-	modelsList := make([]models.SubChainModel, 0, len(defs))
+	var withKind, withoutKind []models.SubChainModel
 	for _, def := range defs {
 		var m models.SubChainModel
 		m.FromDef(def)
-		modelsList = append(modelsList, m)
+		if def.Kind != "" {
+			withKind = append(withKind, m)
+		} else {
+			withoutKind = append(withoutKind, m)
+		}
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+	columns := []string{
+		"name", "description", "dsl_json", "status",
+		"node_ids", "sub_chain_ids", "connections_data", "node_param_overrides", "node_switch_overrides", "node_name_overrides",
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := upsertSubChains(tx, withoutKind, columns); err != nil {
+			return err
+		}
+		return upsertSubChains(tx, withKind, append(columns, "kind"))
+	})
+}
+
+// upsertSubChains 批量写入子链，project + chain_id 冲突时更新 columns 列。
+func upsertSubChains(tx *gorm.DB, list []models.SubChainModel, columns []string) error {
+	if len(list) == 0 {
+		return nil
+	}
+	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "project"}, {Name: "chain_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"name", "description", "dsl_json", "status",
-			"node_ids", "sub_chain_ids", "connections_data", "node_param_overrides", "node_switch_overrides", "node_name_overrides",
-		}),
-	}).Create(&modelsList).Error
+		DoUpdates: clause.AssignmentColumns(columns),
+	}).Create(&list).Error
 }
 
 // GetByID 按项目 + 子链 ID 查询。
@@ -144,22 +163,27 @@ func (r *SubChainRepo) List(ctx context.Context, project string, onlyEnabled boo
 
 // Update 更新子链。
 func (r *SubChainRepo) Update(ctx context.Context, def *workflow.SubChainDef) error {
+	updates := map[string]interface{}{
+		"name":                    def.Name,
+		"description":             def.Description,
+		"dsl_json":                def.DSLJSON,
+		"status":                  def.Status,
+		"node_ids":                def.NodeIDs,
+		"sub_chain_ids":           def.SubChainIDs,
+		"connections_data":        def.ConnectionsData,
+		"node_param_overrides":    def.NodeParamOverrides,
+		"node_switch_overrides":   def.NodeSwitchOverrides,
+		"node_name_overrides":     def.NodeNameOverrides,
+		"node_collapse_overrides": def.NodeCollapseOverrides,
+	}
+	// 大类留空表示调用方没有传，沿用库里原值
+	if def.Kind != "" {
+		updates["kind"] = def.Kind
+	}
 	result := r.db.WithContext(ctx).
 		Model(&models.SubChainModel{}).
 		Where("project = ? AND chain_id = ?", def.Project, def.ChainID).
-		Updates(map[string]interface{}{
-			"name":               def.Name,
-			"description":        def.Description,
-			"dsl_json":           def.DSLJSON,
-			"status":             def.Status,
-			"node_ids":           def.NodeIDs,
-			"sub_chain_ids":      def.SubChainIDs,
-			"connections_data":    def.ConnectionsData,
-			"node_param_overrides": def.NodeParamOverrides,
-			"node_switch_overrides": def.NodeSwitchOverrides,
-			"node_name_overrides":  def.NodeNameOverrides,
-			"node_collapse_overrides": def.NodeCollapseOverrides,
-		})
+		Updates(updates)
 	if result.Error != nil {
 		return result.Error
 	}

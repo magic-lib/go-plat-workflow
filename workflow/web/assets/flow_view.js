@@ -69,7 +69,7 @@
   const CONDSWITCH_FILL = { fill: '#dbeafe', stroke: '#2563eb', color: '#1e3a8a' }; // 条件分支节点（custom/CondSwitch）=淡蓝
 
   // trace 可选：传入时在执行过的节点标签下显示耗时
-  function buildMermaid(chain, nodeDefs, trace) {
+  function buildMermaid(chain, nodeDefs, subChains, trace) {
     const nodeIds = splitIds(chain.node_ids);
     const subIds = splitIds(chain.sub_chain_ids);
     const conns = parseJSON(chain.connections_data, []) || [];
@@ -85,6 +85,8 @@
 
     const allIds = new Set([...nodeIds, ...subIds]);
     conns.forEach(c => { allIds.add(c.from_id); allIds.add(c.to_id); });
+    const subKindById = {};
+    (subChains || []).forEach(s => { if (s && s.chain_id) subKindById[s.chain_id] = s.kind; });
     const nodeSet = new Set(nodeIds);
     const subSet = new Set(subIds);
 
@@ -101,6 +103,7 @@
 
     const lines = ['flowchart TD'];
     const kindSafeIds = {};
+    const subKindSafeIds = {};
     nodeSet.forEach(id => {
       const safe = idMap[id];
       const baseId = id.indexOf('__') >= 0 ? id.split('__')[0] : id;
@@ -133,7 +136,9 @@
     subSet.forEach(id => {
       const dn = dslById[id];
       const name = (dn && dn.name) || '';
-      lines.push(`    ${idMap[id]}(["<b>🔗 ${esc(name || id)}</b>${name ? '<br/><small>' + esc(id) + '</small>' : ''}"])`);
+      lines.push(`    ${idMap[id]}["<b>🔗 ${esc(name || id)}</b>${name ? '<br/><small>' + esc(id) + '</small>' : ''}"]`);
+      const subKind = subKindById[id.split('__')[0]] === 'action' ? 'action' : 'condition';
+      (subKindSafeIds[subKind] = subKindSafeIds[subKind] || []).push(idMap[id]);
     });
     allIds.forEach(id => {
       if (!nodeSet.has(id) && !subSet.has(id)) lines.push(`    ${idMap[id]}["<b>? ${esc(id)}</b>"]`);
@@ -162,9 +167,12 @@
       lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
       lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
     });
-    lines.push('    classDef subCls fill:#ede9fe,stroke:#7c3aed,color:#4c1d95,stroke-width:2px,text-align:left');
-    const subClasses = [...subSet].map(id => idMap[id]).filter(Boolean).join(',');
-    if (subClasses) lines.push(`    class ${subClasses} subCls`);
+    // 子链与普通节点同为长方形、按大类同配色，只用加粗边框区分
+    Object.keys(subKindSafeIds).forEach(kind => {
+      const c = KIND_PALETTE[kind];
+      lines.push(`    classDef subKind_${kind} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:4px,text-align:left`);
+      lines.push(`    class ${subKindSafeIds[kind].join(',')} subKind_${kind}`);
+    });
     return { syntax: lines.join('\n'), graphIds: new Set([...nodeIds, ...subIds]), conns: conns };
   }
 
@@ -518,13 +526,15 @@
       }
       // 以接口实际查询的 trace 为准：按单次执行分享的 token 绑定了 trace，地址里改了也不生效
       traceId = data.trace_id || '';
-      return { chain: data.chain, nodeDefs: data.nodes || [], logsPromise: Promise.resolve(data.logs || []) };
+      return { chain: data.chain, nodeDefs: data.nodes || [], subChains: data.sub_chains || [], logsPromise: Promise.resolve(data.logs || []) };
     }
     const [chain, nodeDefs] = await Promise.all([
       subChainId ? api('/api/sub-chains/' + encodeURIComponent(subChainId)) : api('/api/root-chains/' + encodeURIComponent(chainId)),
       api('/api/nodes'),
     ]);
-    return { chain: chain, nodeDefs: nodeDefs, logsPromise: null };
+    // 用到子链时再取子链列表，按大类给子链配色
+    const subChains = splitIds(chain.sub_chain_ids).length ? await api('/api/sub-chains') : [];
+    return { chain: chain, nodeDefs: nodeDefs, subChains: subChains, logsPromise: null };
   }
 
   // 「显示图片」：图片接口凭分享 token 鉴权，只在分享模式下显示；trace 以接口实际查询的为准
@@ -557,7 +567,7 @@
       const logs = sortTraceLogs(rawLogs);
       const graph = chainGraph(chain);
       const trace = buildTracePath(logs, graph.graphIds, graph.conns);
-      const built = buildMermaid(chain, data.nodeDefs, trace);
+      const built = buildMermaid(chain, data.nodeDefs, data.subChains, trace);
       const { svg } = await mermaid.render('fv-mermaid-' + Date.now(), built.syntax);
       $('fv-graph').innerHTML = svg;
       const svgEl = document.querySelector('#fv-graph svg');

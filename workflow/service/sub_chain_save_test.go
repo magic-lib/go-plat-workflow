@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -68,6 +69,28 @@ func TestMergeSubChainOrchFields(t *testing.T) {
 	mergeSubChainOrchFields(def, existing)
 	if def.SubChainIDs != "F2__abcde,F3" {
 		t.Fatalf("sub_chain_ids=%q", def.SubChainIDs)
+	}
+}
+
+// 子链大类：只接受与节点相同的 condition / action；编辑时留空沿用原值，传了则以传入为准。
+func TestSubChainKind(t *testing.T) {
+	for _, k := range []string{"", "condition", "action"} {
+		if err := checkSubChainKind(k); err != nil {
+			t.Errorf("kind %q: %v", k, err)
+		}
+	}
+	for _, k := range []string{"return", "Action", "x"} {
+		if err := checkSubChainKind(k); !errors.Is(err, workflow.ErrSubChainKindInvalid) {
+			t.Errorf("kind %q 应报错, got %v", k, err)
+		}
+	}
+	existing := &workflow.SubChainDef{Kind: "action", DSLJSON: "{}"}
+	for in, want := range map[string]string{"": "action", "condition": "condition"} {
+		def := &workflow.SubChainDef{Kind: in}
+		mergeSubChainOrchFields(def, existing)
+		if def.Kind != want {
+			t.Errorf("传入 %q: kind=%q, want %q", in, def.Kind, want)
+		}
 	}
 }
 

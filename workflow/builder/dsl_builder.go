@@ -290,6 +290,7 @@ func (b *DSLBuilder) AssembleSubChain(ctx context.Context, req *workflow.BuildSu
 		ChainID:               req.ChainID,
 		Name:                  req.ChainName,
 		Description:           req.Description,
+		Kind:                  req.Kind,
 		DSLJSON:               string(dslJSON),
 		Status:                1,
 		SubChainIDs:           strings.Join(req.SubChainIDs, ","),

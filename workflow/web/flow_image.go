@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/magic-lib/go-plat-workflow/workflow/models"
 	"github.com/rs/zerolog/log"
 )
 
@@ -58,7 +59,6 @@ var (
 	}
 	flowImageKindFallback      = flowImagePalette{"#f3f4f6", "#9ca3af", "#374151"}
 	flowImageCondSwitchPalette = flowImagePalette{"#dbeafe", "#2563eb", "#1e3a8a"} // 条件分支节点（custom/CondSwitch）=淡蓝
-	flowImageSubPalette        = flowImagePalette{"#ede9fe", "#7c3aed", "#4c1d95"}
 )
 
 const (
@@ -317,6 +317,10 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 	for _, n := range d.Nodes {
 		defByID[n.NodeID] = n
 	}
+	subKinds := map[string]string{}
+	for _, s := range d.SubChains {
+		subKinds[s.ChainID] = s.Kind
+	}
 
 	nodeSet := map[string]bool{}
 	subSet := map[string]bool{}
@@ -377,6 +381,7 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 	for _, id := range allIDs {
 		var label string
 		pal := flowImageKindFallback
+		penWidth := ""
 		switch {
 		case nodeSet[id]:
 			baseID := id
@@ -440,7 +445,12 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 				label += `<BR ALIGN="LEFT"/><FONT POINT-SIZE="10" COLOR="#1d4ed8">条件: ` + dotHTMLEscape(expr) + "</FONT>"
 			}
 		case subSet[id]:
-			pal = flowImageSubPalette
+			// 子链按大类与普通节点同配色，只用加粗边框区分（与页面一致）
+			pal = flowImageKindPalette[models.NodeKindCondition]
+			if subKinds[flowBaseID(id)] == models.NodeKindAction {
+				pal = flowImageKindPalette[models.NodeKindAction]
+			}
+			penWidth = ", penwidth=4"
 			name := flowAnyString(dslByID[id]["name"])
 			if name == "" {
 				label = "<B>[子链] " + dotHTMLEscape(id) + "</B>"
@@ -450,7 +460,7 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 		default:
 			label = "<B>? " + dotHTMLEscape(id) + "</B>"
 		}
-		attrs := fmt.Sprintf("fillcolor=%s, color=%s, fontcolor=%s", dotQuote(pal.fill), dotQuote(pal.stroke), dotQuote(pal.color))
+		attrs := fmt.Sprintf("fillcolor=%s, color=%s, fontcolor=%s%s", dotQuote(pal.fill), dotQuote(pal.stroke), dotQuote(pal.color), penWidth)
 		if tr != nil {
 			if n := tr.nodes[id]; n != nil {
 				if dur := flowImageDurText(n); dur != "" {

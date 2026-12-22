@@ -1347,6 +1347,11 @@ function nodeKindMeta(kind) {
   return Object.assign({ kind: k }, NODE_KIND_META[k]);
 }
 
+// 子链大类与节点共用名称和样式，只有查询获取 / 策略执行两种；为空按「查询获取」处理
+function subChainKind(s) {
+  return s && s.kind === 'action' ? 'action' : 'condition';
+}
+
 // 内置节点类型对应的固定大类；其它类型只能选「查询获取 / 策略执行」
 const NODE_TYPE_FIXED_KIND = {
   'custom/ReturnValue': 'return',
@@ -6187,7 +6192,7 @@ function clearActParamRows() {
 // rows 为最近一次接口返回的全量列表；搜索在前端按字段匹配，筛选/翻页时保留原始下标（编辑等按钮按下标取数据）。
 // project 记录 rows 所属项目，切换项目后回到第 1 页。
 const _chainListPagers = {
-  sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
+  sub:  { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 8, tbody: '#sub-table tbody', search: '#tab-sub-chains .search-box', storageKey: 'wf_sub_page_size' },
   root: { page: 1, size: 20, rows: [], project: '', sizeRestored: false, colspan: 7, tbody: '#root-table tbody', search: '#tab-root-chains .search-box', storageKey: 'wf_root_page_size' },
 };
 
@@ -6321,7 +6326,7 @@ async function loadSubChains() {
     const tbody = document.querySelector('#sub-table tbody');
     if (!chains.length) {
       _chainListPagers.sub.rows = [];
-      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="icon">🔗</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无子链数据</p></div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="icon">🔗</div><p>项目 <b>' + esc(getProject()) + '</b> 暂无子链数据</p></div></td></tr>';
       renderChainListPager('sub', 0);
       return;
     }
@@ -6332,10 +6337,12 @@ async function loadSubChains() {
 
 // 子链列表单行（i 为 _subChainsForEdit 中的原始下标）
 function subChainRowHtml(c, i) {
+  const kindMeta = nodeKindMeta(subChainKind(c));
   return `
       <tr>
         <td class="code-cell" title="${esc(c.chain_id)}">${esc(c.chain_id)}</td>
         <td>${esc(c.name)}</td>
+        <td><span class="badge ${kindMeta.cls}">${kindMeta.label}</span></td>
         <td title="${esc(c.description||'')}">${esc(trunc(c.description, 40))}</td>
         <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
         <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
@@ -6354,6 +6361,7 @@ function openSubChainModal(chain) {
   document.getElementById('sub-chain-id').value = chain ? chain.chain_id : '';
   document.getElementById('sub-chain-id').readOnly = !!chain;
   document.getElementById('sub-name').value = chain ? chain.name || '' : '';
+  document.getElementById('sub-kind').value = subChainKind(chain);
   document.getElementById('sub-status').value = chain ? String(chain.status) : '1';
   document.getElementById('sub-description').value = chain ? chain.description || '' : '';
   document.getElementById('sub-dsl-json').value = chain ? prettyJson(chain.dsl_json) : '{\n  "ruleChain": {\n    "id": "sub1",\n    "name": "sub chain"\n  },\n  "metadata": {\n    "nodes": [],\n    "connections": []\n  }\n}';
@@ -6369,6 +6377,7 @@ async function saveSubChain() {
   const body = {
     chain_id: document.getElementById('sub-chain-id').value.trim(),
     name: document.getElementById('sub-name').value.trim(),
+    kind: document.getElementById('sub-kind').value,
     status: parseInt(document.getElementById('sub-status').value),
     description: document.getElementById('sub-description').value.trim(),
     dsl_json: document.getElementById('sub-dsl-json').value,
@@ -8204,6 +8213,7 @@ function renderOrchSubList(filterText) {
       <span class="node-id" style="color:#d97706">${esc(s.chain_id)}</span>
       <span class="node-name">${esc(s.name||s.chain_id)}</span>
       <span class="node-type-tag">sub</span>
+      <span class="node-kind badge ${nodeKindMeta(subChainKind(s)).cls}">${subChainKind(s) === 'action' ? '执行' : '查询'}</span>
       ${n ? `<span class="node-out-badge" title="已添加 ${n} 次，在 Live Preview 中点子链节点的 ✕ 移除">已添加 ${n}</span>` : ''}
       <button class="btn btn-sm btn-outline orch-add-btn" type="button" onclick="addOrchSubInstance('${esc(s.chain_id)}')" title="添加到编排（可多次添加同一子链）">+ 添加</button>
     </div>`;
@@ -8785,6 +8795,7 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   let lines = ['flowchart TD'];
   // 按节点 kind 分组收集 safe id，动态生成配色 classDef
   const kindSafeIds = {};
+  const subKindSafeIds = {};
   nodeSet.forEach(id => {
     const safe = idMap[id];
     const inst = (window._orchNodeInstances || []).find(i => i.instanceId === id);
@@ -8834,7 +8845,9 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     // 子链实例配置了路由条件时与路由节点一样在节点内显示条件（样式见 .orch-sw-cond）
     const subExpr = String((_orchSwitchOverrides || {})[id] || '').replace(/\s+/g, ' ').trim();
     const subSwLine = subExpr ? `<span class='orch-sw-cond'>⑂ ${escMermaidText(subExpr)}</span>` : '';
-    lines.push(`    ${safe}(["<b>🔗 ${esc(label)}</b>${subLabel ? '<br/><small>'+esc(subLabel)+'</small>' : ''}${subSwLine}"])`);
+    lines.push(`    ${safe}["<b>🔗 ${esc(label)}</b>${subLabel ? '<br/><small>'+esc(subLabel)+'</small>' : ''}${subSwLine}"]`);
+    const subKind = subChainKind(s);
+    (subKindSafeIds[subKind] = subKindSafeIds[subKind] || []).push(safe);
   });
   allIds.forEach(id => {
     if (!nodeSet.has(id) && !subSet.has(id)) {
@@ -8870,7 +8883,6 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   mergedEdges.forEach(m => {
     lines.push(`    ${m.from} -->|${m.types.join(',')}| ${m.to}`);
   });
-  const subClasses = [...subSet].map(id => idMap[id]).filter(Boolean).join(',');
   // 根据节点 kind 类型动态生成不同背景色（每种 kind 一组 classDef）
   // condition=查询获取（浅绿）；action=策略执行（淡红）；custom/CondSwitch 条件分支节点统一用淡蓝
   const kindPalette = {
@@ -8891,8 +8903,12 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
     lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
   });
-  lines.push('    classDef subCls fill:#ede9fe,stroke:#7c3aed,color:#4c1d95,stroke-width:2px,text-align:left');
-  if (subClasses) lines.push(`    class ${subClasses} subCls`);
+  // 子链与普通节点同为长方形、按大类同配色，只用加粗边框区分
+  Object.keys(subKindSafeIds).forEach(kind => {
+    const c = kindPalette[kind];
+    lines.push(`    classDef subKind_${kind} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:4px,text-align:left`);
+    lines.push(`    class ${subKindSafeIds[kind].join(',')} subKind_${kind}`);
+  });
   // 暴露 id 映射供预览图叠加删除叉时反向查询原始实例 ID
   window._orchIdMap = idMap;
   return lines.join('\n');
@@ -11683,6 +11699,7 @@ function orchSubChainByIndex(i) {
   document.getElementById('orch-chain-key').value = c.chain_key || '';
   document.getElementById('orch-chain-name').value = c.name || '';
   document.getElementById('orch-chain-desc').value = c.description || '';
+  document.getElementById('orch-sub-kind').value = subChainKind(c);
 
   // 从 dsl_json 中恢复 Debug Mode
   let debugMode = false;
@@ -11828,6 +11845,7 @@ async function generateOrchRootChain() {
     chain_key: document.getElementById('orch-chain-key').value.trim(),
     chain_name: document.getElementById('orch-chain-name').value.trim(),
     description: document.getElementById('orch-chain-desc').value.trim(),
+    kind: isSub ? document.getElementById('orch-sub-kind').value : undefined,
     node_ids: nodeIds,
     sub_chain_ids: subIds,
     connections: conns,

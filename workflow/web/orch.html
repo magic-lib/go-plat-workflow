@@ -100,6 +100,13 @@
               <label>名称</label>
               <input id="orch-chain-name" placeholder="我的流程" oninput="onOrchChange()">
             </div>
+            <div class="form-group sub-only">
+              <label for="orch-sub-kind">子链大类 <span style="font-weight:400;color:var(--text-muted)">（只影响列表标签和流程图配色）</span></label>
+              <select id="orch-sub-kind" onchange="onOrchChange()">
+                <option value="condition" selected>查询获取</option>
+                <option value="action">策略执行</option>
+              </select>
+            </div>
             <div class="form-group full">
               <label>描述</label>
               <input id="orch-chain-desc" placeholder="流程描述..." oninput="onOrchChange()">
@@ -612,6 +619,13 @@
       </div>
     </div>
     <div class="form-row">
+      <div class="form-group">
+        <label for="sub-kind">子链大类</label>
+        <select id="sub-kind">
+          <option value="condition" selected>查询获取</option>
+          <option value="action">策略执行</option>
+        </select>
+      </div>
       <div class="form-group">
         <label>状态</label>
         <select id="sub-status">
