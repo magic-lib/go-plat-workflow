@@ -236,6 +236,8 @@ type NodeDef struct {
 	ParamBriefs []*NodeFieldBrief `json:"param_briefs,omitempty"`
 	// OutputBriefs 返回值定义摘要（仅 key + 显示名），节点列表接口裁掉 outputs 后用它展示返回值数与明细，不入库。
 	OutputBriefs []*NodeFieldBrief `json:"output_briefs,omitempty"`
+	// ParamOptions 参数可选值（参数 key -> 可选值），由节点引用的 Activity 参数定义实时算出，不入库；编排页据此把固定值输入框换成下拉。
+	ParamOptions map[string][]string `json:"param_options,omitempty"`
 }
 
 // NodeFieldBrief 节点参数 / 返回值定义的精简信息，供列表展示。

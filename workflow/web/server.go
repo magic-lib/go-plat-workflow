@@ -749,7 +749,13 @@ func (ws *WebServer) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	// 但编排页(Orchestrate)依赖节点定义的完整 configuration（路由条件、参数/返回值下拉等），
 	// 因此提供 full=true 参数返回完整列表，供编排页使用以避免读取被置空的字段报错。
 	full := r.URL.Query().Get("full") == "true"
-	if !full {
+	if full {
+		// 编排页据此把设置了可选值的参数渲染成下拉
+		if err := ws.svc.FillNodeParamOptions(r.Context(), project, nodes); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else {
 		for _, n := range nodes {
 			// 裁掉前先提取参数 / 返回值定义的摘要，列表据此展示参数数、返回值数及悬停明细
 			n.ParamBriefs = workflow.NodeFieldBriefs(n.Params)
@@ -1217,6 +1223,10 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "root_chain_edit_conflict"})
 			return
 		}
+		if errors.Is(err, workflow.ErrParamValueNotInOptions) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1360,6 +1370,10 @@ func writeSubChainSaveError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, workflow.ErrSubChainReferencedByRootChain) {
 		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, workflow.ErrParamValueNotInOptions) {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeError(w, http.StatusInternalServerError, err.Error())
