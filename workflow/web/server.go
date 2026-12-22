@@ -97,6 +97,12 @@ func (ws *WebServer) Shutdown(ctx context.Context) error {
 			log.Warn().Err(err).Msg("http server shutdown: in-flight requests not finished before deadline")
 		}
 	}
+	// 再等后台执行的流程（no_wait 调用）结束，与上面共用同一个截止时间；须在停止收集器和引擎之前
+	if ws.svc != nil {
+		if err := ws.svc.WaitBackgroundFlows(ctx); err != nil {
+			log.Warn().Err(err).Msg("background flows not finished before deadline")
+		}
+	}
 	if ws.collector != nil {
 		ws.collector.Stop()
 	}
@@ -1890,6 +1896,25 @@ func (ws *WebServer) executeDraftChain(w http.ResponseWriter, r *http.Request, r
 	})
 }
 
+// logInvokeDone 记录 no_wait 调用的后台流程执行结果（调用方已收到响应，只能通过日志查看）。
+func logInvokeDone(path, method, project, chainKey, envName, traceId string, cost int64, result any, err error) {
+	logData := map[string]any{
+		"project":       project,
+		"chain_key":     chainKey,
+		"env":           envName,
+		"trace_id":      traceId,
+		"cost_duration": cost,
+		"no_wait":       true,
+		"response":      result,
+	}
+	logComm := logs.LogCommData{Path: path, Method: method}
+	if err != nil {
+		engine.MysqlLogger.Error(&logs.LogData{LogCommData: logComm, Message: []any{err.Error()}}, logData)
+		return
+	}
+	engine.MysqlLogger.Info(&logs.LogData{LogCommData: logComm}, logData)
+}
+
 func (ws *WebServer) handleInvokeWorkflow(w http.ResponseWriter, r *http.Request) {
 	var resp = &httputil.CommResponse{}
 	project := r.PathValue("project")
@@ -1946,7 +1971,20 @@ func (ws *WebServer) handleInvokeWorkflow(w http.ResponseWriter, r *http.Request
 
 	startTime := time.Now().UnixMilli()
 
-	result, err := ws.svc.InvokeRootChain(r.Context(), project, req.ChainKey, envName, traceId, req.Payload, req.Metadata.IsAsync)
+	var result any
+	var err error
+	if req.Metadata.NoWait {
+		// 检查通过即返回 trace_id，流程在后台执行，结束后由 logInvokeDone 记录结果
+		path, method := r.URL.Path, r.Method
+		err = ws.svc.InvokeRootChainNoWait(r.Context(), project, req.ChainKey, envName, traceId, req.Payload, func(flowResult any, flowErr error) {
+			logInvokeDone(path, method, project, req.ChainKey, envName, traceId, time.Now().UnixMilli()-startTime, flowResult, flowErr)
+		})
+		if err == nil {
+			result = map[string]any{"trace_id": traceId}
+		}
+	} else {
+		result, err = ws.svc.InvokeRootChain(r.Context(), project, req.ChainKey, envName, traceId, req.Payload, req.Metadata.IsAsync)
+	}
 
 	cost := time.Now().UnixMilli() - startTime
 

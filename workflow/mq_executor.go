@@ -814,6 +814,10 @@ type InvokeRequest struct {
 type InvokeMetadata struct {
 	TraceID string `json:"trace_id"`
 	IsAsync bool   `json:"is_async"`
+	// NoWait 为 true 时，平台检查通过（根链已发布、入参齐全等）后立即返回 trace_id，流程在后台执行，
+	// 执行失败不会返回给调用方，需按 trace_id 查日志。默认 false：等流程执行完再返回。
+	// 注意 IsAsync 仍会等流程执行完；依赖多条流程先后顺序的调用方不要用 NoWait。
+	NoWait bool `json:"no_wait,omitempty"`
 }
 
 // parseCommResponse 校验 workflow 平台接口（执行流程、取 Redis 配置）的应答：HTTP 状态码须为 2xx，响应体须是带 code 字段的 JSON。
@@ -864,6 +868,7 @@ func InvokeWorkerFlowAPI(ctx context.Context, project, env string, domain string
 	}
 	if invokeRequest.Result != nil {
 		invokeRequest.Metadata.IsAsync = false // 如果需要返回值，这里就必须为false，才能准确拿到返回
+		invokeRequest.Metadata.NoWait = false
 	}
 
 	jsonMapTemp := templates.NewJsonMapTemplate("{", "}")
