@@ -4303,12 +4303,27 @@ function renderNodeLogItem(r) {
 
 // 普通 node 运行日志列表项：在 renderNodeLogItem 基础上附加"查看该 node 下 Activities"下钻按钮。
 // 点击后用本项自身的 trace_id + node_span_id（即 node 日志的 span_id）查询该 node 关联的 activity 日志并内联展开。
-// 子链里节点的日志标签：所在子链 + 调用路径（调用该子链的子链节点实例 ID，嵌套用 / 拼接），主链节点不显示
+// 日志所在链的标签：先显示本次执行的入口链（根链；单独测试子链或节点时为该子链、节点），
+// 子链里的节点再显示所在子链 + 调用路径（调用该子链的子链节点实例 ID，嵌套用 / 拼接）
 function nodeLogChainTag(r) {
-  if (!r || !r.call_path) return '';
-  const title = '所在子链 ' + (r.chain_id || '') + '，调用路径 ' + r.call_path;
-  return '<span class="log-meta log-sub-chain" title="' + esc(title) + '" style="background:#fef3c7;color:#92400e;border-radius:4px;padding:0 6px">子链 ' +
-    esc(r.chain_id || '') + ' · ' + esc(r.call_path) + '</span>';
+  if (!r) return '';
+  const tags = [];
+  if (r.root_chain_id) tags.push(logEntryChainTag(r.root_chain_id));
+  if (r.call_path) {
+    const title = '所在子链 ' + (r.chain_id || '') + '，调用路径 ' + r.call_path;
+    tags.push('<span class="log-meta log-chain-tag log-sub-chain" title="' + esc(title) + '">子链 ' +
+      esc(r.chain_id || '') + ' · ' + esc(r.call_path) + '</span>');
+  }
+  return tags.join(' ');
+}
+
+// 入口链标签：按 ID 区分根链（R）、单独测试的子链（F）、节点（N）和 Activity（TestActivity），其余旧格式 ID 原样显示
+function logEntryChainTag(id) {
+  if (/^F\d+/.test(id)) return '<span class="log-meta log-chain-tag log-sub-chain" title="单独执行子链 ' + esc(id) + '">子链 ' + esc(id) + '</span>';
+  if (/^N\d+/.test(id)) return '<span class="log-meta log-chain-tag" title="单独测试节点 ' + esc(id) + '，不属于任何链">节点测试 ' + esc(id) + '</span>';
+  if (/^R\d+/.test(id)) return '<span class="log-meta log-chain-tag log-root-chain" title="所在根链 ' + esc(id) + '">根链 ' + esc(id) + '</span>';
+  if (id === 'TestActivity') return '<span class="log-meta log-chain-tag" title="单独测试 Activity，不属于任何链">Activity 测试</span>';
+  return '<span class="log-meta log-chain-tag" title="root_chain_id=' + esc(id) + '">链 ' + esc(id) + '</span>';
 }
 
 // trace_id 标签：在日志页（#all-log-list）里悬停提示「双击查询」，双击后填入 trace_id 搜索框并自动查询
@@ -4416,7 +4431,7 @@ function renderLogItem(r) {
   if (r.act_name) left.push('<span class="log-meta">act=' + esc(r.act_name) + '</span>');
   if (r.trace_id) left.push(traceIdMeta(r.trace_id));
   if (r.span_id) left.push('<span class="log-meta">span_id=' + esc(r.span_id) + '</span>');
-  if (r.root_chain_id) left.push('<span class="log-meta">rc=' + esc(r.root_chain_id) + '</span>');
+  if (r.root_chain_id) left.push(logEntryChainTag(r.root_chain_id));
   if (typeof r.duration_ms === 'number') left.push('<span class="log-meta">' + r.duration_ms + 'ms</span>');
   const segs = [];
   segs.push('<div class="log-item-head">' + left.join('') + '</div>');
@@ -4460,7 +4475,22 @@ function switchAllLogType() {
   if (!sel) return;
   _allLogType = sel.value;
   _allLogPage = 1;
+  syncAllLogLevelOptions();
   loadAllLogs();
+}
+
+// flow_total（流程汇总）只有 Node 日志才有：选 Node 运行日志时才显示该级别，切到 Activity 日志时移除，已选中则恢复为全部级别
+function syncAllLogLevelOptions() {
+  const lv = document.getElementById('all-log-level');
+  if (!lv) return;
+  const opt = lv.querySelector('option[value="flow_total"]');
+  if (_allLogType === 'activity') {
+    if (!opt) return;
+    if (lv.value === 'flow_total') lv.value = '';
+    opt.remove();
+  } else if (!opt) {
+    lv.add(new Option('flow_total（流程汇总）', 'flow_total'));
+  }
 }
 
 // 加载日志页环境下拉选项
@@ -4870,6 +4900,7 @@ function gotoLogsFromStats(opts) {
   if (typeSel) typeSel.value = 'node';
   _allLogType = 'node';
   _allLogPage = 1;
+  syncAllLogLevelOptions();
   const statEnv = document.getElementById('stat-env');
   presetSelect('all-log-env', statEnv ? statEnv.value : '');
   presetSelect('all-log-level', opts.level || '');
