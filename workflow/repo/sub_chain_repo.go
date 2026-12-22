@@ -93,7 +93,7 @@ func (r *SubChainRepo) GetByID(ctx context.Context, project, chainID string) (*w
 	var m models.SubChainModel
 	err := r.db.WithContext(ctx).
 		Where("project = ? AND chain_id = ? AND status = ?", project, chainID, models.NodeStatusEnabled).
-		First(&m).Error
+		Take(&m).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, workflow.ErrSubChainNotFound

@@ -72,7 +72,7 @@ func (r *RootChainRepo) GetByKey(ctx context.Context, project, chainKey string) 
 	var m models.RootChainModel
 	err := r.db.WithContext(ctx).
 		Where("project = ? AND chain_key = ? AND status = ?", project, chainKey, models.NodeStatusEnabled).
-		First(&m).Error
+		Take(&m).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, workflow.ErrRootChainNotFound
@@ -83,11 +83,17 @@ func (r *RootChainRepo) GetByKey(ctx context.Context, project, chainKey string) 
 }
 
 // GetByID 按根链 ID 查询（不限项目，供 engine 等只有 chainID 的场景使用）。
+// chain_id 单独不是唯一键，多个项目同名时取 id 最小的一条；只在子查询里按 id 排序，
+// 避免带 dsl_json 等大字段的整行参与排序而超出 sort_buffer_size（Error 1038）。
 func (r *RootChainRepo) GetByID(ctx context.Context, chainID string) (*workflow.RootChainDef, error) {
 	var m models.RootChainModel
-	err := r.db.WithContext(ctx).
+	firstID := r.db.WithContext(ctx).
+		Model(&models.RootChainModel{}).
+		Select("id").
 		Where("chain_id = ? AND status = ?", chainID, models.NodeStatusEnabled).
-		First(&m).Error
+		Order("id").
+		Limit(1)
+	err := r.db.WithContext(ctx).Where("id = (?)", firstID).Take(&m).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, workflow.ErrRootChainNotFound
@@ -102,7 +108,7 @@ func (r *RootChainRepo) GetByProjectID(ctx context.Context, project, chainID str
 	var m models.RootChainModel
 	err := r.db.WithContext(ctx).
 		Where("project = ? AND chain_id = ? AND status = ?", project, chainID, models.NodeStatusEnabled).
-		First(&m).Error
+		Take(&m).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, workflow.ErrRootChainNotFound
