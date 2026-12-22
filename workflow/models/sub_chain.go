@@ -76,6 +76,8 @@ func (m *SubChainModel) ToDef() *workflow.SubChainDef {
 		NodeSwitchOverrides:   m.NodeSwitchOverrides,
 		NodeNameOverrides:     m.NodeNameOverrides,
 		NodeCollapseOverrides: m.NodeCollapseOverrides,
+		CreatedAt:          timePtr(m.CreatedAt),
+		UpdatedAt:          timePtr(m.UpdatedAt),
 	}
 }
 

@@ -43,6 +43,14 @@ func (RootChainModel) TableName() string {
 	return "wf_root_chains"
 }
 
+// timePtr 返回时间指针，零值返回 nil（未从库中读出时不输出该字段）。
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
 // ToDef 将数据库模型转换为 RootChainDef。
 func (m *RootChainModel) ToDef() *workflow.RootChainDef {
 	return &workflow.RootChainDef{
@@ -63,6 +71,8 @@ func (m *RootChainModel) ToDef() *workflow.RootChainDef {
 		NodeMockOverrides:     m.NodeMockOverrides,
 		RootResponses:         m.RootResponses,
 		EditVersion:           m.EditVersion,
+		CreatedAt:             timePtr(m.CreatedAt),
+		UpdatedAt:             timePtr(m.UpdatedAt),
 	}
 }
 

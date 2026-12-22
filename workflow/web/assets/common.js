@@ -9026,12 +9026,46 @@ function orchBuildDslPreview() {
   }, null, 2);
 }
 
+// 流程图标题处的链基本信息：创建/更新时间取自接口，新建未保存时为 null
+let _orchChainMeta = null;
+
+// 记录当前链的创建/更新时间并刷新基本信息
+function setOrchChainMeta(c) {
+  _orchChainMeta = c ? { createdAt: c.created_at || '', updatedAt: c.updated_at || '' } : null;
+  renderOrchPreviewInfo();
+}
+
+// 保存后重新取一次创建/更新时间；取不到时保留原来的显示，不影响保存结果
+async function refreshOrchChainMeta(isSub, chainId) {
+  if (!chainId) return;
+  try {
+    setOrchChainMeta(await api((isSub ? '/api/sub-chains/' : '/api/root-chains/') + encodeURIComponent(chainId)));
+  } catch (e) { console.warn('刷新链的更新时间失败', e); }
+}
+
+// 在流程图标题处显示 Chain ID、名称、Chain Key（仅根链）、创建和更新时间；ID、名称随左侧输入实时变化
+function renderOrchPreviewInfo() {
+  const box = document.getElementById('orch-preview-info');
+  if (!box) return;
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const isSub = window._orchTarget === 'sub';
+  const items = [['Chain ID', val('orch-chain-id') || (isSub ? '保存后生成' : '-')], ['名称', val('orch-chain-name') || '-']];
+  if (!isSub) items.push(['Chain Key', val('orch-chain-key') || '-']);
+  if (_orchChainMeta) {
+    items.push(['创建时间', fmtTime(_orchChainMeta.createdAt)], ['更新时间', fmtTime(_orchChainMeta.updatedAt)]);
+  }
+  box.innerHTML = items.map(([k, v]) =>
+    `<span class="orch-preview-info-item"><span class="orch-preview-info-label">${k}</span><span class="orch-preview-info-value">${escHtml(v)}</span></span>`
+  ).join('');
+}
+
 // Called whenever anything changes
 let _orchChangeTimer = null;
 function onOrchChange() {
   clearTimeout(_orchChangeTimer);
   updateOrchTargetByChainId(); // 链 ID 变化即时更新标题与目标
   _orchChangeTimer = setTimeout(() => {
+    renderOrchPreviewInfo();
     renderOrchPreview();
     renderOrchDslPreview();
     renderOrchParamOverrides();
@@ -11070,8 +11104,6 @@ async function renderOrchPreview() {
       await mermaid.run({ nodes: [el] });
       enhanceOrchPreviewNodes(el);
       enhanceOrchPreviewEdges(el);
-      // 重绘后重新叠加 traceId 执行路径高亮（未查询时无操作）
-      applyOrchTraceHighlight();
     }
     restoreOrchPreviewScaleAfterRender(scaleBox);
     // mermaid 内部布局可能稍晚稳定，延迟再居中一次确保内容位于视野中间
@@ -11088,229 +11120,6 @@ async function renderOrchPreview() {
 function restoreOrchPreviewScaleAfterRender(scaleBox) {
   applyOrchPreviewScale();
   requestAnimationFrame(() => { scaleBox.style.transition = ''; });
-}
-
-// ============================================================
-// Live Preview 按 traceId 回放执行路径
-// ============================================================
-// 查询结果缓存：改连接、缩放等触发重绘后重新叠加高亮，直到点「清除」。
-// 结构：{ traceId, chainId, steps:[{instId, order, log}], nodes:{instId:{orders, error}}, edges:Set('from|to') }
-let _orchTrace = null;
-
-// 按输入的 traceId + 当前根链 chain_id 查询 node 运行日志，按时间顺序在图上标出执行路径
-async function queryOrchTracePath() {
-  const input = document.getElementById('orch-trace-input');
-  const traceId = ((input && input.value) || '').trim();
-  if (!traceId) { showToast('请输入 traceId', 'error'); return; }
-  const chainEl = document.getElementById('orch-chain-id');
-  const chainId = ((chainEl && chainEl.value) || '').trim();
-  if (!chainId) { showToast('当前没有加载根链，无法按 chain_id 查询日志', 'error'); return; }
-  const btn = document.getElementById('orch-trace-btn');
-  if (btn) { btn.disabled = true; btn.textContent = '查询中…'; }
-  try {
-    const logs = await fetchOrchTraceLogs(traceId, chainId);
-    _orchTrace = buildOrchTracePath(traceId, chainId, logs);
-    applyOrchTraceHighlight();
-    syncOrchTraceClearBtn();
-    if (!logs.length) showToast('该 traceId 在当前根链下没有节点日志', 'error');
-    else if (!_orchTrace.steps.length) showToast('查到日志，但节点都不在当前图中', 'error');
-  } catch (e) {
-    showToast('查询日志失败: ' + e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '查询'; }
-  }
-}
-
-// 生成 /flow-view 只读分享链接（免登录，默认 90 天有效）：按根链分享，token 只绑定当前根链；
-// 输入框里的 traceId 只拼进链接地址方便直接打开，把地址里的 trace_id 换成该根链下其它执行同样可看
-async function createOrchFlowShare() {
-  const chainEl = document.getElementById('orch-chain-id');
-  const chainId = ((chainEl && chainEl.value) || '').trim();
-  if (!chainId) { showToast('当前没有加载根链，无法生成分享链接', 'error'); return; }
-  if (document.body.classList.contains('is-project-viewer')) { showToast('只读权限不能生成分享链接', 'error'); return; }
-  const input = document.getElementById('orch-trace-input');
-  const traceId = ((input && input.value) || '').trim();
-  const btn = document.getElementById('orch-trace-share');
-  if (btn) btn.disabled = true;
-  try {
-    const res = await api('/api/flow-view/share', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chain_id: chainId, trace_id: traceId }),
-    });
-    const link = location.origin + res.url;
-    const expires = new Date(res.expires_at).toLocaleString();
-    const done = () => showToast('分享链接已复制（按根链分享，可替换地址中的 trace_id 查看其它执行），有效期至 ' + expires, 'success');
-    const fallback = () => window.prompt('分享链接（有效期至 ' + expires + '），请手动复制：', link);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(link).then(done).catch(fallback);
-    } else {
-      fallback();
-    }
-  } catch (e) {
-    showToast('生成分享链接失败: ' + e.message, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-// 清除执行路径高亮
-function clearOrchTrace() {
-  _orchTrace = null;
-  applyOrchTraceHighlight();
-  syncOrchTraceClearBtn();
-}
-
-// 分页拉取该 trace 在当前根链下的全部 node 日志（最多 1000 条），按执行时间正序返回
-async function fetchOrchTraceLogs(traceId, chainId) {
-  const pageSize = 200;
-  const maxPages = 5;
-  let all = [];
-  for (let page = 1; page <= maxPages; page++) {
-    const params = new URLSearchParams();
-    params.set('trace_id', traceId);
-    params.set('root_chain_id', chainId);
-    params.set('page', String(page));
-    params.set('page_size', String(pageSize));
-    const resp = await api('/api/node-logs?' + params.toString());
-    const list = (resp && resp.list) || [];
-    all = all.concat(list);
-    if (list.length < pageSize || all.length >= ((resp && resp.total) || 0)) break;
-  }
-  // flow_total 是整条链的汇总记录，没有 node_id，不参与路径
-  all = all.filter(r => r && r.node_id && r.level !== 'flow_total');
-  // ts 只到秒，同一秒内用 created_at（毫秒）和自增 id 兜底排序
-  const t = r => {
-    const ms = Date.parse(r.created_at || '');
-    return isNaN(ms) ? (Number(r.timestamp) || 0) * 1000 : ms;
-  };
-  all.sort((a, b) => (t(a) - t(b)) || ((a.id || 0) - (b.id || 0)));
-  return all;
-}
-
-// 由按时间排好序的日志计算执行路径：经过的节点（带执行序号）与走过的连线
-function buildOrchTracePath(traceId, chainId, logs) {
-  const graphIds = new Set([...getSelectedOrchNodeIds(), ...getSelectedOrchSubIds()]);
-  const nodes = {};
-  const steps = [];
-  logs.forEach(r => {
-    const id = r.node_id;
-    if (!graphIds.has(id)) return;
-    const order = steps.length + 1;
-    steps.push({ instId: id, order: order, log: r });
-    const n = nodes[id] || (nodes[id] = { orders: [], error: false });
-    n.orders.push(order);
-    if (r.level === 'error' || r.error_msg) n.error = true;
-  });
-  // 连线：节点执行完按 relation_type 往下走，目标节点在其之后也执行过才算走过这条线
-  const conns = collectOrchConnections();
-  const edges = new Set();
-  steps.forEach(s => {
-    const rel = s.log.relation_type || 'Success';
-    conns.forEach(c => {
-      if (c.from_id !== s.instId || (c.type || 'Success') !== rel) return;
-      const target = nodes[c.to_id];
-      if (target && target.orders.some(o => o > s.order)) edges.add(c.from_id + '|' + c.to_id);
-    });
-  });
-  // 兜底：相邻两步之间存在连线、但 relation_type 没对上（如历史日志缺字段）时，仍按先后顺序连起来
-  for (let i = 0; i + 1 < steps.length; i++) {
-    const a = steps[i].instId;
-    const b = steps[i + 1].instId;
-    const hasOut = [...edges].some(k => k.startsWith(a + '|'));
-    if (!hasOut && conns.some(c => c.from_id === a && c.to_id === b)) edges.add(a + '|' + b);
-  }
-  return { traceId: traceId, chainId: chainId, steps: steps, nodes: nodes, edges: edges };
-}
-
-// 在当前 Live Preview 的 SVG 上叠加/清除执行路径高亮
-function applyOrchTraceHighlight() {
-  const svg = document.querySelector('#orch-preview-scale .mermaid svg');
-  if (!svg) return;
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  // 先清掉上一次的标记
-  svg.classList.remove('orch-trace-on');
-  svg.querySelectorAll('.orch-trace-node').forEach(el => el.classList.remove('orch-trace-node', 'orch-trace-node-err'));
-  svg.querySelectorAll('.orch-trace-edge').forEach(el => {
-    el.classList.remove('orch-trace-edge');
-    if (el.hasAttribute('data-orch-marker')) {
-      const m = el.getAttribute('data-orch-marker');
-      if (m) el.setAttribute('marker-end', m); else el.removeAttribute('marker-end');
-      el.removeAttribute('data-orch-marker');
-    }
-  });
-  svg.querySelectorAll('.orch-trace-label').forEach(el => el.classList.remove('orch-trace-label'));
-  svg.querySelectorAll('[data-orch-style]').forEach(el => {
-    el.setAttribute('style', el.getAttribute('data-orch-style'));
-    el.removeAttribute('data-orch-style');
-  });
-  if (!_orchTrace || !_orchTrace.steps.length) return;
-
-  svg.classList.add('orch-trace-on');
-  const idMap = window._orchIdMap || {};
-  const reEsc = x => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // 路径专用箭头（醒目红色），mermaid 默认箭头是灰色
-  let defs = svg.querySelector('defs');
-  if (!defs) { defs = document.createElementNS(SVGNS, 'defs'); svg.insertBefore(defs, svg.firstChild); }
-  if (!svg.querySelector('#orch-trace-arrow')) {
-    const marker = document.createElementNS(SVGNS, 'marker');
-    marker.setAttribute('id', 'orch-trace-arrow');
-    marker.setAttribute('viewBox', '0 0 10 10');
-    marker.setAttribute('refX', '9'); marker.setAttribute('refY', '5');
-    marker.setAttribute('markerWidth', '5'); marker.setAttribute('markerHeight', '5');
-    marker.setAttribute('orient', 'auto-start-reverse');
-    marker.setAttribute('markerUnits', 'strokeWidth');
-    const tip = document.createElementNS(SVGNS, 'path');
-    tip.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
-    tip.setAttribute('fill', '#ef4444');
-    marker.appendChild(tip);
-    defs.appendChild(marker);
-  }
-
-  // 节点：加醒目描边（报错节点用深红虚线）
-  const nodeGs = Array.from(svg.querySelectorAll('g.node'));
-  Object.keys(_orchTrace.nodes).forEach(instId => {
-    const safe = idMap[instId];
-    if (!safe) return;
-    const re = new RegExp('flowchart-' + reEsc(safe) + '-\\d+$');
-    const g = nodeGs.find(x => re.test(x.id || ''));
-    if (!g) return;
-    const info = _orchTrace.nodes[instId];
-    g.classList.add('orch-trace-node');
-    if (info.error) g.classList.add('orch-trace-node-err');
-    // mermaid classDef 把描边写在形状的内联 style（带 !important）上，样式表压不住，只能改内联并记下原值以便清除时还原
-    g.querySelectorAll(':scope > .label-container, :scope > g > .label-container').forEach(shape => {
-      shape.setAttribute('data-orch-style', shape.getAttribute('style') || '');
-      shape.style.setProperty('stroke', info.error ? '#7f1d1d' : '#ef4444', 'important');
-      shape.style.setProperty('stroke-width', '4px', 'important');
-      if (info.error) shape.style.setProperty('stroke-dasharray', '6 3', 'important');
-    });
-  });
-
-  // 连线：路径加粗变红并带流动动画，箭头换成红色；对应的 relationType 标签同步高亮
-  const edgePaths = Array.from(svg.querySelectorAll('path[data-id]'));
-  const labelEls = Array.from(svg.querySelectorAll('.edgeLabel [data-id], .edgeLabels [data-id]'));
-  _orchTrace.edges.forEach(key => {
-    const parts = key.split('|');
-    const from = idMap[parts[0]];
-    const to = idMap[parts[1]];
-    if (!from || !to) return;
-    const re = new RegExp('^L_' + reEsc(from) + '_' + reEsc(to) + '_\\d+$');
-    edgePaths.filter(p => re.test(p.getAttribute('data-id') || '')).forEach(p => {
-      p.classList.add('orch-trace-edge');
-      p.setAttribute('data-orch-marker', p.getAttribute('marker-end') || '');
-      p.setAttribute('marker-end', 'url(#orch-trace-arrow)');
-    });
-    labelEls.filter(l => re.test(l.getAttribute('data-id') || '')).forEach(l => {
-      const lg = l.closest('g.edgeLabel') || l;
-      lg.classList.add('orch-trace-label');
-    });
-  });
-}
-
-// 有查询结果时才显示「清除」按钮
-function syncOrchTraceClearBtn() {
-  const clearBtn = document.getElementById('orch-trace-clear');
-  if (clearBtn) clearBtn.style.display = _orchTrace ? '' : 'none';
 }
 
 // 在 Live Preview 的 mermaid 节点右上角叠加"删除叉"，hover 节点时显示，点击删除该实例
@@ -11722,6 +11531,7 @@ function orchSubChainByIndex(i) {
   const btn = document.getElementById('orch-generate-btn');
   btn.dataset.edit = '1';
   setOrchTarget('sub');
+  setOrchChainMeta(c);
 
   // 等待数据加载后恢复勾选与连接
   loadOrchData().then(() => {
@@ -11916,6 +11726,7 @@ async function generateOrchRootChain() {
       btn.dataset.edit = '';
     }
     setOrchTarget(isSub ? 'sub' : 'root');
+    refreshOrchChainMeta(isSub, savedId);
   } catch(e) {
     showToast('生成失败: ' + e.message, 'error');
   } finally {
@@ -12921,6 +12732,7 @@ async function orchLoadRootChainById(chainId) {
     const btn = document.getElementById('orch-generate-btn');
     btn.dataset.edit = '1';
     setOrchTarget('root');
+    setOrchChainMeta(c);
     loadOrchData().then(() => {
       // 先恢复画布上的节点实例与子链选择：根节点返回值定义的候选下拉依赖它们，
       // 必须在 applyOrchRootResponses 之前完成，否则节点/字段下拉无数据、无法回显已保存的选择。
