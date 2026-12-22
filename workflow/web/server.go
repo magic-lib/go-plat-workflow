@@ -1217,6 +1217,10 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "root_chain_edit_conflict"})
 			return
 		}
+		if errors.Is(err, workflow.ErrRootChainCycle) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "root_chain_cycle"})
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

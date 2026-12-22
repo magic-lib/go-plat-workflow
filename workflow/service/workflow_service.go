@@ -179,6 +179,9 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		chainPoolVersions:       cmap.New[*chainPoolEntry](),
 	}
 
+	// 根链保存前检查循环引用，存在则拒绝保存
+	s.dslBuilder.SetBeforeSaveRoot(s.checkRootChainCycle)
+
 	// 注入环境配置仓储，使所有告警（Node 执行失败 / 活动返回 nil 等）均按
 	// 环境变量级告警配置（各自飞书群）发送；环境未开启告警则不发送。
 	workflow.SetAlertEnvConfigStore(envConfigRepo)

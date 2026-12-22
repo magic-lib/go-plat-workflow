@@ -30,6 +30,8 @@ var (
 	ErrRootChainNotFound = fmt.Errorf("workflow: root chain not found")
 	// ErrRootChainEditConflict 保存根链草稿时编辑版本号已变化（其他页面先保存过），按乐观锁拒绝本次保存
 	ErrRootChainEditConflict = fmt.Errorf("workflow: root chain edit conflict")
+	// ErrRootChainCycle 根链沿引用关系向下会回到自己（循环引用），拒绝保存
+	ErrRootChainCycle = fmt.Errorf("workflow: root chain cycle")
 	// ErrProjectNotFound 项目未找到
 	ErrProjectNotFound = fmt.Errorf("workflow: project not found")
 	// ErrDSLBuildFailed DSL 组装失败

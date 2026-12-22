@@ -1143,15 +1143,28 @@ let _orchRootEdit = null;
 
 // 保存根链：其他页面已先保存过时后端返回 409 + code=root_chain_edit_conflict，
 // 提示后由用户决定是否强制覆盖，确认后 doRequest(true) 不带版本号重新提交，取消返回 null。
+// 存在循环引用时后端拒绝保存（code=root_chain_cycle），只提示循环路径，不提供强制保存，返回 null。
 async function apiRootChainSaveWithConfirm(doRequest) {
   try {
     return await doRequest(false);
   } catch (e) {
+    if (e.code === 'root_chain_cycle') { alertRootChainCycle(e); return null; }
     if (e.code !== 'root_chain_edit_conflict') throw e;
     const msg = String(e.message || '').replace(/^workflow: root chain edit conflict:\s*/, '');
     if (!window.confirm('⚠️ ' + msg + '\n\n继续保存会覆盖对方的修改。确定仍然覆盖吗？\n（取消则不保存，可刷新页面查看最新内容）')) return null;
-    return await doRequest(true);
+    try {
+      return await doRequest(true);
+    } catch (e2) {
+      if (e2.code !== 'root_chain_cycle') throw e2;
+      alertRootChainCycle(e2);
+      return null;
+    }
   }
+}
+
+function alertRootChainCycle(e) {
+  const path = String(e.message || '').replace(/^workflow: root chain cycle:\s*/, '');
+  window.alert('⚠️ 没有保存：根链存在循环引用。\n\n' + path + '\n\n请去掉其中一处引用后再保存。');
 }
 
 function escHtml(s) {
