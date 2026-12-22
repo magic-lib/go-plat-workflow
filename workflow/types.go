@@ -347,6 +347,9 @@ type SubChainDef struct {
 	RootChainRefs []*RootChainUsageRef `json:"root_chain_refs,omitempty"`
 	// MustInputParams 必须输入的参数列表（从 DSL 中 {{arguments.xxx}} 引用解析，不入库）
 	MustInputParams []string `json:"must_input_params"`
+	// CreatedAt、UpdatedAt 创建和最近保存时间，读库时填充，仅用于展示
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // RootChainUsageRef 引用某条记录（节点 / 子链 / activity）的根链信息，用于列表「Root 引用」列展示。
@@ -399,6 +402,9 @@ type RootChainDef struct {
 	RootResponses string `json:"root_responses,omitempty"`
 	// EditVersion 草稿编辑版本号：每次保存加 1，编排页保存时带回打开时的值，用于发现并发编辑覆盖
 	EditVersion int `json:"edit_version"`
+	// CreatedAt、UpdatedAt 创建和最近保存时间，读库时填充，仅用于展示
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 	// BaseEditVersion 本次保存所基于的编辑版本号（仅写库时使用，不返回）：非 nil 时按乐观锁校验，不一致返回 ErrRootChainEditConflict
 	BaseEditVersion *int `json:"-"`
 	// HasReleases 是否存在发布记录（存在时不允许删除该根链）
