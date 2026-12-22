@@ -113,6 +113,7 @@ tr:hover td { background: #f9fafb; }
    按钮包在单元格内的 div.actions 里，单元格保持 table-cell，行高、分隔线与其它列一致 */
 #root-table .actions .btn { white-space: nowrap; }
 #root-table td { vertical-align: middle; }
+#root-table th, #root-table td .badge { white-space: nowrap; } /* 表头、状态和版本标签不折行 */
 .code-cell { font-family: 'SF Mono', 'Fira Code', monospace; font-size: .8rem; color: var(--primary); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: .75rem; font-weight: 600; }
 .badge-on { background: #d1fae5; color: #065f46; }
