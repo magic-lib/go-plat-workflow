@@ -536,6 +536,9 @@ body.orch-linking, body.orch-linking * { cursor: crosshair !important; user-sele
 .log-level.info { background: #dbeafe; color: #1d4ed8; }
 .log-level.error { background: #fee2e2; color: #b91c1c; }
 .log-meta { color: var(--text-muted); font-size: .72rem; }
+.log-chain-tag { background: #e2e8f0; color: #334155; border-radius: 4px; padding: 0 6px; }
+.log-chain-tag.log-root-chain { background: #dbeafe; color: #1e40af; }
+.log-chain-tag.log-sub-chain { background: #fef3c7; color: #92400e; }
 .log-duration { color: #b45309; font-weight: 600; }
 .log-node-name { color: #1d4ed8; font-weight: 600; }
 .log-node-id { color: #0f766e; font-weight: 600; font-family: var(--font-mono); }
