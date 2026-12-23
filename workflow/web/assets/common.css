@@ -751,12 +751,16 @@ g.node:hover > .orch-node-mock, .orch-node-mock.orch-node-mock-on { opacity: 1; 
 .cf-add { color: #15803d; border-color: #16a34a; background: #f0fdf4; }
 .cf-del { color: #b91c1c; border-color: #dc2626; border-style: dashed; background: #fef2f2; }
 .cf-mod { color: #b45309; border-color: #d97706; background: #fffbeb; }
+.cf-ref { color: #1d4ed8; border-color: #2563eb; background: #eff6ff; }
 .cf-legend-note { color: var(--text-muted); }
 .compare-flow-summary { margin-bottom: 8px; font-size: .8rem; color: var(--text); }
 .compare-flow-summary .cf-sum-item { margin-right: 14px; }
 .compare-flow-summary details { margin-top: 4px; }
 .compare-flow-summary summary { cursor: pointer; color: var(--primary); }
-.compare-flow-summary ul { margin: 4px 0 0; padding-left: 20px; max-height: 120px; overflow: auto; }
+.compare-flow-summary ul { margin: 4px 0 0; padding-left: 20px; max-height: 320px; overflow: auto; }
+.cf-field { margin: 4px 0 8px; }
+.cf-field code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cf-field-note { color: var(--text-muted); }
 .compare-flow-panes { display: flex; gap: 12px; }
 .compare-flow-pane { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; }
 .compare-flow-pane-title { margin: 0; padding: 6px 10px; font-size: .8rem; font-weight: 600; border-bottom: 1px solid var(--border); background: #f8fafc; border-radius: 8px 8px 0 0; }
