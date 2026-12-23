@@ -6996,7 +6996,7 @@ function setCompareMode(mode) {
 }
 
 // releaseFlowModel 从一个发布版本的 DSL 快照里取出流程图需要的结构：
-// nodes：实例 ID → { type, name, sig }，sig 为该节点完整定义（含该实例的参数覆盖）按 key 排序后的 JSON，用于判断是否修改；
+// nodes：实例 ID → { type, name, def, sig }，def 为该节点完整定义（含该实例的参数覆盖），sig 为 def 按 key 排序后的 JSON，用于判断是否修改；
 // nodeIds / subIds：普通节点与子链实例；conns：去重后的连线（from_id / to_id / type）。
 // DSL 解析不出节点时回退发布记录里的 node_ids / sub_chain_ids / connections_data。
 function releaseFlowModel(rel) {
@@ -7008,11 +7008,8 @@ function releaseFlowModel(rel) {
   const nodes = {};
   (Array.isArray(meta.nodes) ? meta.nodes : []).forEach(n => {
     if (!n || !n.id) return;
-    nodes[n.id] = {
-      type: n.type || '',
-      name: n.name || '',
-      sig: JSON.stringify(sortJsonKeys({ node: n, param_overrides: overrides[n.id] || null })),
-    };
+    const def = sortJsonKeys({ node: n, param_overrides: overrides[n.id] || null });
+    nodes[n.id] = { type: n.type || '', name: n.name || '', def: def, sig: JSON.stringify(def) };
   });
   let rawConns = Array.isArray(meta.connections) ? meta.connections : [];
   if (!Object.keys(nodes).length) {
@@ -7044,14 +7041,51 @@ function releaseFlowModel(rel) {
   };
 }
 
+// maskStepRefs 把 steps.<实例ID> 引用里的实例 ID 抹掉，用于判断两段配置是否只有引用的来源节点不同
+function maskStepRefs(text) {
+  return String(text).replace(/\bsteps\.\w+/g, 'steps.*');
+}
+
+// diffNodeFields 逐字段比较同一节点两个版本的定义，返回 [{ path, before, after }]，缺失的一侧为 undefined。
+// 数组元素都带唯一的 key（参数）或 id（Activity）时按它配对，避免中间插入一项后面全部算作改动；否则按下标配对。
+function diffNodeFields(a, b, path, out) {
+  path = path || [];
+  out = out || [];
+  if (JSON.stringify(a) === JSON.stringify(b)) return out;
+  const isObj = v => !!v && typeof v === 'object';
+  if (!isObj(a) || !isObj(b) || Array.isArray(a) !== Array.isArray(b)) {
+    out.push({ path: path, before: a, after: b });
+    return out;
+  }
+  let l = a, r = b;
+  if (Array.isArray(a)) {
+    const toMap = (arr, k) => {
+      const m = new Map();
+      for (const x of arr) {
+        if (!x || typeof x !== 'object' || !x[k] || m.has(String(x[k]))) return null;
+        m.set(String(x[k]), x);
+      }
+      return m;
+    };
+    const by = ['key', 'id'].find(k => toMap(a, k) && toMap(b, k));
+    if (by) { l = Object.fromEntries(toMap(a, by)); r = Object.fromEntries(toMap(b, by)); }
+  }
+  Array.from(new Set(Object.keys(l).concat(Object.keys(r)))).forEach(k => diffNodeFields(l[k], r[k], path.concat(k), out));
+  return out;
+}
+
 // diffReleaseFlows 比较左右两个版本的流程结构：节点按实例 ID 配对，连线按「起点、终点、类型」配对。
-// 返回左右两图各自要标记的节点（del / mod、add / mod）与连线，以及变更清单。
+// 两边都有但配置不同的节点分两类：只有 steps 引用的来源节点不同为 ref（引用变更），其余为 mod（修改）。
+// 返回左右两图各自要标记的节点（del / mod / ref、add / mod / ref）与连线，以及变更清单。
 function diffReleaseFlows(L, R) {
   const left = {}, right = {};
-  const list = { add: [], del: [], mod: [], connAdd: [], connDel: [] };
+  const list = { add: [], del: [], mod: [], ref: [], connAdd: [], connDel: [] };
   Object.keys(L.nodes).forEach(id => {
     if (!R.nodes[id]) { left[id] = 'del'; list.del.push(id); }
-    else if (L.nodes[id].sig !== R.nodes[id].sig) { left[id] = 'mod'; right[id] = 'mod'; list.mod.push(id); }
+    else if (L.nodes[id].sig !== R.nodes[id].sig) {
+      const kind = maskStepRefs(L.nodes[id].sig) === maskStepRefs(R.nodes[id].sig) ? 'ref' : 'mod';
+      left[id] = kind; right[id] = kind; list[kind].push(id);
+    }
   });
   Object.keys(R.nodes).forEach(id => { if (!L.nodes[id]) { right[id] = 'add'; list.add.push(id); } });
   L.conns.forEach(c => { if (!R.connKeys.has(c.from_id + '\x00' + c.to_id + '\x00' + c.type)) list.connDel.push(c); });
@@ -7067,9 +7101,10 @@ const COMPARE_FLOW_MARKS = {
   add: { badge: '＋ 新增', stroke: '#16a34a', dash: '' },
   del: { badge: '－ 删除', stroke: '#dc2626', dash: '6 4' },
   mod: { badge: '✎ 修改', stroke: '#d97706', dash: '' },
+  ref: { badge: '↪ 引用变更', stroke: '#2563eb', dash: '' },
 };
 
-// addCompareFlowBadges 在有差异的节点标签最前面加一行文字标记（＋新增 / －删除 / ✎修改），不只靠颜色区分
+// addCompareFlowBadges 在有差异的节点标签最前面加一行文字标记（＋新增 / －删除 / ✎修改 / ↪引用变更），不只靠颜色区分
 function addCompareFlowBadges(syntax, idMap, marks) {
   const reEsc = x => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   let out = syntax;
@@ -7117,9 +7152,27 @@ function paintCompareFlowSvg(svg, idMap, marks, edgeMarks) {
   });
 }
 
+// buildCompareFlowSyntax 生成某版本流程图的 Mermaid 语法。
+// 对比页没有编排页的节点实例，这里用发布快照临时提供，让图上显示该版本的实例名称和实例 ID；
+// 否则同一节点定义的多个实例（如多个返回值节点）都显示成定义名，分不出是哪一个。
+function buildCompareFlowSyntax(model, defs) {
+  const prev = window._orchNodeInstances;
+  // 调用根链 / 参数输入 / 循环节点的摘要取自编排页状态，对比页没有这些数据，不传类型以免显示成「未选择」
+  const noType = [ORCH_CALL_NODE_TYPE, ORCH_INPUT_NODE_TYPE, ORCH_LOOP_NODE_TYPE];
+  window._orchNodeInstances = model.nodeIds.map(id => {
+    const n = model.nodes[id] || {};
+    return { instanceId: id, nodeId: id.split('__')[0], name: n.name || '', type: noType.includes(n.type) ? '' : (n.type || '') };
+  });
+  try {
+    return buildMermaidFromState(defs.nodes, defs.subChains, model.nodeIds, model.subIds, model.conns);
+  } finally {
+    window._orchNodeInstances = prev;
+  }
+}
+
 // renderCompareFlowPane 在一侧面板里画出某版本的流程图并标记差异
 async function renderCompareFlowPane(box, model, marks, edgeMarks, defs) {
-  const syntax0 = buildMermaidFromState(defs.nodes, defs.subChains, model.nodeIds, model.subIds, model.conns);
+  const syntax0 = buildCompareFlowSyntax(model, defs);
   const idMap = Object.assign({}, window._orchIdMap || {});
   const syntax = addCompareFlowBadges(syntax0, idMap, marks);
   const el = document.createElement('div');
@@ -7174,25 +7227,42 @@ function zoomCompareFlow(dir) {
   applyCompareFlowScale();
 }
 
-// compareFlowSummaryHtml 变更汇总：数量一行，展开后列出每一项（节点显示 ID 和快照名称）
+// compareNodeFieldsHtml 某个节点改了哪些字段：默认收起，展开后逐项显示左、右两个版本的值
+function compareNodeFieldsHtml(l, r) {
+  if (!l.def || !r.def) return '';
+  const fields = diffNodeFields(l.def, r.def);
+  if (!fields.length) return '<div class="cf-field-note">内容相同，只是排列顺序不同</div>';
+  const label = p => {
+    const s = p.join('.');
+    if (s.startsWith('node.configuration.arguments.')) return '参数 ' + s.slice('node.configuration.arguments.'.length);
+    if (s.startsWith('param_overrides')) return '参数覆盖' + s.slice('param_overrides'.length);
+    return s.replace(/^node\.(configuration\.)?/, '');
+  };
+  const val = v => v === undefined ? '<i>（无）</i>' : '<code>' + escHtml(typeof v === 'string' ? (v || '""') : JSON.stringify(v)) + '</code>';
+  return '<details class="cf-fields"><summary>改动 ' + fields.length + ' 处</summary>' + fields.map(f =>
+    '<div class="cf-field"><b>' + escHtml(label(f.path)) + '</b><div>左：' + val(f.before) + '</div><div>右：' + val(f.after) + '</div></div>').join('') + '</details>';
+}
+
+// compareFlowSummaryHtml 变更汇总：数量一行，展开后列出每一项（节点显示 ID 和快照名称，修改的节点再列出改动字段）
 function compareFlowSummaryHtml(diff, L, R) {
   const l = diff.list;
-  const total = l.add.length + l.del.length + l.mod.length + l.connAdd.length + l.connDel.length;
+  const total = l.add.length + l.del.length + l.mod.length + l.ref.length + l.connAdd.length + l.connDel.length;
   if (!total) return '<span>两个版本的流程结构和节点配置一致</span>';
   const nodeText = (id, model) => escHtml(id) + ((model.nodes[id] && model.nodes[id].name) ? ' · ' + escHtml(model.nodes[id].name) : '');
   const connText = c => escHtml(c.from_id) + ' → ' + escHtml(c.to_id) + '（' + escHtml(c.type) + '）';
   const items = [];
   l.add.forEach(id => items.push('<li><b>＋ 新增节点</b> ' + nodeText(id, R) + '</li>'));
   l.del.forEach(id => items.push('<li><b>－ 删除节点</b> ' + nodeText(id, L) + '</li>'));
-  l.mod.forEach(id => items.push('<li><b>✎ 修改节点</b> ' + nodeText(id, R) + '</li>'));
+  l.mod.forEach(id => items.push('<li><b>✎ 修改节点</b> ' + nodeText(id, R) + compareNodeFieldsHtml(L.nodes[id], R.nodes[id]) + '</li>'));
+  l.ref.forEach(id => items.push('<li><b>↪ 引用变更</b> ' + nodeText(id, R) + compareNodeFieldsHtml(L.nodes[id], R.nodes[id]) + '</li>'));
   l.connAdd.forEach(c => items.push('<li><b>＋ 新增连线</b> ' + connText(c) + '</li>'));
   l.connDel.forEach(c => items.push('<li><b>－ 删除连线</b> ' + connText(c) + '</li>'));
-  return '<span class="cf-sum-item">节点：新增 ' + l.add.length + '、删除 ' + l.del.length + '、修改 ' + l.mod.length + '</span>' +
+  return '<span class="cf-sum-item">节点：新增 ' + l.add.length + '、删除 ' + l.del.length + '、修改 ' + l.mod.length + '、引用变更 ' + l.ref.length + '</span>' +
     '<span class="cf-sum-item">连线：新增 ' + l.connAdd.length + '、删除 ' + l.connDel.length + '</span>' +
     '<details><summary>查看变更明细（' + total + ' 项）</summary><ul>' + items.join('') + '</ul></details>';
 }
 
-// renderCompareFlow 流程图对比：左右各画一张流程图，新增（绿）/ 删除（红虚线）/ 修改（橙）的节点和连线在图上标出
+// renderCompareFlow 流程图对比：左右各画一张流程图，新增（绿）/ 删除（红虚线）/ 修改（橙）/ 引用变更（蓝）的节点和连线在图上标出
 async function renderCompareFlow() {
   const leftSel = document.getElementById('compare-left');
   const rightSel = document.getElementById('compare-right');
