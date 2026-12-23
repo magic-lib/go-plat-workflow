@@ -35,9 +35,8 @@ custom: # 自定义配置
     # 注意只对「已发布上线」且「所在环境开启了告警」的 activity 生效，且必须曾收到过心跳
     #（从未上报心跳的属于未部署/已废弃，不告警）。
     activity_offline_alert_threshold_seconds: 60
-    # 持续离线时的重复提醒间隔（分钟）。0 = 只在首次判定时提醒一次。
-    # 持续离线超过 24 小时后自动停止提醒（视为长期下线），避免永久刷屏。
-    activity_offline_alert_remind_minutes: 30
+    # 持续离线时的重复提醒间隔（分钟），默认 1440（一天一次）。0 = 只在首次判定时提醒一次。
+    activity_offline_alert_remind_minutes: 1440
     # 是否启用跨副本根链失效广播（Redis pub/sub，复用各 env 已配置的 Redis）。
     # true  = 多副本部署：发布/回滚时广播通知各副本失效缓存，全副本即时切到新版本。
     # false = 单机部署：不创建 Redis 订阅与后台协程，省去开销（单机无需通知他人）。

@@ -43,8 +43,6 @@ const (
 	offlineCheckInterval = 30 * time.Second
 	// monitorRefreshInterval 刷新「已发布 activity 监控集合」的间隔
 	monitorRefreshInterval = 5 * time.Minute
-	// offlineGiveUp 持续离线超过该时长后停止重复提醒（视为长期下线，避免永久刷屏）
-	offlineGiveUp = 24 * time.Hour
 	// offlineStartupGrace 监控项的「纳入宽限期」：
 	// 已发布上线但【从未收到心跳】的 activity 也要告警（服务重启后原本就离线的不能漏报），
 	// 但刚启动 / 刚开启告警时心跳还没采集上来，需给一段时间的宽限，避免一次性误报全部。
@@ -121,7 +119,7 @@ type offlineDiag struct {
 
 // activityOfflineState 单个 activity 实例（project+env+ns+name）的离线告警状态。
 type activityOfflineState struct {
-	// offlineAt 首次判定离线的时间（用于「持续离线」时长与放弃提醒的判断）
+	// offlineAt 首次判定离线的时间（用于恢复通知里的离线时长）
 	offlineAt time.Time
 	// neverOnline 是否属于「从未收到过心跳」（区别于「曾在线后掉线」）
 	neverOnline bool
@@ -1053,11 +1051,6 @@ func (c *ActivityCollector) checkOfflineActivities() {
 			continue
 		}
 		st.lastSeenAt = last
-		// 长期下线（如已废弃的 worker）：超过 giveUp 后停止重复提醒并移出状态表，避免永久刷屏
-		if now.Sub(st.offlineAt) > offlineGiveUp {
-			delete(c.offline, ck)
-			continue
-		}
 		if setting.remind > 0 && now.Sub(st.lastAlertAt) >= setting.remind {
 			st.lastAlertAt = now
 			remindOffline = append(remindOffline, activityOfflineItem{
@@ -1102,10 +1095,6 @@ func (c *ActivityCollector) checkOfflineActivities() {
 			continue
 		}
 		st.neverOnline = true
-		if now.Sub(st.offlineAt) > offlineGiveUp {
-			delete(c.offline, ck)
-			continue
-		}
 		if setting.remind > 0 && now.Sub(st.lastAlertAt) >= setting.remind {
 			st.lastAlertAt = now
 			remindOffline = append(remindOffline, activityOfflineItem{
