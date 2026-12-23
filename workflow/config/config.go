@@ -67,9 +67,9 @@ const (
 	// DefaultActivityOfflineAlertThresholdSec 判定 Activity 离线所需的心跳中断时长（秒）。
 	// worker 每 10s 上报一次心跳，默认 60s（连续 6 次没收到即判定离线）。
 	DefaultActivityOfflineAlertThresholdSec = 60
-	// DefaultActivityOfflineAlertRemindMinutes 持续离线时的重复提醒间隔（分钟）。
+	// DefaultActivityOfflineAlertRemindMinutes 持续离线时的重复提醒间隔（分钟），默认一天一次。
 	// 0 表示只在首次判定时提醒一次。
-	DefaultActivityOfflineAlertRemindMinutes = 30
+	DefaultActivityOfflineAlertRemindMinutes = 24 * 60
 	// DefaultWorkflowLogRetentionDays 未配置日志保留天数时的默认值（半年）。
 	DefaultWorkflowLogRetentionDays = 180
 	// MinWorkflowLogRetentionDays 日志保留天数的下限（小于该值按 10 天处理）。

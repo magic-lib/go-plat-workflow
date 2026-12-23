@@ -166,7 +166,10 @@ func TestOfflineAlertRemind(t *testing.T) {
 		t.Fatalf("未收到首次离线告警")
 	}
 
-	// 未到重复提醒间隔（默认 30 分钟）→ 不再发送
+	// 未到重复提醒间隔（默认一天）→ 不再发送
+	c.offlineMu.Lock()
+	c.offline[key].lastAlertAt = now.Add(-23 * time.Hour)
+	c.offlineMu.Unlock()
 	c.checkOfflineActivities()
 	select {
 	case msg := <-sender.ch:
@@ -174,9 +177,10 @@ func TestOfflineAlertRemind(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	// 手动把上次告警时间提前 1 小时 → 应再次提醒
+	// 离线满一天 → 再提醒一次，且仍是「持续离线」，不能清掉状态后当成新离线
 	c.offlineMu.Lock()
-	c.offline[key].lastAlertAt = now.Add(-time.Hour)
+	c.offline[key].offlineAt = now.Add(-25 * time.Hour)
+	c.offline[key].lastAlertAt = now.Add(-25 * time.Hour)
 	c.offlineMu.Unlock()
 	c.checkOfflineActivities()
 	select {
@@ -186,6 +190,15 @@ func TestOfflineAlertRemind(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("未收到持续离线提醒")
+	}
+
+	// 当天已提醒过 → 后续巡检不再发送
+	c.checkOfflineActivities()
+	c.checkOfflineActivities()
+	select {
+	case msg := <-sender.ch:
+		t.Fatalf("一天内不应重复告警: %s", msg)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 
