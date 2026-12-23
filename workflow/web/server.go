@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-utils/logs"
@@ -220,6 +221,8 @@ func (ws *WebServer) registerRoutes() {
 	// 流程执行路径查看页的只读分享：登录后生成分享链接；凭分享 token 免登录取数
 	ws.mux.HandleFunc("POST /api/flow-view/share", ws.handleCreateFlowShare)
 	ws.mux.HandleFunc("GET /api/flow-view/shared", ws.handleGetFlowShare)
+	// 登录态下取画图用的链结构（按 trace 执行的版本）
+	ws.mux.HandleFunc("GET /api/flow-view/chain", ws.handleGetFlowChain)
 	// 凭分享 token 生成流程执行路径图片（PNG/SVG），供业务后台调用后保存
 	ws.mux.HandleFunc("GET /api/flow-view/image", ws.handleFlowShareImage)
 	// 公共静态资源（CSS / JS）
@@ -1096,7 +1099,7 @@ func (ws *WebServer) handleExecuteSubChain(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "parse sub chain dsl failed: "+err.Error())
 		return
 	}
-	ws.executeDraftChain(w, r, &req, &ruleChain, payloadMap, "subchain-test:"+req.Project+":"+req.ChainID)
+	ws.executeTestChain(w, r, &req, &ruleChain, payloadMap, "subchain-test:"+req.Project+":"+req.ChainID, "")
 }
 
 // ============================================================
@@ -1723,6 +1726,8 @@ type executeRequest struct {
 	NodeMockOverrides map[string]*nodemock.Config `json:"node_mock_overrides"`
 	// UseMock 草稿调试执行时是否使用节点 Mock（发布版本执行忽略）
 	UseMock bool `json:"use_mock"`
+	// ReleaseVersion 大于 0 时执行该发布版本的快照（发布记录列表里的「测试」），不要求是当前生效版本
+	ReleaseVersion int `json:"release_version"`
 	// BaseEditVersion 保存根链时带上打开时的 edit_version，用于乐观锁；不传则不校验（强制覆盖）
 	BaseEditVersion *int `json:"base_edit_version"`
 }
@@ -1798,6 +1803,22 @@ func (ws *WebServer) handleExecuteWorkflow(w http.ResponseWriter, r *http.Reques
 		req.ChainID = def.ChainID
 	}
 
+	// 测试指定的发布版本：执行该版本的快照，节点 Mock 不生效，日志记录该版本号
+	if req.ReleaseVersion > 0 {
+		ruleChain, releaseID, err := ws.loadReleaseChain(r.Context(), req.Project, req.ChainID, req.ReleaseVersion)
+		if err != nil {
+			if errors.Is(err, workflow.ErrReleaseNotFound) {
+				writeError(w, http.StatusNotFound, fmt.Sprintf("发布版本 v%d 不存在或已删除", req.ReleaseVersion))
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		r = r.WithContext(nodemock.WithoutConfigs(r.Context()))
+		ws.executeTestChain(w, r, &req, ruleChain, payloadMap, "release-test:"+req.Project+":"+releaseID, releaseID)
+		return
+	}
+
 	// 生产模式：执行当前发布版本（忽略编排配置，使用发布快照）。
 	// 与线上按 chain_key 调用（InvokeRootChain）走同一条路径：入参包成流程上下文（{{arguments.x}} 可取值），
 	// 入参校验/过滤、嵌入子链加载与线上一致；引擎池按发布版本隔离，执行后不卸载，不影响线上实例。
@@ -1847,19 +1868,33 @@ func (ws *WebServer) handleExecuteWorkflow(w http.ResponseWriter, r *http.Reques
 		r = r.WithContext(nodemock.WithConfigs(r.Context(), ruleChain.RuleChain.ID, mocks))
 	}
 
-	ws.executeDraftChain(w, r, &req, &ruleChain, payloadMap, "")
+	ws.executeTestChain(w, r, &req, &ruleChain, payloadMap, "", "")
 }
 
-// executeDraftChain 草稿执行链 DSL（根链测试与子链测试共用），按环境把运行数据打入对应 Redis，
+// loadReleaseChain 取指定发布版本的 DSL 快照与版本标识（形如 R000005@3）；版本不存在或已删除返回 workflow.ErrReleaseNotFound。
+func (ws *WebServer) loadReleaseChain(ctx context.Context, project, chainID string, version int) (*types.RuleChain, string, error) {
+	release, err := ws.svc.GetRootChainRelease(ctx, project, chainID, version, false)
+	if err != nil {
+		return nil, "", fmt.Errorf("get release v%d: %w", version, err)
+	}
+	ruleChain := &types.RuleChain{}
+	if err := json.Unmarshal([]byte(release.DSLJSON), ruleChain); err != nil {
+		return nil, "", fmt.Errorf("parse release v%d dsl: %w", version, err)
+	}
+	return ruleChain, fmt.Sprintf("%s@%d", release.ChainID, release.Version), nil
+}
+
+// executeTestChain 测试执行链 DSL（根链草稿、指定发布版本与子链测试共用），按环境把运行数据打入对应 Redis，
 // 记录执行日志并返回统一结构（http_status / trace_id / result / env_name / error）。
-// poolKey 非空时用作引擎池 key，与同 ID 的其它实例隔离。
-func (ws *WebServer) executeDraftChain(w http.ResponseWriter, r *http.Request, req *executeRequest, ruleChain *types.RuleChain, payloadMap map[string]any, poolKey string) {
+// poolKey 非空时用作引擎池 key，与同 ID 的其它实例隔离；releaseID 非空表示执行的是该发布版本，写入节点日志。
+func (ws *WebServer) executeTestChain(w http.ResponseWriter, r *http.Request, req *executeRequest, ruleChain *types.RuleChain, payloadMap map[string]any, poolKey, releaseID string) {
 	req.TraceId = id.GetUUID(req.TraceId)
 	startTime := time.Now().UnixMilli()
 	result, err := ws.svc.ExecuteRootChainByID(r.Context(), ruleChain, payloadMap, req.Project, req.EnvName, req.TraceId, &rulegox.ActivityFlowConfig{
-		UseCache: false,
-		IsAsync:  false,
-		PoolKey:  poolKey,
+		UseCache:           false,
+		IsAsync:            false,
+		PoolKey:            poolKey,
+		RootChainReleaseID: releaseID,
 	})
 	cost := time.Now().UnixMilli() - startTime
 

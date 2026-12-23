@@ -169,8 +169,7 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("有效期最长 %d 小时", int(flowShareMaxTTL.Hours())))
 		return
 	}
-	rootChain, err := ws.svc.GetRootChain(r.Context(), project, req.ChainID)
-	if err != nil {
+	if _, err := ws.svc.GetRootChain(r.Context(), project, req.ChainID); err != nil {
 		if errors.Is(err, workflow.ErrRootChainNotFound) {
 			writeError(w, http.StatusNotFound, "root chain not found")
 			return
@@ -179,16 +178,12 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if req.SubChainID != "" {
-		_, err := findFlowShareSubChain(r.Context(), rootChain.SubChainIDs, req.SubChainID,
-			func(ctx context.Context, id string) (*workflow.SubChainDef, error) {
-				return ws.svc.GetSubChain(ctx, project, id)
-			})
+		_, status, err := ws.loadFlowChain(r.Context(), project, req.ChainID, req.SubChainID, req.TraceID, true)
 		if err != nil {
-			if errors.Is(err, workflow.ErrSubChainNotFound) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("子链 %s 不在根链 %s 下", req.SubChainID, req.ChainID))
-				return
+			if status == http.StatusNotFound {
+				status = http.StatusBadRequest
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeError(w, status, err.Error())
 			return
 		}
 	}
@@ -248,6 +243,8 @@ type flowShareChain struct {
 	NodeNameOverrides   string `json:"node_name_overrides"`
 	NodeSwitchOverrides string `json:"node_switch_overrides"`
 	DSLJSON             string `json:"dsl_json"`
+	// VersionText 说明画的是哪个版本：发布版本 v30 / 草稿执行，显示当前编排；没有执行记录时为空
+	VersionText string `json:"version_text,omitempty"`
 }
 
 type flowShareNode struct {
@@ -350,7 +347,8 @@ func findFlowShareSubChain(ctx context.Context, rootSubChainIDs, target string,
 	level := splitCommaIDs(rootSubChainIDs)
 	for depth := 0; depth < flowShareMaxSubChainDepth && len(level) > 0; depth++ {
 		var next []string
-		for _, id := range level {
+		for _, instID := range level {
+			id := flowBaseID(instID) // 引用里存的是实例 ID（F000006__3g1ga），子链按子链 ID 查
 			if visited[id] {
 				continue
 			}
@@ -430,47 +428,11 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 		return nil, http.StatusBadRequest, err
 	}
 
-	chain, err := ws.svc.GetRootChain(r.Context(), p.Project, p.ChainID)
-	if err != nil {
-		if errors.Is(err, workflow.ErrRootChainNotFound) {
-			return nil, http.StatusNotFound, errors.New("root chain not found")
-		}
-		return nil, http.StatusInternalServerError, err
-	}
-	view := flowShareChain{
-		ChainID:             chain.ChainID,
-		Name:                chain.Name,
-		NodeIDs:             chain.NodeIDs,
-		SubChainIDs:         chain.SubChainIDs,
-		ConnectionsData:     chain.ConnectionsData,
-		NodeNameOverrides:   chain.NodeNameOverrides,
-		NodeSwitchOverrides: chain.NodeSwitchOverrides,
-		DSLJSON:             slimFlowDSL(chain.DSLJSON),
-	}
-
-	// 带 sub_chain_id 时改画该子链的节点图，执行记录也只取该子链里节点的；子链必须是这个根链用到的（含嵌套）
+	// 发布版本的执行画当时发布的流程图；带 sub_chain_id 时改画该子链的节点图，执行记录也只取该子链里节点的
 	subChainID := strings.TrimSpace(r.URL.Query().Get("sub_chain_id"))
-	if subChainID != "" {
-		sub, err := findFlowShareSubChain(r.Context(), chain.SubChainIDs, subChainID,
-			func(ctx context.Context, id string) (*workflow.SubChainDef, error) {
-				return ws.svc.GetSubChain(ctx, p.Project, id)
-			})
-		if err != nil {
-			if errors.Is(err, workflow.ErrSubChainNotFound) {
-				return nil, http.StatusNotFound, fmt.Errorf("子链 %s 不在根链 %s 下", subChainID, chain.ChainID)
-			}
-			return nil, http.StatusInternalServerError, err
-		}
-		view = flowShareChain{
-			ChainID:             sub.ChainID,
-			Name:                sub.Name,
-			NodeIDs:             sub.NodeIDs,
-			SubChainIDs:         sub.SubChainIDs,
-			ConnectionsData:     sub.ConnectionsData,
-			NodeNameOverrides:   sub.NodeNameOverrides,
-			NodeSwitchOverrides: sub.NodeSwitchOverrides,
-			DSLJSON:             slimFlowDSL(sub.DSLJSON),
-		}
+	view, status, err := ws.loadFlowChain(r.Context(), p.Project, p.ChainID, subChainID, traceID, true)
+	if err != nil {
+		return nil, status, err
 	}
 
 	// 只返回本链引用到的节点定义
@@ -560,7 +522,7 @@ func (ws *WebServer) loadFlowShare(r *http.Request) (*flowShareData, int, error)
 		TraceID:    traceID,
 		TraceBound: p.TraceID != "",
 		SubChainID: subChainID,
-		Chain:      view,
+		Chain:      *view,
 		Nodes:      nodes,
 		SubChains:  subChains,
 		Logs:       logs,

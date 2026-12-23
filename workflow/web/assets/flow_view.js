@@ -1,6 +1,7 @@
 // 流程执行路径查看页（/flow-view）：渲染根链流程图，并按 trace_id 高亮执行路径。
 // 用法：/flow-view?project=yangloan&chain_id=R000012&trace_id=xxx
 // 带 sub_chain_id 时改画该子链的节点图，执行路径只看该子链里节点的日志：/flow-view?project=xx&chain_id=R000012&sub_chain_id=S000003&trace_id=xxx
+// 带 trace_id 时画当时执行的发布版本；草稿执行没有快照，画当前编排。
 // 免登录嵌入：在编排页生成分享链接，地址里带 share=<只读分享 token>，此时只走 /api/flow-view/shared 一个接口。
 // 按根链分享的 token 不绑 trace，地址里的 trace_id 可换成该根链下任意一次执行；早期按单次执行分享的 token 仍只看绑定的那条。
 // 独立轻量实现，不依赖 common.js；节点配色、标签、路径高亮规则与编排页 Live Preview 保持一致。
@@ -492,6 +493,7 @@
 
   function renderInfo(chain, trace, logsCount, totalMs, startText) {
     const parts = ['<b>' + esc(chain.name || chain.chain_id) + '</b>', esc(chain.chain_id)];
+    if (chain.version_text) parts.push(esc(chain.version_text));
     if (traceId) {
       parts.push('traceId: ' + esc(traceId));
       if (!trace) parts.push('执行路径查询中…');
@@ -528,8 +530,12 @@
       traceId = data.trace_id || '';
       return { chain: data.chain, nodeDefs: data.nodes || [], subChains: data.sub_chains || [], logsPromise: Promise.resolve(data.logs || []) };
     }
+    const q = new URLSearchParams();
+    if (chainId) q.set('chain_id', chainId);
+    if (subChainId) q.set('sub_chain_id', subChainId);
+    if (traceId) q.set('trace_id', traceId);
     const [chain, nodeDefs] = await Promise.all([
-      subChainId ? api('/api/sub-chains/' + encodeURIComponent(subChainId)) : api('/api/root-chains/' + encodeURIComponent(chainId)),
+      api('/api/flow-view/chain?' + q.toString()),
       api('/api/nodes'),
     ]);
     // 用到子链时再取子链列表，按大类给子链配色
