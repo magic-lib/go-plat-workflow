@@ -8977,12 +8977,13 @@ function refreshOrchConnWarns() {
     const type = typeEl ? typeEl.value : '';
     let level = '';
     let msg = '';
-    if (fromId && !orchConnNeedsSwitch(type)) {
-      // 反向校验：Success / Failure（留空=Success）是默认分支，若起点仍配了 switch_condition，
-      // 输出会按条件走自定义分支，该 Success/Failure 分支很可能不会命中 → 流程走错
+    // Failure 不算冲突：节点执行报错时固定走 Failure，与是否配置 switch_condition 无关
+    if (fromId && !orchConnNeedsSwitch(type) && String(type).trim() !== 'Failure') {
+      // 反向校验：Success（留空=Success）是默认分支，若起点仍配了 switch_condition，
+      // 输出会按条件走自定义分支，该 Success 分支很可能不会命中 → 流程走错
       const kind = orchConnFromKind(fromId);
       const subSw = kind === 'sub' ? String((_orchSwitchOverrides || {})[fromId] || '').trim() : '';
-      if (subSw && String(type).trim() !== 'Failure') {
+      if (subSw) {
         level = 'conflict';
         msg = '关系「' + (String(type).trim() || 'Success') + '」是默认分支，但起点子链实例 ' + fromId + ' 配置了 switch_condition，' +
               '输出会按条件走自定义分支，该分支很可能不会命中。可点击此处清空该子链实例的路由条件。';
@@ -9033,6 +9034,10 @@ function refreshOrchConnWarns() {
     }
     row.classList.toggle('conn-row-cond-error', level === 'error');
     row.classList.toggle('conn-row-cond-warn', level === 'warn' || level === 'conflict');
+    // 配了路由条件的起点再连 Failure：不是冲突，只用浅色背景标识这是报错时走的分支
+    const isErrorBranch = String(type).trim() === 'Failure' && orchInstanceSwitchText(fromId) !== '';
+    row.classList.toggle('conn-row-error-branch', isErrorBranch);
+    row.title = isErrorBranch ? '起点配置了 switch_condition，这条 Failure 只在节点执行报错时走' : '';
     if (warnEl) {
       warnEl.style.display = level ? 'inline-flex' : 'none';
       warnEl.dataset.level = level;
@@ -9059,7 +9064,7 @@ function updateOrchConnCondSummary(count, conflictCount) {
   }
   if (conflictCount) {
     html += '<div class="orch-cond-summary-conflict">⚠️ 有 ' + conflictCount +
-            ' 条连接的关系是 Success/Failure（含留空），但起点仍配置了 switch_condition，' +
+            ' 条连接的关系是 Success（含留空），但起点仍配置了 switch_condition，' +
             '输出会走自定义分支导致该连接可能不命中、流程走错。请点击行内的「⚠️ 路由冲突」清空。</div>';
   }
   el.innerHTML = html;
@@ -11261,6 +11266,11 @@ window.addEventListener('resize', () => {
 function centerOrchPreview() {
   const area = document.getElementById('orch-preview');
   if (!area) return;
+  // 正在定位某条连线时，重绘或缩放后继续对准它
+  if (_orchLocatedRow) {
+    locateOrchEdge(_orchLocatedRow);
+    if (_orchLocatedRow) return;
+  }
   area.scrollLeft = Math.max(0, (area.scrollWidth - area.clientWidth) / 2);
   area.scrollTop = Math.max(0, (area.scrollHeight - area.clientHeight) / 2);
 }
@@ -11285,7 +11295,7 @@ function initOrchPreviewPan() {
       const dx = ev.clientX - startX, dy = ev.clientY - startY;
       area.scrollLeft = startLeft - dx;
       area.scrollTop = startTop - dy;
-      window.scrollTo(startPageX, startPageY - dy);
+      if (!document.body.classList.contains('orch-edge-locating')) window.scrollTo(startPageX, startPageY - dy);
     };
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
@@ -11668,6 +11678,65 @@ function selectOrchConnRows(fromId, toId) {
   if (typeInput) typeInput.focus({ preventScroll: true });
 }
 
+// 点左侧 Connections 的关系输入框时，在图上高亮对应连线。图通常比一屏高得多，定位期间把右侧面板
+// 固定在视口内、改为图内滚动（body.orch-edge-locating），不滚动页面，避免输入框被滚走；焦点或点击离开后恢复。
+let _orchLocatedRow = null;
+
+function locateOrchEdge(row) {
+  document.querySelectorAll('#orch-preview .orch-edge-located').forEach(el => el.classList.remove('orch-edge-located'));
+  const area = document.getElementById('orch-preview');
+  const layout = document.querySelector('.orch-layout');
+  if (!area || !layout) return;
+  _orchLocatedRow = row && row.isConnected ? row : null;
+  const from = _orchLocatedRow ? _orchLocatedRow.querySelector('[data-role="orch-from"]').value : '';
+  const to = _orchLocatedRow ? _orchLocatedRow.querySelector('[data-role="orch-to"]').value : '';
+  const edgeMap = window._orchEdgeMap || {};
+  const key = Object.keys(edgeMap).find(k => edgeMap[k].from_id === from && edgeMap[k].to_id === to);
+  const byKey = sel => Array.from(area.querySelectorAll(sel))
+    .find(el => String(el.getAttribute('data-id') || '').replace(/_\d+$/, '') === key);
+  const path = key ? byKey('path[data-id]') : null;
+  const locating = document.body.classList.contains('orch-edge-locating');
+  if (!path) {
+    if (locating) {
+      document.body.classList.remove('orch-edge-locating');
+      layout.style.minHeight = '';
+    }
+    return;
+  }
+  if (!locating) {
+    // 固定后右侧变矮，先锁住布局高度，避免页面变短导致滚动位置跳动
+    layout.style.minHeight = layout.offsetHeight + 'px';
+    document.body.classList.add('orch-edge-locating');
+  }
+  path.classList.add('orch-edge-located');
+  const inner = byKey('g.edgeLabel [data-id]');
+  const label = inner ? inner.closest('g.edgeLabel') : null;
+  if (label) label.classList.add('orch-edge-located');
+  area.querySelectorAll('g.node[data-orch-inst]').forEach(g => {
+    const id = g.getAttribute('data-orch-inst');
+    if (id === from || id === to) g.classList.add('orch-edge-located');
+  });
+  const box = (label || path).getBoundingClientRect();
+  const view = area.getBoundingClientRect();
+  area.scrollLeft += box.left + box.width / 2 - view.left - area.clientWidth / 2;
+  area.scrollTop += box.top + box.height / 2 - view.top - area.clientHeight / 2;
+}
+
+document.addEventListener('focusin', (e) => {
+  const input = e.target.closest ? e.target.closest('#orch-conn-container [data-role="orch-type"]') : null;
+  if (!input) return;
+  const row = input.closest('.orch-conn-row');
+  if (!row.classList.contains('orch-conn-row-active')) {
+    document.querySelectorAll('#orch-conn-container .orch-conn-row-active').forEach(r => r.classList.remove('orch-conn-row-active'));
+    row.classList.add('orch-conn-row-active');
+  }
+  locateOrchEdge(row);
+});
+['focusin', 'mousedown'].forEach(type => document.addEventListener(type, (e) => {
+  if (!_orchLocatedRow || !e.target.closest) return;
+  if (!e.target.closest('#orch-conn-container, .conn-type-pop, .orch-right')) locateOrchEdge(null);
+}));
+
 // Live Preview 拖拽连线：拖拽结束后的那次 click 不应打开节点编辑器
 let _orchLinkJustDragged = false;
 
@@ -11981,7 +12050,7 @@ async function generateOrchRootChain() {
       .map(c => '· ' + c.fromId + ' → 「' + c.type + '」（路由条件来源：' + (c.from === 'override' ? '本链实例设置' : '节点定义') + '）')
       .join('；');
     const more = connConflicts.length > 5 ? ' …（共 ' + connConflicts.length + ' 条）' : '';
-    showToast('⚠️ 有 ' + connConflicts.length + ' 条连接用的是 Success/Failure，但起点仍配置了 switch_condition：' +
+    showToast('⚠️ 有 ' + connConflicts.length + ' 条连接用的是 Success，但起点仍配置了 switch_condition：' +
               lines + more + '。这些分支可能不会命中、流程会走错，请清空对应路由条件。已照常保存。', 'error');
   }
 

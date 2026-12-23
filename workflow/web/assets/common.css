@@ -425,6 +425,7 @@ body.orch-viewonly .orch-hide-in-view { display: none; }
 .orch-conn-row .orch-cond-warn:hover { filter: brightness(.95); }
 .orch-conn-row.conn-row-cond-error { background: #fef2f2; border-radius: 4px; padding: 4px; }
 .orch-conn-row.conn-row-cond-warn { background: #fffbeb; border-radius: 4px; padding: 4px; }
+.orch-conn-row.conn-row-error-branch { background: #e0f2fe; border-radius: 4px; padding: 4px; }
 .orch-cond-summary { background: #fef2f2; border: 1px solid #fca5a5; color: #b91c1c; border-radius: 6px; padding: 7px 10px; margin-bottom: 8px; font-size: .78rem; line-height: 1.5; }
 .orch-cond-summary .orch-cond-summary-conflict { margin-top: 4px; padding-top: 4px; border-top: 1px dashed #fca5a5; color: #b45309; }
 /* Preview in orchestrate */
@@ -468,6 +469,12 @@ g.node.orch-link-target { filter: drop-shadow(0 0 5px #6366f1); }
 /* Live Preview 连线标签：可点击定位到左侧 Connections 记录 */
 .orch-edge-label { cursor: pointer; }
 .orch-edge-label:hover .labelBkg, .orch-edge-label:hover span { color: #4f46e5; text-decoration: underline; }
+/* 点左侧关系输入框时：图固定在视口内并高亮对应连线及两端节点（见 locateOrchEdge） */
+body.orch-edge-locating .orch-right { align-self: start; height: calc(100vh - 48px); }
+body.orch-edge-locating .orch-preview-area { flex: 1 1 0 !important; }
+#orch-preview path.orch-edge-located { stroke: #6366f1 !important; stroke-width: 4px !important; }
+#orch-preview .edgeLabel.orch-edge-located .labelBkg { outline: 2px solid #6366f1; outline-offset: -2px; }
+g.node.orch-edge-located { filter: drop-shadow(0 0 5px #6366f1); }
 body.orch-linking, body.orch-linking * { cursor: crosshair !important; user-select: none; }
 .orch-preview-empty { text-align: center; color: var(--text-muted); padding: 40px; font-size: .9rem; }
 /* 已选节点表中链路中间节点（有父节点也有子节点）的锁定提示，删除按钮被隐藏 */
