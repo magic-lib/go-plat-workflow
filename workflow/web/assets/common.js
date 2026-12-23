@@ -8977,12 +8977,13 @@ function refreshOrchConnWarns() {
     const type = typeEl ? typeEl.value : '';
     let level = '';
     let msg = '';
-    if (fromId && !orchConnNeedsSwitch(type)) {
-      // 反向校验：Success / Failure（留空=Success）是默认分支，若起点仍配了 switch_condition，
-      // 输出会按条件走自定义分支，该 Success/Failure 分支很可能不会命中 → 流程走错
+    // Failure 不算冲突：节点执行报错时固定走 Failure，与是否配置 switch_condition 无关
+    if (fromId && !orchConnNeedsSwitch(type) && String(type).trim() !== 'Failure') {
+      // 反向校验：Success（留空=Success）是默认分支，若起点仍配了 switch_condition，
+      // 输出会按条件走自定义分支，该 Success 分支很可能不会命中 → 流程走错
       const kind = orchConnFromKind(fromId);
       const subSw = kind === 'sub' ? String((_orchSwitchOverrides || {})[fromId] || '').trim() : '';
-      if (subSw && String(type).trim() !== 'Failure') {
+      if (subSw) {
         level = 'conflict';
         msg = '关系「' + (String(type).trim() || 'Success') + '」是默认分支，但起点子链实例 ' + fromId + ' 配置了 switch_condition，' +
               '输出会按条件走自定义分支，该分支很可能不会命中。可点击此处清空该子链实例的路由条件。';
@@ -9059,7 +9060,7 @@ function updateOrchConnCondSummary(count, conflictCount) {
   }
   if (conflictCount) {
     html += '<div class="orch-cond-summary-conflict">⚠️ 有 ' + conflictCount +
-            ' 条连接的关系是 Success/Failure（含留空），但起点仍配置了 switch_condition，' +
+            ' 条连接的关系是 Success（含留空），但起点仍配置了 switch_condition，' +
             '输出会走自定义分支导致该连接可能不命中、流程走错。请点击行内的「⚠️ 路由冲突」清空。</div>';
   }
   el.innerHTML = html;
@@ -11981,7 +11982,7 @@ async function generateOrchRootChain() {
       .map(c => '· ' + c.fromId + ' → 「' + c.type + '」（路由条件来源：' + (c.from === 'override' ? '本链实例设置' : '节点定义') + '）')
       .join('；');
     const more = connConflicts.length > 5 ? ' …（共 ' + connConflicts.length + ' 条）' : '';
-    showToast('⚠️ 有 ' + connConflicts.length + ' 条连接用的是 Success/Failure，但起点仍配置了 switch_condition：' +
+    showToast('⚠️ 有 ' + connConflicts.length + ' 条连接用的是 Success，但起点仍配置了 switch_condition：' +
               lines + more + '。这些分支可能不会命中、流程会走错，请清空对应路由条件。已照常保存。', 'error');
   }
 
