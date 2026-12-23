@@ -67,6 +67,11 @@ func (r *RootChainReleaseRepo) GetByVersion(ctx context.Context, project, chainI
 	return m.ToDef(), nil
 }
 
+// GetByVersionUnscoped 同 GetByVersion，但已删除（软删除）的版本也能查到，供查看历史执行用。
+func (r *RootChainReleaseRepo) GetByVersionUnscoped(ctx context.Context, project, chainID string, version int) (*workflow.RootChainReleaseDef, error) {
+	return (&RootChainReleaseRepo{db: r.db.Unscoped()}).GetByVersion(ctx, project, chainID, version)
+}
+
 // GetCurrent 查询当前生产环境使用的发布版本。
 // 整行带 dsl_json 等大字段，参与排序会超出 sort_buffer_size（Error 1038），因此只在子查询里按 id 排序，再按主键取整行；
 // 发布过程中可能短暂存在两条生效记录，取 id 最小（切换前）的一条。

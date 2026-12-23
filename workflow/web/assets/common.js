@@ -7319,7 +7319,7 @@ async function viewReleaseDsl(version) {
 }
 
 // executeRelease 直接从发布记录列表缓存中取当前版本行的完整记录（含 dsl_json），
-// 用 chain_id（格式如 R000012）作为 ID 加载并打开 Execute 面板进行测试，避免再发请求加载更多内容到内存。
+// 用 chain_id（格式如 R000012）作为 ID 加载并打开 Execute 面板，测试的就是这一行的发布版本（不是草稿，也不要求是生效版本），避免再发请求加载更多内容到内存。
 async function executeRelease(version) {
   const rel = window._releasesCache ? window._releasesCache[version] : null;
   if (!rel) { showToast('请先刷新发布记录列表后再试', 'error'); return; }
@@ -7327,13 +7327,12 @@ async function executeRelease(version) {
   const c = {
     chain_id: _releaseChainId,
     chain_key: rel.chain_key || _releaseChainId,
-    name: rel.name || ('v' + version),
+    name: (rel.name || _releaseChainId) + '（发布版本 v' + version + '）',
+    release_version: version,
     dsl_json: rel.dsl_json,
     node_ids: rel.node_ids || '',
     sub_chain_ids: rel.sub_chain_ids || '',
   };
-  // 使用完毕后清空缓存，避免历史记录长期驻留内存
-  window._releasesCache = {};
   loadToExecute(c);
 }
 
@@ -7654,6 +7653,8 @@ function loadToExecute(c, isSubChain) {
   openExecuteModal();
   // 子链测试时记下子链 ID，执行改走子链执行接口
   window._execSubChainId = isSubChain ? (c.chain_id || '') : '';
+  // 从发布记录打开时记下版本号，执行该发布版本；其它入口为 0（执行草稿）
+  window._execReleaseVersion = c.release_version || 0;
   refreshExecMockOption(c, isSubChain);
   const resultBox = document.getElementById('exec-result');
   if (resultBox) resultBox.textContent = '点击执行按钮开始...';
@@ -7683,7 +7684,7 @@ function loadToExecute(c, isSubChain) {
 
   rebuildConnDatalist();
   refreshConnSuggestions();
-  showToast((isSubChain ? '已加载子链: ' : '已加载根链: ') + esc(c.chain_id), 'success');
+  showToast((isSubChain ? '已加载子链: ' : '已加载根链: ') + esc(c.chain_id) + (c.release_version ? ' v' + c.release_version : ''), 'success');
 }
 
 function openExecuteModal() {
@@ -7761,6 +7762,7 @@ async function executeWorkflowByMQ() {
   const subChainId = window._execSubChainId || '';
   // 节点 Mock 只用于根链草稿执行（子链测试不支持）
   if (!subChainId) body.use_mock = safeChecked('exec-use-mock');
+  if (!subChainId && window._execReleaseVersion) body.release_version = window._execReleaseVersion;
   const url = subChainId ? '/api/sub-chains/' + encodeURIComponent(subChainId) + '/execute' : '/api/workflow/execute';
   try {
     const data = await api(url, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -7778,7 +7780,7 @@ function refreshExecMockOption(c, isSubChain) {
   const box = document.getElementById('exec-use-mock');
   const hint = document.getElementById('exec-use-mock-hint');
   if (!row || !box) return;
-  row.style.display = isSubChain ? 'none' : '';
+  row.style.display = (isSubChain || (c && c.release_version)) ? 'none' : '';
   let count = 0;
   try {
     const raw = c && c.node_mock_overrides;

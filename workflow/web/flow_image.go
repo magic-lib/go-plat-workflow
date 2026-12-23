@@ -355,6 +355,9 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 	b.WriteString("digraph flow {\n")
 	title := "<B>" + dotHTMLEscape(chain.Name) + "（" + dotHTMLEscape(chain.ChainID) + "）</B>"
 	sub := []string{}
+	if chain.VersionText != "" {
+		sub = append(sub, dotHTMLEscape(chain.VersionText))
+	}
 	if d.TraceID != "" {
 		sub = append(sub, "trace_id: "+dotHTMLEscape(d.TraceID))
 		if tr != nil {

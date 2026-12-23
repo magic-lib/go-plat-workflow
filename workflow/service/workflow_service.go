@@ -1219,6 +1219,14 @@ func (s *WorkflowService) GetCurrentRelease(ctx context.Context, project, chainI
 	return s.releaseRepo.GetCurrent(ctx, project, chainID)
 }
 
+// GetRootChainRelease 查询指定发布版本；withDeleted=true 时已删除的版本也能查到（查看历史执行当时的流程）。
+func (s *WorkflowService) GetRootChainRelease(ctx context.Context, project, chainID string, version int, withDeleted bool) (*workflow.RootChainReleaseDef, error) {
+	if withDeleted {
+		return s.releaseRepo.GetByVersionUnscoped(ctx, project, chainID, version)
+	}
+	return s.releaseRepo.GetByVersion(ctx, project, chainID, version)
+}
+
 // ListCurrentReleases 列出项目下所有根链的当前生产版本。
 func (s *WorkflowService) ListCurrentReleases(ctx context.Context, project string) ([]*workflow.RootChainReleaseDef, error) {
 	return s.releaseRepo.ListCurrentByProject(ctx, project)
