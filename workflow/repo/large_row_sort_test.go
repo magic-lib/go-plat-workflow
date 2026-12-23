@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,11 +90,11 @@ func TestLargeRowQueriesDoNotSortWholeRow(t *testing.T) {
 			return err
 		}, workflow.ErrReleaseNotFound},
 		{"release.GetByVersion", func(db *gorm.DB) error {
-			_, err := NewRootChainReleaseRepo(db).GetByVersion(ctx, "p", "R1", 1)
+			_, err := NewRootChainReleaseRepo(db).GetByVersion(ctx, "p", "R1", "1")
 			return err
 		}, workflow.ErrReleaseNotFound},
 		{"release.DeleteByVersion", func(db *gorm.DB) error {
-			return NewRootChainReleaseRepo(db).DeleteByVersion(ctx, "p", "R1", 1)
+			return NewRootChainReleaseRepo(db).DeleteByVersion(ctx, "p", "R1", "1")
 		}, workflow.ErrReleaseNotFound},
 		{"release.ListByChain", func(db *gorm.DB) error {
 			_, err := NewRootChainReleaseRepo(db).ListByChain(ctx, "p", "R1")
@@ -155,17 +156,17 @@ func TestNonUniqueLookupPicksSmallestID(t *testing.T) {
 func TestReleaseListByChainOrder(t *testing.T) {
 	stub := &stubMySQL{
 		cols: []string{"id", "version"},
-		rows: [][]driver.Value{{int64(1), int64(1)}, {int64(3), int64(10)}, {int64(2), int64(2)}},
+		rows: [][]driver.Value{{int64(1), "2"}, {int64(3), "10"}, {int64(2), "2.10"}, {int64(4), "2.9"}},
 	}
 	defs, err := NewRootChainReleaseRepo(newStubDB(t, stub)).ListByChain(context.Background(), "p", "R1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []int
+	var got []string
 	for _, d := range defs {
 		got = append(got, d.Version)
 	}
-	if len(got) != 3 || got[0] != 10 || got[1] != 2 || got[2] != 1 {
-		t.Errorf("versions = %v, want [10 2 1]", got)
+	if want := []string{"10", "2.10", "2.9", "2"}; !slices.Equal(got, want) {
+		t.Errorf("versions = %v, want %v", got, want)
 	}
 }

@@ -53,6 +53,43 @@ func (b *DSLBuilder) SetBeforeSaveRoot(check func(ctx context.Context, def *work
 //  5. 构建 metadata.connections 数组
 //  6. 序列化为合法 rulego JSON 并存入数据库
 func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*workflow.RootChainDef, error) {
+	def, err := b.Assemble(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if b.beforeSaveRoot != nil {
+		if err := b.beforeSaveRoot(ctx, def); err != nil {
+			return nil, err
+		}
+	}
+	// 先尝试更新（按 project+chain_id），不存在再创建。
+	// 避免每次保存都物理删除重建导致自增主键 id 持续增长。
+	if err := b.rootChainStore.Update(ctx, def); err != nil {
+		if errors.Is(err, workflow.ErrRootChainNotFound) {
+			// 不存在则创建
+			if err := b.rootChainStore.Create(ctx, def); err != nil {
+				return nil, fmt.Errorf("%w: save root chain: %v", workflow.ErrDSLBuildFailed, err)
+			}
+		} else if errors.Is(err, workflow.ErrRootChainEditConflict) {
+			// 并发编辑冲突原样返回，接口层据此返回 409 让前端确认是否覆盖
+			return nil, err
+		} else {
+			return nil, fmt.Errorf("%w: update root chain: %v", workflow.ErrDSLBuildFailed, err)
+		}
+	}
+
+	log.Ctx(ctx).Info().
+		Str("project", def.Project).
+		Str("chain_id", def.ChainID).
+		Int("dsl_size", len(def.DSLJSON)).
+		Msg("root chain DSL built and saved")
+
+	return def, nil
+}
+
+// Assemble 只组装根链定义，不写库。req.BaseRelease 非空时以该发布版本的快照为底：
+// 没改的节点和子链沿用快照内容，见 useReleaseNodes / useReleaseSubChains。
+func (b *DSLBuilder) Assemble(ctx context.Context, req *workflow.BuildRequest) (*workflow.RootChainDef, error) {
 	if req.Project == "" {
 		return nil, fmt.Errorf("%w: project is required", workflow.ErrDSLBuildFailed)
 	}
@@ -73,9 +110,20 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	}
 
 	// 2. 查询子链（仅当前项目，避免加载其他项目的子链）；循环节点的循环体子链也一并查询，用于嵌入
-	subChains, err := b.subChainStore.ListByIDs(ctx, req.Project, withLoopBodySubChainIDs(dedupBaseIDs(req.SubChainIDs), req.NodeParamOverrides, nodes))
+	subChainIDs := withLoopBodySubChainIDs(dedupBaseIDs(req.SubChainIDs), req.NodeParamOverrides, nodes)
+	subChains, err := b.subChainStore.ListByIDs(ctx, req.Project, subChainIDs)
 	if err != nil {
 		return nil, fmt.Errorf("%w: query sub chains: %v", workflow.ErrDSLBuildFailed, err)
+	}
+	var baseChain *types.RuleChain
+	if req.BaseRelease != nil {
+		if baseChain, err = parseReleaseChain(req.BaseRelease); err != nil {
+			return nil, fmt.Errorf("%w: %v", workflow.ErrDSLBuildFailed, err)
+		}
+		keepReleaseChainOptions(req, baseChain)
+		if subChains, err = useReleaseSubChains(subChains, subChainIDs, baseChain); err != nil {
+			return nil, fmt.Errorf("%w: %v", workflow.ErrDSLBuildFailed, err)
+		}
 	}
 
 	log.Ctx(ctx).Debug().
@@ -87,6 +135,11 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 
 	// 3. 构建 RuleChain DSL
 	ruleChain := b.buildRuleChain(req, nodes, subChains)
+	if baseChain != nil {
+		if err := useReleaseNodes(ruleChain, req, baseChain, nodes); err != nil {
+			return nil, fmt.Errorf("%w: %v", workflow.ErrDSLBuildFailed, err)
+		}
+	}
 
 	// 3.1 注入根节点返回值定义到 DSL（ruleChain.additionalInfo.root_responses）。
 	// 必须放在序列化之前：运行时（草稿执行 / 发布版本执行）都是从 DSL 里读回该定义，
@@ -121,6 +174,11 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	nodeParamOverrides := reconcileNodeParamOverrides(prunedParamOverrides, nodes)
 	// 子链实例的参数配置（子链入参来源）没有节点定义可对照，原样保留
 	keepSubChainOverrides(nodeParamOverrides, prunedParamOverrides, req.SubChainIDs)
+	if req.BaseRelease != nil {
+		if err := keepReleaseParamOverrides(nodeParamOverrides, req, nodes); err != nil {
+			return nil, fmt.Errorf("%w: %v", workflow.ErrDSLBuildFailed, err)
+		}
+	}
 
 	nodeSwitchOverrides := pruneOverrides(req.NodeSwitchOverrides, validInstances)
 	nodeNameOverrides := pruneOverrides(req.NodeNameOverrides, validInstances)
@@ -148,8 +206,7 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 	// 序列化 root_responses（根节点返回值定义）以便保存到根链，编排页可直接恢复
 	rootResponsesJSON, _ := json.Marshal(normalizeRootResponses(req.RootResponses))
 
-	// 6. 存储到数据库
-	def := &workflow.RootChainDef{
+	return &workflow.RootChainDef{
 		Project:               req.Project,
 		ChainID:               req.ChainID,
 		ChainKey:              req.ChainKey,
@@ -167,35 +224,7 @@ func (b *DSLBuilder) Build(ctx context.Context, req *workflow.BuildRequest) (*wo
 		NodeMockOverrides:     string(nodeMockOverridesJSON),
 		RootResponses:         string(rootResponsesJSON),
 		BaseEditVersion:       req.BaseEditVersion,
-	}
-	if b.beforeSaveRoot != nil {
-		if err := b.beforeSaveRoot(ctx, def); err != nil {
-			return nil, err
-		}
-	}
-	// 先尝试更新（按 project+chain_id），不存在再创建。
-	// 避免每次保存都物理删除重建导致自增主键 id 持续增长。
-	if err := b.rootChainStore.Update(ctx, def); err != nil {
-		if errors.Is(err, workflow.ErrRootChainNotFound) {
-			// 不存在则创建
-			if err := b.rootChainStore.Create(ctx, def); err != nil {
-				return nil, fmt.Errorf("%w: save root chain: %v", workflow.ErrDSLBuildFailed, err)
-			}
-		} else if errors.Is(err, workflow.ErrRootChainEditConflict) {
-			// 并发编辑冲突原样返回，接口层据此返回 409 让前端确认是否覆盖
-			return nil, err
-		} else {
-			return nil, fmt.Errorf("%w: update root chain: %v", workflow.ErrDSLBuildFailed, err)
-		}
-	}
-
-	log.Ctx(ctx).Info().
-		Str("project", def.Project).
-		Str("chain_id", def.ChainID).
-		Int("dsl_size", len(dslJSON)).
-		Msg("root chain DSL built and saved")
-
-	return def, nil
+	}, nil
 }
 
 // BuildSubChain 编排方式组装子链 DSL 并保存（新建）。

@@ -301,6 +301,10 @@ func (ws *WebServer) registerRoutes() {
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/set-current", ws.handleSetCurrentRelease)
 	ws.mux.HandleFunc("DELETE /api/root-chains/{chain_id}/releases/{version}", ws.handleDeleteRootChainRelease)
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/releases/batch-delete", ws.handleBatchDeleteRootChainReleases)
+	ws.mux.HandleFunc("GET /api/root-chains/{chain_id}/releases/{version}/edit", ws.handleGetReleaseForEdit)
+	ws.mux.HandleFunc("PUT /api/root-chains/{chain_id}/releases/{version}", ws.handleUpdateRelease)
+	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/releases/{version}/publish", ws.handlePublishEditedRelease)
+	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/releases/{version}/finish-editing", ws.handleFinishReleaseEditing)
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/releases/{version}/stable", ws.handleSetRootChainReleaseStable)
 	ws.mux.HandleFunc("GET /api/releases/current", ws.handleListCurrentReleases)
 
@@ -1206,27 +1210,7 @@ func (ws *WebServer) handleSaveRootChain(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	buildReq := &workflow.BuildRequest{
-		Project:               req.Project,
-		ChainID:               req.ChainID,
-		ChainKey:              req.ChainKey,
-		ChainName:             req.ChainName,
-		Description:           req.Description,
-		NodeIDs:               req.NodeIDs,
-		SubChainIDs:           req.SubChainIDs,
-		Connections:           req.Connections,
-		DebugMode:             req.DebugMode,
-		NodeParamOverrides:    req.NodeParamOverrides,
-		NodeSwitchOverrides:   req.NodeSwitchOverrides,
-		NodeNameOverrides:     req.NodeNameOverrides,
-		NodeCollapseOverrides: req.NodeCollapseOverrides,
-		NodeMockOverrides:     req.NodeMockOverrides,
-		RootResponses:         req.RootResponses,
-		ExecTimeoutSeconds:    req.ExecTimeoutSeconds,
-		BaseEditVersion:       req.BaseEditVersion,
-	}
-
-	def, err := ws.svc.SaveRootChain(r.Context(), buildReq)
+	def, err := ws.svc.SaveRootChain(r.Context(), req.buildRequest())
 	if err != nil {
 		if errors.Is(err, workflow.ErrRootChainEditConflict) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "root_chain_edit_conflict"})
@@ -1450,7 +1434,7 @@ func (ws *WebServer) handlePublishRootChain(w http.ResponseWriter, r *http.Reque
 	// 发布成功需要失效 DSL 缓存，否则线上仍走老版本。
 	// 走 NotifyRootChainChanged：本地失效 + Redis pub/sub 广播，使多副本全部立即切换。
 	ws.svc.NotifyRootChainChanged(project, oneRoot.ChainKey, "publish")
-	log.Info().Str("project", project).Str("chain_id", chainID).Int("version", release.Version).Msg("root chain published via web")
+	log.Info().Str("project", project).Str("chain_id", chainID).Str("version", release.Version).Msg("root chain published via web")
 	writeJSON(w, http.StatusOK, release)
 }
 
@@ -1498,7 +1482,7 @@ func (ws *WebServer) handleGetRootChainCallSignature(w http.ResponseWriter, r *h
 }
 
 type rollbackRequest struct {
-	Version int `json:"version"`
+	Version string `json:"version"`
 }
 
 func (ws *WebServer) handleRollbackRootChain(w http.ResponseWriter, r *http.Request) {
@@ -1513,13 +1497,13 @@ func (ws *WebServer) handleRollbackRootChain(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	if req.Version <= 0 {
-		writeError(w, http.StatusBadRequest, "version must be positive")
+	if _, err := workflow.ParseReleaseVersion(req.Version); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid version")
 		return
 	}
 	release, err := ws.svc.RollbackRootChain(r.Context(), project, chainID, req.Version)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeReleaseEditError(w, err)
 		return
 	}
 	// 回滚成功需要失效 InvokeRootChain 的 DSL 缓存，否则线上仍走老版本。
@@ -1528,7 +1512,7 @@ func (ws *WebServer) handleRollbackRootChain(w http.ResponseWriter, r *http.Requ
 	if oneRoot, gerr := ws.svc.GetRootChain(r.Context(), project, chainID); gerr == nil {
 		ws.svc.NotifyRootChainChanged(project, oneRoot.ChainKey, "rollback")
 	}
-	log.Info().Str("project", project).Str("chain_id", chainID).Int("version", req.Version).Msg("root chain rolled back via web")
+	log.Info().Str("project", project).Str("chain_id", chainID).Str("version", req.Version).Msg("root chain rolled back via web")
 	writeJSON(w, http.StatusOK, release)
 }
 
@@ -1575,13 +1559,13 @@ func (ws *WebServer) handleSetCurrentRelease(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	if req.Version <= 0 {
-		writeError(w, http.StatusBadRequest, "version must be positive")
+	if _, err := workflow.ParseReleaseVersion(req.Version); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid version")
 		return
 	}
 	release, err := ws.svc.SetCurrentRelease(r.Context(), project, chainID, req.Version)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeReleaseEditError(w, err)
 		return
 	}
 	// 设为生效成功后同样需要失效 InvokeRootChain 的 DSL 缓存。
@@ -1589,7 +1573,7 @@ func (ws *WebServer) handleSetCurrentRelease(w http.ResponseWriter, r *http.Requ
 	if oneRoot, gerr := ws.svc.GetRootChain(r.Context(), project, chainID); gerr == nil {
 		ws.svc.NotifyRootChainChanged(project, oneRoot.ChainKey, "set_current")
 	}
-	log.Info().Str("project", project).Str("chain_id", chainID).Int("version", req.Version).Msg("root chain current release set via web")
+	log.Info().Str("project", project).Str("chain_id", chainID).Str("version", req.Version).Msg("root chain current release set via web")
 	writeJSON(w, http.StatusOK, release)
 }
 
@@ -1608,8 +1592,8 @@ func (ws *WebServer) handleSetRootChainReleaseStable(w http.ResponseWriter, r *h
 		writeError(w, http.StatusBadRequest, "project query parameter is required")
 		return
 	}
-	version, err := strconv.Atoi(r.PathValue("version"))
-	if err != nil || version <= 0 {
+	version, err := workflow.ParseReleaseVersion(r.PathValue("version"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid version")
 		return
 	}
@@ -1620,27 +1604,22 @@ func (ws *WebServer) handleSetRootChainReleaseStable(w http.ResponseWriter, r *h
 	}
 	release, err := ws.svc.SetRootChainReleaseStable(r.Context(), project, chainID, version, req.Stable, req.Note)
 	if err != nil {
-		if errors.Is(err, workflow.ErrReleaseNotFound) {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeReleaseEditError(w, err)
 		return
 	}
-	log.Info().Str("project", project).Str("chain_id", chainID).Int("version", version).Bool("stable", req.Stable).Msg("root chain release stable flag set via web")
+	log.Info().Str("project", project).Str("chain_id", chainID).Str("version", version).Bool("stable", req.Stable).Msg("root chain release stable flag set via web")
 	writeJSON(w, http.StatusOK, release)
 }
 
 func (ws *WebServer) handleDeleteRootChainRelease(w http.ResponseWriter, r *http.Request) {
 	project := projectParam(r)
 	chainID := r.PathValue("chain_id")
-	versionStr := r.PathValue("version")
 	if project == "" {
 		writeError(w, http.StatusBadRequest, "project query parameter is required")
 		return
 	}
-	version, err := strconv.Atoi(versionStr)
-	if err != nil || version <= 0 {
+	version, err := workflow.ParseReleaseVersion(r.PathValue("version"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid version")
 		return
 	}
@@ -1648,12 +1627,12 @@ func (ws *WebServer) handleDeleteRootChainRelease(w http.ResponseWriter, r *http
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	log.Info().Str("project", project).Str("chain_id", chainID).Int("version", version).Msg("root chain release deleted via web")
+	log.Info().Str("project", project).Str("chain_id", chainID).Str("version", version).Msg("root chain release deleted via web")
 	writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 }
 
 type batchDeleteReleasesRequest struct {
-	Versions []int `json:"versions"`
+	Versions []string `json:"versions"`
 }
 
 // handleBatchDeleteRootChainReleases POST /api/root-chains/{chain_id}/releases/batch-delete
@@ -1675,7 +1654,7 @@ func (ws *WebServer) handleBatchDeleteRootChainReleases(w http.ResponseWriter, r
 		return
 	}
 	for _, v := range req.Versions {
-		if v <= 0 {
+		if _, err := workflow.ParseReleaseVersion(v); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid version")
 			return
 		}
@@ -1692,7 +1671,7 @@ func (ws *WebServer) handleBatchDeleteRootChainReleases(w http.ResponseWriter, r
 		}
 		return
 	}
-	log.Info().Str("project", project).Str("chain_id", chainID).Ints("versions", req.Versions).Msg("root chain releases batch deleted via web")
+	log.Info().Str("project", project).Str("chain_id", chainID).Strs("versions", req.Versions).Msg("root chain releases batch deleted via web")
 	writeJSON(w, http.StatusOK, map[string]any{"message": "deleted", "deleted": deleted})
 }
 
@@ -1726,10 +1705,37 @@ type executeRequest struct {
 	NodeMockOverrides map[string]*nodemock.Config `json:"node_mock_overrides"`
 	// UseMock 草稿调试执行时是否使用节点 Mock（发布版本执行忽略）
 	UseMock bool `json:"use_mock"`
-	// ReleaseVersion 大于 0 时执行该发布版本的快照（发布记录列表里的「测试」），不要求是当前生效版本
-	ReleaseVersion int `json:"release_version"`
+	// ReleaseVersion 非空时执行该发布版本的快照（发布记录列表里的「测试」），不要求是当前生效版本
+	ReleaseVersion string `json:"release_version"`
+	// PublishVersionNo 编辑发布版本后发布时用户填写的新版本号（如 30.1），空则自动取下一个
+	PublishVersionNo string `json:"publish_version_no"`
+	// BasePublishedAt 编排页打开发布版本时它的发布时间，提交时用来发现期间被其他人改过
+	BasePublishedAt *time.Time `json:"base_published_at"`
 	// BaseEditVersion 保存根链时带上打开时的 edit_version，用于乐观锁；不传则不校验（强制覆盖）
 	BaseEditVersion *int `json:"base_edit_version"`
+}
+
+// buildRequest 编排页提交的根链内容，保存草稿和编辑发布版本共用。
+func (req *executeRequest) buildRequest() *workflow.BuildRequest {
+	return &workflow.BuildRequest{
+		Project:               req.Project,
+		ChainID:               req.ChainID,
+		ChainKey:              req.ChainKey,
+		ChainName:             req.ChainName,
+		Description:           req.Description,
+		NodeIDs:               req.NodeIDs,
+		SubChainIDs:           req.SubChainIDs,
+		Connections:           req.Connections,
+		DebugMode:             req.DebugMode,
+		NodeParamOverrides:    req.NodeParamOverrides,
+		NodeSwitchOverrides:   req.NodeSwitchOverrides,
+		NodeNameOverrides:     req.NodeNameOverrides,
+		NodeCollapseOverrides: req.NodeCollapseOverrides,
+		NodeMockOverrides:     req.NodeMockOverrides,
+		RootResponses:         req.RootResponses,
+		ExecTimeoutSeconds:    req.ExecTimeoutSeconds,
+		BaseEditVersion:       req.BaseEditVersion,
+	}
 }
 
 // parsePayload 将请求中的 payload 解析为 map。
@@ -1804,11 +1810,11 @@ func (ws *WebServer) handleExecuteWorkflow(w http.ResponseWriter, r *http.Reques
 	}
 
 	// 测试指定的发布版本：执行该版本的快照，节点 Mock 不生效，日志记录该版本号
-	if req.ReleaseVersion > 0 {
+	if req.ReleaseVersion != "" {
 		ruleChain, releaseID, err := ws.loadReleaseChain(r.Context(), req.Project, req.ChainID, req.ReleaseVersion)
 		if err != nil {
 			if errors.Is(err, workflow.ErrReleaseNotFound) {
-				writeError(w, http.StatusNotFound, fmt.Sprintf("发布版本 v%d 不存在或已删除", req.ReleaseVersion))
+				writeError(w, http.StatusNotFound, fmt.Sprintf("发布版本 v%s 不存在或已删除", req.ReleaseVersion))
 				return
 			}
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -1872,16 +1878,16 @@ func (ws *WebServer) handleExecuteWorkflow(w http.ResponseWriter, r *http.Reques
 }
 
 // loadReleaseChain 取指定发布版本的 DSL 快照与版本标识（形如 R000005@3）；版本不存在或已删除返回 workflow.ErrReleaseNotFound。
-func (ws *WebServer) loadReleaseChain(ctx context.Context, project, chainID string, version int) (*types.RuleChain, string, error) {
+func (ws *WebServer) loadReleaseChain(ctx context.Context, project, chainID, version string) (*types.RuleChain, string, error) {
 	release, err := ws.svc.GetRootChainRelease(ctx, project, chainID, version, false)
 	if err != nil {
-		return nil, "", fmt.Errorf("get release v%d: %w", version, err)
+		return nil, "", fmt.Errorf("get release v%s: %w", version, err)
 	}
 	ruleChain := &types.RuleChain{}
 	if err := json.Unmarshal([]byte(release.DSLJSON), ruleChain); err != nil {
-		return nil, "", fmt.Errorf("parse release v%d dsl: %w", version, err)
+		return nil, "", fmt.Errorf("parse release v%s dsl: %w", version, err)
 	}
-	return ruleChain, fmt.Sprintf("%s@%d", release.ChainID, release.Version), nil
+	return ruleChain, workflow.ReleaseID(release.ChainID, release.Version), nil
 }
 
 // executeTestChain 测试执行链 DSL（根链草稿、指定发布版本与子链测试共用），按环境把运行数据打入对应 Redis，

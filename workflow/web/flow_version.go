@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -19,19 +18,6 @@ import (
 
 // 流程执行路径查看页按「当时执行的版本」画图：节点日志里记了发布版本（root_chain_release_id，形如 R000005@3）时，
 // 用该版本的发布快照；没有记录的是草稿执行，草稿没有快照，只能用当前编排。
-
-// flowReleaseVersion 解析发布版本标识 R000005@3，返回根链 ID 与版本号；空串或格式不对时 ok=false。
-func flowReleaseVersion(releaseID string) (chainID string, version int, ok bool) {
-	chainID, v, found := strings.Cut(strings.TrimSpace(releaseID), "@")
-	if !found || chainID == "" {
-		return "", 0, false
-	}
-	version, err := strconv.Atoi(v)
-	if err != nil || version <= 0 {
-		return "", 0, false
-	}
-	return chainID, version, true
-}
 
 // flowTraceRelease 查这次执行用的发布版本标识；草稿执行返回空串，found=false 表示没有查到日志。
 func (ws *WebServer) flowTraceRelease(ctx context.Context, project, rootChainID, subChainID, traceID string) (releaseID string, found bool, err error) {
@@ -130,13 +116,13 @@ func (ws *WebServer) loadFlowChain(ctx context.Context, project, rootChainID, su
 	}
 
 	var release *workflow.RootChainReleaseDef
-	if relChainID, version, ok := flowReleaseVersion(releaseID); ok && (rootChainID == "" || relChainID == rootChainID) {
+	if relChainID, version, ok := workflow.ParseReleaseID(releaseID); ok && (rootChainID == "" || relChainID == rootChainID) {
 		release, err = ws.svc.GetRootChainRelease(ctx, project, relChainID, version, true)
 		switch {
 		case err == nil:
-			versionText = fmt.Sprintf("发布版本 v%d", version)
+			versionText = "发布版本 v" + version
 		case errors.Is(err, workflow.ErrReleaseNotFound):
-			versionText = fmt.Sprintf("发布版本 v%d 已不存在，%s", version, current)
+			versionText = fmt.Sprintf("发布版本 v%s 已不存在，%s", version, current)
 		default:
 			return nil, http.StatusInternalServerError, fmt.Errorf("get release %s: %w", releaseID, err)
 		}

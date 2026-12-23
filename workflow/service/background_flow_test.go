@@ -140,7 +140,7 @@ func TestInvokeRootChainNoWaitMissingArgument(t *testing.T) {
 		}},
 	}}
 	s.invokeRootChainMapCache.Set(id.GetUUID("p-key"), &invokeCacheEntry{
-		RuleChain: rc, ReleaseID: "R1@1", Version: 1, CachedAt: time.Now(),
+		RuleChain: rc, ReleaseID: "R1@1", Version: "1", CachedAt: time.Now(),
 	})
 	err := s.InvokeRootChainNoWait(context.Background(), "p", "key", "test", "t1", map[string]any{}, func(any, error) {
 		t.Error("检查未通过时不应执行流程")
@@ -162,14 +162,24 @@ func TestResolvePublishedRootChainFromCache(t *testing.T) {
 	}
 	key := id.GetUUID("p-key")
 	rc := &types.RuleChain{}
-	s.invokeRootChainMapCache.Set(key, &invokeCacheEntry{RuleChain: rc, ReleaseID: "R1@3", Version: 3, CachedAt: time.Now()})
+	s.invokeRootChainMapCache.Set(key, &invokeCacheEntry{RuleChain: rc, ReleaseID: "R1@3", Version: "3", PublishedAt: time.UnixMilli(1000), CachedAt: time.Now()})
 	got, cfg, err := s.resolvePublishedRootChain(context.Background(), "p", "key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rulegox.ActivityFlowConfig{UseCache: true, PoolKey: key + "@3", RootChainReleaseID: "R1@3"}
+	want := rulegox.ActivityFlowConfig{UseCache: true, PoolKey: key + "@3@1000", RootChainReleaseID: "R1@3"}
 	if got != rc || cfg.UseCache != want.UseCache || cfg.PoolKey != want.PoolKey || cfg.RootChainReleaseID != want.RootChainReleaseID || cfg.IsAsync {
 		t.Fatalf("执行配置不符: %+v", cfg)
+	}
+
+	// 同一版本内容改过（发布时间变了）：引擎池 key 必须变，否则再设为生效会继续跑旧内容
+	s.invokeRootChainMapCache.Set(key, &invokeCacheEntry{RuleChain: rc, ReleaseID: "R1@3", Version: "3", PublishedAt: time.UnixMilli(2000), CachedAt: time.Now()})
+	_, cfg, err = s.resolvePublishedRootChain(context.Background(), "p", "key")
+	if err != nil || cfg.PoolKey != key+"@3@2000" {
+		t.Fatalf("修改后引擎池 key 应变化: %+v %v", cfg, err)
+	}
+	if e, _ := s.chainPoolVersions.Get(key); len(e.versions) != 1 || e.versions["3"].PoolKey != cfg.PoolKey {
+		t.Fatalf("登记表应只保留新 key: %+v", e.versions)
 	}
 }
 

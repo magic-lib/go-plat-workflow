@@ -17,7 +17,7 @@ type rootChainUsage struct {
 	// roots 根链 ChainID → 根链定义（取当前名称）
 	roots map[string]*workflow.RootChainDef
 	// latest 根链 ChainID → 最新发布版本号
-	latest map[string]int
+	latest map[string]string
 }
 
 // buildRootChainUsage 构建项目下的根链草稿引用索引，并查出根链当前信息和最新发布版本号。
@@ -123,7 +123,7 @@ func (u *rootChainUsage) merge(published []*workflow.PublishedRootChainRef, draf
 			name = r.Name
 		}
 		latest := u.latest[ref.ChainID]
-		if latest == 0 && isPublished {
+		if latest == "" && isPublished {
 			latest = ref.Version
 		}
 		return &workflow.RootChainUsageRef{ChainID: ref.ChainID, Name: name, Published: isPublished, LatestVersion: latest}

@@ -42,15 +42,15 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 	ctx := context.Background()
 	// v1 稳定、v2 历史、v3 历史、v4 当前生效
 	rows := []models.RootChainReleaseModel{
-		{Project: project, ChainID: chainID, Name: "t", Version: 1, IsStable: true},
-		{Project: project, ChainID: chainID, Name: "t", Version: 2},
-		{Project: project, ChainID: chainID, Name: "t", Version: 3},
-		{Project: project, ChainID: chainID, Name: "t", Version: 4, IsCurrent: true},
+		{Project: project, ChainID: chainID, Name: "t", Version: "1", IsStable: true},
+		{Project: project, ChainID: chainID, Name: "t", Version: "2"},
+		{Project: project, ChainID: chainID, Name: "t", Version: "3"},
+		{Project: project, ChainID: chainID, Name: "t", Version: "4", IsCurrent: true},
 	}
 	for i := range rows {
 		rows[i].DSLJSON = "{}"
 		if err := db.Create(&rows[i]).Error; err != nil {
-			t.Fatalf("seed v%d: %v", rows[i].Version, err)
+			t.Fatalf("seed v%s: %v", rows[i].Version, err)
 		}
 	}
 	r := NewRootChainReleaseRepo(db)
@@ -61,12 +61,12 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 	}
 
 	cases := []struct {
-		versions []int
+		versions []string
 		want     error
 	}{
-		{[]int{2, 1}, workflow.ErrReleaseStable},
-		{[]int{2, 4}, workflow.ErrReleaseInUse},
-		{[]int{2, 99}, workflow.ErrReleaseNotFound},
+		{[]string{"2", "1"}, workflow.ErrReleaseStable},
+		{[]string{"2", "4"}, workflow.ErrReleaseInUse},
+		{[]string{"2", "99"}, workflow.ErrReleaseNotFound},
 	}
 	for _, c := range cases {
 		if err := r.DeleteByVersions(ctx, project, chainID, c.versions); !errors.Is(err, c.want) {
@@ -76,7 +76,7 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 			t.Fatalf("DeleteByVersions(%v) should delete nothing, left %d", c.versions, n)
 		}
 	}
-	if err := r.DeleteByVersions(ctx, project, chainID, []int{2, 3}); err != nil {
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"2", "3"}); err != nil {
 		t.Fatalf("DeleteByVersions(2,3): %v", err)
 	}
 	if n := count(); n != 2 {

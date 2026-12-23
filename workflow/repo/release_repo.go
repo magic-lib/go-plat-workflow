@@ -1,13 +1,12 @@
 package repo
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -43,7 +42,7 @@ func (r *RootChainReleaseRepo) ListByChain(ctx context.Context, project, chainID
 		return nil, err
 	}
 	slices.SortFunc(modelsList, func(a, b models.RootChainReleaseModel) int {
-		return cmp.Compare(b.Version, a.Version)
+		return workflow.CompareReleaseVersion(b.Version, a.Version)
 	})
 	defs := make([]*workflow.RootChainReleaseDef, 0, len(modelsList))
 	for i := range modelsList {
@@ -53,7 +52,7 @@ func (r *RootChainReleaseRepo) ListByChain(ctx context.Context, project, chainID
 }
 
 // GetByVersion 查询指定发布版本。
-func (r *RootChainReleaseRepo) GetByVersion(ctx context.Context, project, chainID string, version int) (*workflow.RootChainReleaseDef, error) {
+func (r *RootChainReleaseRepo) GetByVersion(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
 	var m models.RootChainReleaseModel
 	err := r.db.WithContext(ctx).
 		Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
@@ -68,7 +67,7 @@ func (r *RootChainReleaseRepo) GetByVersion(ctx context.Context, project, chainI
 }
 
 // GetByVersionUnscoped 同 GetByVersion，但已删除（软删除）的版本也能查到，供查看历史执行用。
-func (r *RootChainReleaseRepo) GetByVersionUnscoped(ctx context.Context, project, chainID string, version int) (*workflow.RootChainReleaseDef, error) {
+func (r *RootChainReleaseRepo) GetByVersionUnscoped(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
 	return (&RootChainReleaseRepo{db: r.db.Unscoped()}).GetByVersion(ctx, project, chainID, version)
 }
 
@@ -144,46 +143,46 @@ func (r *RootChainReleaseRepo) HasReleasesMap(ctx context.Context, project strin
 	return result, nil
 }
 
-// LatestVersionMap 查询项目下每条根链最新的发布版本号（不含已删除版本），单次查询返回 chainID->版本号。
-func (r *RootChainReleaseRepo) LatestVersionMap(ctx context.Context, project string) (map[string]int, error) {
+// LatestVersionMap 查询项目下每条根链最新的主版本号（不含已删除版本和 30.1 这类子版本），单次查询返回 chainID->版本号。
+// 版本号是字符串，不能用 SQL 的 MAX，取回后在内存里比较。
+func (r *RootChainReleaseRepo) LatestVersionMap(ctx context.Context, project string) (map[string]string, error) {
 	var rows []struct {
 		ChainID string
-		Version int
+		Version string
 	}
 	err := r.db.WithContext(ctx).
 		Model(&models.RootChainReleaseModel{}).
-		Select("chain_id, MAX(version) AS version").
+		Select("chain_id, version").
 		Where("project = ?", project).
-		Group("chain_id").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]int, len(rows))
+	out := make(map[string]string)
 	for _, row := range rows {
-		out[row.ChainID] = row.Version
+		if workflow.IsMainReleaseVersion(row.Version) && workflow.CompareReleaseVersion(row.Version, out[row.ChainID]) > 0 {
+			out[row.ChainID] = row.Version
+		}
 	}
 	return out, nil
 }
 
-// MaxVersion 查询指定根链的最大发布版本号（无记录返回 0）。
-// 注意：必须使用 Unscoped 统计“包含软删除”的所有行，否则删除最大版本号后会复用该版本号，
-// 与 uk_project_chain_version 唯一索引冲突导致新发布插入失败。
-func (r *RootChainReleaseRepo) MaxVersion(ctx context.Context, project, chainID string) (int, error) {
-	var maxVer int
+// UsedVersions 列出指定根链用过的全部版本号，用来计算新版本号。
+// 必须用 Unscoped 包含软删除的行：版本号不复用，否则会与 uk_project_chain_version 唯一索引冲突。
+func (r *RootChainReleaseRepo) UsedVersions(ctx context.Context, project, chainID string) ([]string, error) {
+	var versions []string
 	err := r.db.WithContext(ctx).
 		Unscoped().
 		Model(&models.RootChainReleaseModel{}).
 		Where("project = ? AND chain_id = ?", project, chainID).
-		Select("COALESCE(MAX(version), 0)").
-		Scan(&maxVer).Error
-	return maxVer, err
+		Pluck("version", &versions).Error
+	return versions, err
 }
 
 // DeleteByVersion 删除指定发布版本。
 // 当前生效版本只有在它是该链仅剩的一条发布记录时才允许删除（删除后该链线上不再有生效版本）；
 // 还有其他发布记录时返回 ErrReleaseInUse。稳定版本需先取消稳定标记。
-func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, chainID string, version int) error {
+func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, chainID, version string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var m models.RootChainReleaseModel
 		if err := tx.Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
@@ -215,7 +214,7 @@ func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, cha
 // DeleteByVersions 在一个事务里批量删除指定发布版本，全部成功或全部不删：
 // 任一版本不存在返回 ErrReleaseNotFound，含稳定版本返回 ErrReleaseStable，含当前生效版本返回 ErrReleaseInUse
 // （批量删除不处理生效版本，仅剩一条生效版本时走单条删除）。错误信息里带上违规的版本号。
-func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, chainID string, versions []int) error {
+func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, chainID string, versions []string) error {
 	if len(versions) == 0 {
 		return nil
 	}
@@ -225,7 +224,7 @@ func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, ch
 			Find(&list).Error; err != nil {
 			return err
 		}
-		found := make(map[int]models.RootChainReleaseModel, len(list))
+		found := make(map[string]models.RootChainReleaseModel, len(list))
 		for _, m := range list {
 			found[m.Version] = m
 		}
@@ -234,11 +233,11 @@ func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, ch
 			m, ok := found[v]
 			switch {
 			case !ok:
-				missing = append(missing, "v"+strconv.Itoa(v))
+				missing = append(missing, "v"+v)
 			case m.IsStable:
-				stable = append(stable, "v"+strconv.Itoa(v))
+				stable = append(stable, "v"+v)
 			case m.IsCurrent:
-				current = append(current, "v"+strconv.Itoa(v))
+				current = append(current, "v"+v)
 			}
 		}
 		if len(missing) > 0 {
@@ -255,25 +254,84 @@ func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, ch
 	})
 }
 
+// UpdateContent 直接修改一个发布版本的内容，并置为编辑中。base 为修改前读到的版本，published_at 作乐观锁；
+// 条件里同时要求未生效、未标记稳定，避免与「设为生效」「标记稳定」并发时改到线上内容。
+func (r *RootChainReleaseRepo) UpdateContent(ctx context.Context, base, def *workflow.RootChainReleaseDef) error {
+	result := r.db.WithContext(ctx).Model(&models.RootChainReleaseModel{}).
+		Where("project = ? AND chain_id = ? AND version = ? AND published_at = ? AND is_current = ? AND is_stable = ?",
+			base.Project, base.ChainID, base.Version, base.PublishedAt, false, false).
+		Updates(map[string]any{
+			"name":                    def.Name,
+			"description":             def.Description,
+			"dsl_json":                def.DSLJSON,
+			"node_ids":                def.NodeIDs,
+			"sub_chain_ids":           def.SubChainIDs,
+			"connections_data":        def.ConnectionsData,
+			"node_param_overrides":    def.NodeParamOverrides,
+			"node_collapse_overrides": def.NodeCollapseOverrides,
+			"root_responses":          def.RootResponses,
+			"is_editing":              true,
+			"published_at":            def.PublishedAt,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("%w: v%s 已被设为生效、标记稳定或被其他人修改，请重新打开后再改", workflow.ErrReleaseLocked, base.Version)
+	}
+	return nil
+}
+
+// FinishEditing 把编辑中的版本重新发布，版本号不变，不切换当前生效版本。
+func (r *RootChainReleaseRepo) FinishEditing(ctx context.Context, project, chainID, version string, publishedAt time.Time) error {
+	result := r.db.WithContext(ctx).Model(&models.RootChainReleaseModel{}).
+		Where("project = ? AND chain_id = ? AND version = ? AND is_editing = ?", project, chainID, version, true).
+		Updates(map[string]any{"is_editing": false, "published_at": publishedAt})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("%w: v%s 不是编辑中的版本，请刷新后再试", workflow.ErrReleaseLocked, version)
+	}
+	return nil
+}
+
+// notUpdatedErr 设为生效 / 标记稳定没有更新到记录时，区分版本正在编辑中和版本不存在。
+func notUpdatedErr(tx *gorm.DB, project, chainID, version string) error {
+	var n int64
+	err := tx.Model(&models.RootChainReleaseModel{}).
+		Where("project = ? AND chain_id = ? AND version = ? AND is_editing = ?", project, chainID, version, true).
+		Count(&n).Error
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: v%s 正在编辑中，请先发布", workflow.ErrReleaseLocked, version)
+	}
+	return workflow.ErrReleaseNotFound
+}
+
 // SetStable 标记 / 取消指定版本为线上稳定版本，同时更新稳定备注（取消时清空备注）。
-func (r *RootChainReleaseRepo) SetStable(ctx context.Context, project, chainID string, version int, stable bool, note string) error {
+func (r *RootChainReleaseRepo) SetStable(ctx context.Context, project, chainID, version string, stable bool, note string) error {
 	if !stable {
 		note = ""
 	}
-	result := r.db.WithContext(ctx).Model(&models.RootChainReleaseModel{}).
-		Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
+	db := r.db.WithContext(ctx)
+	// 编辑中的版本不会是稳定版本，标记和取消用同一条件
+	result := db.Model(&models.RootChainReleaseModel{}).
+		Where("project = ? AND chain_id = ? AND version = ? AND is_editing = ?", project, chainID, version, false).
 		Updates(map[string]any{"is_stable": stable, "stable_note": note})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return workflow.ErrReleaseNotFound
+		return notUpdatedErr(db, project, chainID, version)
 	}
 	return nil
 }
 
-// SetCurrent 将指定版本设为当前生产版本（同事务内清除同链其他版本的当前标记）。
-func (r *RootChainReleaseRepo) SetCurrent(ctx context.Context, project, chainID string, version int) error {
+// SetCurrent 将指定版本设为当前生产版本（同事务内清除同链其他版本的当前标记）；编辑中的版本返回 ErrReleaseLocked。
+func (r *RootChainReleaseRepo) SetCurrent(ctx context.Context, project, chainID, version string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.RootChainReleaseModel{}).
 			Where("project = ? AND chain_id = ?", project, chainID).
@@ -281,13 +339,13 @@ func (r *RootChainReleaseRepo) SetCurrent(ctx context.Context, project, chainID 
 			return err
 		}
 		result := tx.Model(&models.RootChainReleaseModel{}).
-			Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
+			Where("project = ? AND chain_id = ? AND version = ? AND is_editing = ?", project, chainID, version, false).
 			Update("is_current", true)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return workflow.ErrReleaseNotFound
+			return notUpdatedErr(tx, project, chainID, version)
 		}
 		return nil
 	})

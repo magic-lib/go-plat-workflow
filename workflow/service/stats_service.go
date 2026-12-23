@@ -197,16 +197,9 @@ func bucketUpperMs(b int) int64 {
 	return int64(math.Round(math.Exp(float64(b+1)/10) - 1))
 }
 
-// releaseVersion 从发布标识（R000005@3）解析版本号，草稿或格式不对返回 0。
-func releaseVersion(releaseID string) int {
-	i := strings.LastIndex(releaseID, "@")
-	if i < 0 {
-		return 0
-	}
-	v, err := strconv.Atoi(releaseID[i+1:])
-	if err != nil {
-		return 0
-	}
+// releaseVersion 从发布标识（R000005@3、R000005@30.1）解析版本号，草稿或格式不对返回空串。
+func releaseVersion(releaseID string) string {
+	_, v, _ := workflow.ParseReleaseID(releaseID)
 	return v
 }
 
@@ -257,11 +250,9 @@ func buildRootChainStats(rows []workflow.StatsExecBucketRow, names map[string]st
 		}
 		sort.Slice(rs.Versions, func(i, j int) bool {
 			vi, vj := rs.Versions[i].Version, rs.Versions[j].Version
-			if (vi == 0) != (vj == 0) {
-				return vj == 0
-			}
+			// 草稿版本号为空，比任何版本都小，自然排最后
 			if vi != vj {
-				return vi > vj
+				return workflow.CompareReleaseVersion(vi, vj) > 0
 			}
 			return rs.Versions[i].ReleaseID < rs.Versions[j].ReleaseID
 		})

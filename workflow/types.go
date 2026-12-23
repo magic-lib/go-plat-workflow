@@ -167,7 +167,7 @@ type PublishedRootChainRef struct {
 	// Name 根链名称（发布时快照）
 	Name string `json:"name,omitempty"`
 	// Version 当前生效的发布版本号
-	Version int `json:"version"`
+	Version string `json:"version"`
 }
 
 // SubChainRef 子链引用简要信息，用于列表展示某记录被哪些子链引用。
@@ -367,8 +367,8 @@ type RootChainUsageRef struct {
 	Name string `json:"name,omitempty"`
 	// Published true=当前生效发布版本引用了该记录（已发布）；false=只在根链草稿里引用（草稿）
 	Published bool `json:"published"`
-	// LatestVersion 根链最新的发布版本号，未发布过为 0
-	LatestVersion int `json:"latest_version,omitempty"`
+	// LatestVersion 根链最新的主版本号（从草稿发布的版本），未发布过为空
+	LatestVersion string `json:"latest_version,omitempty"`
 }
 
 // RootChainDef 根规则链定义。
@@ -432,7 +432,7 @@ type RootChainCallSignature struct {
 	// Name 根链名称（发布时快照）
 	Name string `json:"name"`
 	// Version 当前发布版本号
-	Version int `json:"version"`
+	Version string `json:"version"`
 	// Arguments 调用该根链需要传入的入参名（发布 DSL 及其子链中所有 {{arguments.xxx}}）
 	Arguments []string `json:"arguments"`
 	// Responses 该根链的返回值定义（发布快照）
@@ -475,8 +475,8 @@ type RootChainReleaseDef struct {
 	Project string `json:"project"`
 	// ChainID 根链 ID
 	ChainID string `json:"chain_id"`
-	// Version 发布版本号（同一 project+chain_id 内从 1 递增）
-	Version int `json:"version"`
+	// Version 发布版本号：从草稿发布的主版本从 1 递增；编辑发布版本得到子版本（30.1、30.1.2）。比较先后用 CompareReleaseVersion
+	Version string `json:"version"`
 	// Name 根链名称（发布时快照）
 	Name string `json:"name"`
 	// Description 根链描述（发布时快照）
@@ -505,7 +505,9 @@ type RootChainReleaseDef struct {
 	IsStable bool `json:"is_stable"`
 	// StableNote 稳定版本备注（选填，如上线时间、验证情况）
 	StableNote string `json:"stable_note,omitempty"`
-	// PublishedAt 发布时间
+	// IsEditing 是否编辑中：直接保存过修改、还没有重新发布，此时不能设为生效或标记稳定
+	IsEditing bool `json:"is_editing"`
+	// PublishedAt 发布时间；编辑中的版本为最后保存时间
 	PublishedAt time.Time `json:"published_at"`
 }
 
@@ -810,6 +812,8 @@ type BuildRequest struct {
 	// BaseEditVersion 编排页打开根链时拿到的 edit_version：传了就按乐观锁校验，与库里不一致时拒绝保存；
 	// 不传（旧页面、其他调用方、用户确认强制覆盖）则不校验。
 	BaseEditVersion *int `json:"base_edit_version,omitempty"`
+	// BaseRelease 编辑发布版本时的来源版本：没改的节点和子链沿用它的快照内容；保存草稿时为空
+	BaseRelease *RootChainReleaseDef `json:"-"`
 }
 
 // BuildSubChainRequest 编排方式组装子链请求。
@@ -930,15 +934,15 @@ type RootChainReleaseStore interface {
 	// ListByChain 列出指定根链的所有发布版本（按版本号倒序）
 	ListByChain(ctx context.Context, project, chainID string) ([]*RootChainReleaseDef, error)
 	// GetByVersion 查询指定发布版本
-	GetByVersion(ctx context.Context, project, chainID string, version int) (*RootChainReleaseDef, error)
+	GetByVersion(ctx context.Context, project, chainID, version string) (*RootChainReleaseDef, error)
 	// GetCurrent 查询生产环境当前使用的发布版本
 	GetCurrent(ctx context.Context, project, chainID string) (*RootChainReleaseDef, error)
 	// ListCurrentByProject 列出指定项目下所有根链的当前发布版本
 	ListCurrentByProject(ctx context.Context, project string) ([]*RootChainReleaseDef, error)
-	// MaxVersion 查询指定根链的最大发布版本号（无记录返回 0）
-	MaxVersion(ctx context.Context, project, chainID string) (int, error)
+	// UsedVersions 列出指定根链用过的全部版本号（含已删除的版本）
+	UsedVersions(ctx context.Context, project, chainID string) ([]string, error)
 	// SetCurrent 将指定版本设为当前生产版本（同链其他版本置为非当前）
-	SetCurrent(ctx context.Context, project, chainID string, version int) error
+	SetCurrent(ctx context.Context, project, chainID, version string) error
 }
 
 // ActivityDef activity 模板定义。
@@ -1464,7 +1468,7 @@ type RootChainStat struct {
 type RootChainVersionStat struct {
 	ReleaseID string `json:"release_id"`
 	// Version 发布版本号，0 表示草稿执行
-	Version int `json:"version"`
+	Version string `json:"version"`
 	ExecStat
 }
 
