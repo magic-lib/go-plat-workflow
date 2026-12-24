@@ -9,13 +9,13 @@ import (
 )
 
 // RootChainReleaseModel 根链发布版本持久化模型，对应 wf_root_chain_releases 表。
-// 每次发布生成一条不可变快照记录，is_current=true 的版本为生产环境当前使用版本。
-// 发布记录只增不改，便于审计和回滚。
+// 每次发布生成一条快照记录，is_current=true 的版本为生产环境当前使用版本。
+// 当前生效和标记稳定的版本内容不可修改；其他版本可以直接编辑保存，保存后为编辑中（is_editing），重新发布后才能设为生效。
 type RootChainReleaseModel struct {
 	ID                    uint   `gorm:"primaryKey;autoIncrement" json:"id"`
 	Project               string `gorm:"column:project;type:varchar(128);uniqueIndex:uk_project_chain_version,priority:1;not null;index" json:"project"`
 	ChainID               string `gorm:"column:chain_id;type:varchar(128);uniqueIndex:uk_project_chain_version,priority:2;not null;index" json:"chain_id"`
-	Version               int    `gorm:"column:version;uniqueIndex:uk_project_chain_version,priority:3;not null" json:"version"`
+	Version               string `gorm:"column:version;type:varchar(32);uniqueIndex:uk_project_chain_version,priority:3;not null" json:"version"`
 	Name                  string `gorm:"type:varchar(255);not null" json:"name"`
 	Description           string `gorm:"type:varchar(512)" json:"description"`
 	DSLJSON               string `gorm:"type:json;not null" json:"dsl_json"`
@@ -28,8 +28,10 @@ type RootChainReleaseModel struct {
 	RootResponses string `gorm:"column:root_responses;type:text" json:"root_responses"`
 	IsCurrent     bool   `gorm:"column:is_current;default:false;index" json:"is_current"`
 	// IsStable 是否标记为线上稳定版本；StableNote 稳定版本备注。标记 / 取消只改这两列，不改快照内容
-	IsStable    bool      `gorm:"column:is_stable;default:false" json:"is_stable"`
-	StableNote  string    `gorm:"column:stable_note;type:varchar(512)" json:"stable_note"`
+	IsStable   bool   `gorm:"column:is_stable;default:false" json:"is_stable"`
+	StableNote string `gorm:"column:stable_note;type:varchar(512)" json:"stable_note"`
+	// IsEditing 编辑中：直接保存后为 true，重新发布后为 false
+	IsEditing   bool      `gorm:"column:is_editing;not null;default:false" json:"is_editing"`
 	PublishedAt time.Time `gorm:"column:published_at;not null" json:"published_at"`
 	CreatedAt   time.Time `json:"created_at"`
 	// DeletedAt GORM 软删除字段：删除发布版本时只置该时间戳，不做物理删除。
@@ -61,6 +63,7 @@ func (m *RootChainReleaseModel) ToDef() *workflow.RootChainReleaseDef {
 		IsCurrent:             m.IsCurrent,
 		IsStable:              m.IsStable,
 		StableNote:            m.StableNote,
+		IsEditing:             m.IsEditing,
 		PublishedAt:           m.PublishedAt,
 	}
 }
@@ -82,5 +85,6 @@ func (m *RootChainReleaseModel) FromDef(def *workflow.RootChainReleaseDef) {
 	m.IsCurrent = def.IsCurrent
 	m.IsStable = def.IsStable
 	m.StableNote = def.StableNote
+	m.IsEditing = def.IsEditing
 	m.PublishedAt = def.PublishedAt
 }

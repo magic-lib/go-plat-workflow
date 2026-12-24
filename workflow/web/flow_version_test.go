@@ -14,12 +14,12 @@ import (
 )
 
 func TestFlowReleaseVersion(t *testing.T) {
-	if id, v, ok := flowReleaseVersion("R000003@30"); !ok || id != "R000003" || v != 30 {
-		t.Fatalf("got %q %d %v", id, v, ok)
+	if id, v, ok := workflow.ParseReleaseID("R000003@30"); !ok || id != "R000003" || v != "30" {
+		t.Fatalf("got %q %s %v", id, v, ok)
 	}
 	// 草稿执行没有版本标识；格式不对的按草稿处理
 	for _, s := range []string{"", "R000003", "@3", "R000003@", "R000003@x", "R000003@0"} {
-		if _, _, ok := flowReleaseVersion(s); ok {
+		if _, _, ok := workflow.ParseReleaseID(s); ok {
 			t.Fatalf("%q should not be a release", s)
 		}
 	}

@@ -39,10 +39,10 @@ func TestBucketUpperCoversValue(t *testing.T) {
 }
 
 func TestReleaseVersion(t *testing.T) {
-	cases := map[string]int{"R000005@3": 3, "R000002@39": 39, "": 0, "R000002": 0, "R@x": 0}
+	cases := map[string]string{"R000005@3": "3", "R000002@30.1": "30.1", "": "", "R000002": "", "R@x": ""}
 	for in, want := range cases {
 		if got := releaseVersion(in); got != want {
-			t.Errorf("releaseVersion(%q) = %d, want %d", in, got, want)
+			t.Errorf("releaseVersion(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -85,12 +85,12 @@ func TestBuildRootChainStats(t *testing.T) {
 		t.Errorf("R1 fail rate = %v, want 0.25", r1.FailRate)
 	}
 	// 版本倒序，草稿排最后
-	gotVers := []int{}
+	gotVers := []string{}
 	for _, v := range r1.Versions {
 		gotVers = append(gotVers, v.Version)
 	}
-	if len(gotVers) != 3 || gotVers[0] != 2 || gotVers[1] != 1 || gotVers[2] != 0 {
-		t.Errorf("version order = %v, want [2 1 0]", gotVers)
+	if len(gotVers) != 3 || gotVers[0] != "2" || gotVers[1] != "1" || gotVers[2] != "" {
+		t.Errorf("version order = %v, want [2 1 空]", gotVers)
 	}
 	if v2 := r1.Versions[0]; v2.Executions != 2 || v2.Failed != 1 || v2.AvgMs != 200 || v2.P95Ms < 300 || v2.P95Ms > 333 {
 		t.Errorf("R1@2 stat wrong: %+v", v2.ExecStat)

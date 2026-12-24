@@ -1141,6 +1141,10 @@ async function apiSubChainSaveWithConfirm(doRequest) {
 // 记录 chainId 防止切换到别的链后误用；新建未保存的链为 null，不校验。
 let _orchRootEdit = null;
 
+// 编排页正在编辑的发布版本 { version, nextVersionNo, publishedAt, locked }；编辑草稿时为 null。
+// locked：当前生效或稳定版本，不能直接保存，只能发布为子版本
+let _orchReleaseEdit = null;
+
 // 保存根链：其他页面已先保存过时后端返回 409 + code=root_chain_edit_conflict，
 // 提示后由用户决定是否强制覆盖，确认后 doRequest(true) 不带版本号重新提交，取消返回 null。
 // 存在循环引用时后端拒绝保存（code=root_chain_cycle），只提示循环路径，不提供强制保存，返回 null。
@@ -6655,6 +6659,26 @@ async function publishRootChain(chainId) {
   } catch (e) { showToast('发布失败: ' + e.message, 'error'); }
 }
 
+// relVerKey 发布版本号（30、30.1、30.1.2）转成数字，用于按先后比较；字符串直接比会把 30.10 排在 30.2 前面。
+function relVerKey(v) {
+  const p = String(v).split('.').map(Number);
+  return p[0] * 1000000 + (p[1] || 0) * 1000 + (p[2] || 0);
+}
+
+// relTreeCompare 发布记录的树状顺序：主版本从新到旧，子版本紧跟在上一级下面，同级从新到旧（30、30.2、30.2.1、30.1、29）。
+function relTreeCompare(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i] !== y[i]) return y[i] - x[i];
+  }
+  return x.length - y.length;
+}
+
+// 是否还有未删除的下级版本；有就不能删除
+function releaseHasChildren(version) {
+  return (window._releaseList || []).some(r => r.version.startsWith(version + '.'));
+}
+
 let _releaseChainId = '';
 // _releasesCache 缓存发布记录列表中每个版本行的完整记录（含 dsl_json），
 // Execute 时直接取用，避免再次请求加载更多内容到内存。
@@ -6679,7 +6703,7 @@ async function loadReleaseTable() {
   window._releaseSelected = new Set();
   try {
     const releases = await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases');
-    window._releaseList = releases || [];
+    window._releaseList = (releases || []).sort((a, b) => relTreeCompare(a.version, b.version));
     window._releasesCache = {}; // 先清空旧缓存，避免历史版本残留
     // 缓存每个版本完整记录（含 dsl_json），Execute / 对比时直接使用，避免再次请求加载更多内容到内存
     window._releaseList.forEach(r => { window._releasesCache[r.version] = r; });
@@ -6711,40 +6735,44 @@ function renderReleaseRows() {
     tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">暂无稳定版本，可在版本行点击"标记稳定"</td></tr>';
     return;
   }
-  // 当前生效版本只有在它是仅剩的一条发布记录时才可删除（删除后该链下线，后台同时清空该链缓存）
-  const onlyOneLeft = all.length === 1;
+  // 当前生效版本要等其他版本都删完才可删除；它的上级版本（20.1 的 20）不算，上级要等子版本删完才能删（删除后该链下线，后台同时清空该链缓存）
+  const onlyCurrentLeft = cur => all.every(r => r === cur || cur.version.startsWith(r.version + '.'));
   tbody.innerHTML = releases.map(r => {
-    const canDelete = !r.is_stable && (!r.is_current || onlyOneLeft);
-    const statusHtml = (r.is_current ? '<span class="badge badge-on">当前生效</span>' : '<span class="badge badge-off">历史</span>') +
+    const depth = r.version.split('.').length - 1;
+    const canDelete = !releaseHasChildren(r.version) && !r.is_stable && (!r.is_current || onlyCurrentLeft(r));
+    const statusHtml = (r.is_editing ? '<span class="badge badge-editing" title="修改后还没有发布，不能设为生效">编辑中</span>'
+      : r.is_current ? '<span class="badge badge-on">当前生效</span>' : '<span class="badge badge-off">历史</span>') +
       (r.is_stable ? ' <span class="badge badge-stable" title="线上稳定版本">稳定</span>' : '') +
       (r.is_stable && r.stable_note ? '<div style="margin-top:4px;font-size:.74rem;color:var(--text-muted);max-width:220px;white-space:normal" title="' + esc(r.stable_note) + '">' + esc(r.stable_note) + '</div>' : '');
     // 操作列与其它列表统一用图标按钮，悬停显示文字；已稳定的版本星标填充为黄色，点击取消稳定
-    const stableBtn = r.is_stable
-      ? `<button class="btn btn-sm btn-outline btn-icon btn-stable-on edit-only" ${actionIconAttrs('取消稳定')} onclick="setReleaseStable(${r.version}, false)">${actionIconSvg('star')}</button>`
-      : `<button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('标记稳定')} onclick="setReleaseStable(${r.version}, true)">${actionIconSvg('star')}</button>`;
+    const stableBtn = r.is_editing ? '' : r.is_stable
+      ? `<button class="btn btn-sm btn-outline btn-icon btn-stable-on edit-only" ${actionIconAttrs('取消稳定')} onclick="setReleaseStable('${r.version}', false)">${actionIconSvg('star')}</button>`
+      : `<button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('标记稳定')} onclick="setReleaseStable('${r.version}', true)">${actionIconSvg('star')}</button>`;
     return `
       <tr${r.is_stable ? ' style="background:#f0fdf4"' : ''}>
         <td>${releaseBatchDeletable(r)
-          ? `<input type="checkbox" aria-label="选择 v${r.version}" ${selected.has(r.version) ? 'checked' : ''} onchange="toggleReleaseSelect(${r.version}, this.checked)">`
-          : `<input type="checkbox" disabled title="${r.is_current ? '当前生效版本不能删除' : '稳定版本不能删除'}" aria-label="v${r.version} 不能删除">`}</td>
-        <td><b>v${r.version}</b></td>
+          ? `<input type="checkbox" aria-label="选择 v${r.version}" ${selected.has(r.version) ? 'checked' : ''} onchange="toggleReleaseSelect('${r.version}', this.checked)">`
+          : `<input type="checkbox" disabled title="${r.is_current ? '当前生效版本不能删除' : r.is_stable ? '稳定版本不能删除' : '请先删除全部子版本'}" aria-label="v${r.version} 不能删除">`}</td>
+        <td style="white-space:nowrap;padding-left:${12 + depth * 20}px">${depth ? '<span aria-hidden="true" style="color:var(--text-muted)">└ </span>' : ''}<b>v${r.version}</b></td>
         <td>${esc(r.name)}</td>
-        <td style="white-space:nowrap">${esc(fmtTime(r.published_at))}</td>
+        <td style="white-space:nowrap">${esc(fmtTime(r.published_at))}${r.is_editing ? '（最后保存）' : ''}</td>
         <td>${statusHtml}</td>
         <td><div class="actions">
-          <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('查看 DSL')} onclick="viewReleaseDsl(${r.version})">${actionIconSvg('code')}</button>
-          <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeRelease(${r.version})">${actionIconSvg('test')}</button>
+          <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('查看 DSL')} onclick="viewReleaseDsl('${r.version}')">${actionIconSvg('code')}</button>
+          <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeRelease('${r.version}')">${actionIconSvg('test')}</button>
+          <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs(r.is_current || r.is_stable ? '编辑（保存时生成子版本，不改动此版本）' : '编辑')} onclick="editRelease('${r.version}')">${actionIconSvg('edit')}</button>
           ${stableBtn}
-          ${r.is_current ? '' : `<button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('设为生效')} onclick="setCurrentRelease(${r.version})">${actionIconSvg('publish')}</button>`}
-          ${canDelete ? `<button class="btn btn-sm btn-danger btn-icon" ${actionIconAttrs('删除')} onclick="deleteReleaseVersion(${r.version}, ${r.is_current ? 'true' : 'false'})">${actionIconSvg('delete')}</button>` : ''}
+          ${r.is_editing ? `<button class="btn btn-sm btn-primary btn-icon edit-only" ${actionIconAttrs('发布')} onclick="finishReleaseEditing('${r.version}')">${actionIconSvg('publish')}</button>`
+            : r.is_current ? '' : `<button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('设为生效')} onclick="setCurrentRelease('${r.version}')">${actionIconSvg('publish')}</button>`}
+          ${canDelete ? `<button class="btn btn-sm btn-danger btn-icon" ${actionIconAttrs('删除')} onclick="deleteReleaseVersion('${r.version}', ${r.is_current ? 'true' : 'false'})">${actionIconSvg('delete')}</button>` : ''}
         </div></td>
       </tr>`;
   }).join('');
 }
 
-// 批量删除只允许历史版本：稳定版本、当前生效版本都不能删
+// 批量删除只允许历史版本：稳定版本、当前生效版本、还有子版本的版本都不能删
 function releaseBatchDeletable(r) {
-  return !r.is_stable && !r.is_current;
+  return !r.is_stable && !r.is_current && !releaseHasChildren(r.version);
 }
 
 function toggleReleaseSelect(version, checked) {
@@ -6780,7 +6808,7 @@ function updateReleaseBatchState(deletable) {
 }
 
 async function batchDeleteReleases() {
-  const versions = Array.from(window._releaseSelected || []).sort((a, b) => a - b);
+  const versions = Array.from(window._releaseSelected || []).sort((a, b) => relVerKey(a) - relVerKey(b));
   if (!versions.length) return;
   const list = versions.map(v => 'v' + v).join('、');
   if (!confirm('确定删除以下 ' + versions.length + ' 个发布版本吗？\n' + list + '\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。')) return;
@@ -6820,7 +6848,7 @@ async function setReleaseStable(version, stable) {
 // 回退到最近稳定版：取除当前生效版本外、版本号最大的稳定版本，确认后设为生效
 async function rollbackToLatestStable() {
   const list = window._releaseList || [];
-  const target = list.filter(r => r.is_stable && !r.is_current).sort((a, b) => b.version - a.version)[0];
+  const target = list.filter(r => r.is_stable && !r.is_current).sort((a, b) => relVerKey(b.version) - relVerKey(a.version))[0];
   if (!target) {
     const cur = list.find(r => r.is_current);
     showToast(cur && cur.is_stable ? '当前生效的 v' + cur.version + ' 已是稳定版本，没有其它稳定版本可回退' : '没有可回退的稳定版本，请先标记稳定版本', 'error');
@@ -6839,10 +6867,10 @@ async function rollbackToLatestStable() {
 // 没有当前生效版本时右边取最新版本；它之前没有稳定版本时，左边取它的上一个版本（只有一个版本时左右相同）。
 // cache 为 { 版本号: 发布记录 }，返回版本号字符串 { left, right }。
 function releaseCompareDefaults(cache) {
-  const versions = Object.keys(cache || {}).sort((x, y) => Number(y) - Number(x)); // 版本号降序
+  const versions = Object.keys(cache || {}).sort((x, y) => relVerKey(y) - relVerKey(x)); // 版本号降序
   if (!versions.length) return { left: '', right: '' };
   const right = versions.find(v => cache[v] && cache[v].is_current) || versions[0];
-  const older = versions.filter(v => Number(v) < Number(right));
+  const older = versions.filter(v => relVerKey(v) < relVerKey(right));
   const left = older.find(v => cache[v] && cache[v].is_stable) || older[0] || right;
   return { left, right };
 }
@@ -6884,7 +6912,7 @@ async function initComparePage() {
     return true;
   }
   const cache = window._releasesCache;
-  const versions = Object.keys(cache).sort((x, y) => Number(y) - Number(x));
+  const versions = Object.keys(cache).sort((x, y) => relVerKey(y) - relVerKey(x));
   if (!versions.length) { box.innerHTML = '<div class="compare-diff-empty">该链没有发布记录可对比</div>'; return true; }
   const def = releaseCompareDefaults(cache);
   const fill = (sel, want, defVer) => {
@@ -6932,6 +6960,7 @@ function sortJsonKeys(v) {
 function releaseCompareLabel(version, rel) {
   let label = 'v' + version;
   if (rel && rel.name) label += ' · ' + rel.name;
+  if (rel && rel.is_editing) label += ' (编辑中)';
   if (rel && rel.is_stable) label += ' ★ 稳定';
   if (rel && rel.is_current) label += ' (当前生效)';
   return label;
@@ -7336,6 +7365,22 @@ async function executeRelease(version) {
   loadToExecute(c);
 }
 
+// 在编排页编辑某个发布版本：可以直接保存，或发布为它的子版本；生效和稳定版本只能发布为子版本。新标签页打开，发布记录列表保留
+function editRelease(version) {
+  const p = getProject();
+  window.open('/orch?target=root&chain_id=' + encodeURIComponent(_releaseChainId) + '&release=' + version + (p ? '&project=' + encodeURIComponent(p) : ''), '_blank');
+}
+
+// 把编辑中的版本重新发布，版本号不变，不会自动生效
+async function finishReleaseEditing(version) {
+  if (!confirm('确定发布 v' + version + ' 吗？\n版本号不变，也不会自动生效。发布后可以设为生效或标记稳定。')) return;
+  try {
+    await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/' + version + '/finish-editing', { method: 'POST' });
+    showToast('已发布 v' + version + '，还没有生效', 'success');
+    loadReleaseTable();
+  } catch (e) { showToast('发布失败: ' + e.message, 'error'); }
+}
+
 async function setCurrentRelease(version) {
   if (!confirm('确定将 v' + version + ' 设为生产环境当前生效版本吗？')) return;
   await applyCurrentRelease(version);
@@ -7357,7 +7402,7 @@ async function applyCurrentRelease(version) {
 
 async function deleteReleaseVersion(version, isCurrent) {
   const msg = isCurrent
-    ? '确定删除当前生效版本 v' + version + ' 吗？\n这是该链仅剩的发布版本，删除后该链线上不再有生效版本、外部调用将失败，服务端会同时清空该链的缓存。\n删除后可在根链列表里删除整条链。'
+    ? '确定删除当前生效版本 v' + version + ' 吗？\n该链其他版本（不含上级版本）都已删除，删除后该链线上不再有生效版本、外部调用将失败，服务端会同时清空该链的缓存。\n删除后可在根链列表里删除整条链。'
     : '确定删除发布版本 v' + version + ' 吗？\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。';
   if (!confirm(msg)) return;
   try {
@@ -7654,7 +7699,7 @@ function loadToExecute(c, isSubChain) {
   // 子链测试时记下子链 ID，执行改走子链执行接口
   window._execSubChainId = isSubChain ? (c.chain_id || '') : '';
   // 从发布记录打开时记下版本号，执行该发布版本；其它入口为 0（执行草稿）
-  window._execReleaseVersion = c.release_version || 0;
+  window._execReleaseVersion = c.release_version || '';
   refreshExecMockOption(c, isSubChain);
   const resultBox = document.getElementById('exec-result');
   if (resultBox) resultBox.textContent = '点击执行按钮开始...';
@@ -11215,7 +11260,8 @@ function saveOrchSwitchOverride() {
   // 名称覆盖：与节点定义默认名不同才写入，否则视为无覆盖（回退默认名）
   const nameInput = document.getElementById('orch-switch-name');
   const nameVal = nameInput ? (nameInput.value || '').trim() : '';
-  if (nameVal === '' || nameVal === _orchSwitchDefaultName) {
+  // 编辑发布版本时保留：该版本里的名称可能和定义现在的名称不同
+  if (nameVal === '' || (!_orchReleaseEdit && nameVal === _orchSwitchDefaultName)) {
     delete _orchNameOverrides[id];
   } else {
     _orchNameOverrides[id] = nameVal;
@@ -11977,7 +12023,7 @@ function setOrchTarget(type) {
     btn.textContent = isEdit ? '💾 更新 Sub Chain' : '🔧 生成 Sub Chain';
     document.getElementById('orch-sub-section').style.display = ''; // 子链也可再引用其他子链
   } else {
-    btn.textContent = isEdit ? '💾 更新 Root Chain' : '🔧 生成 Root Chain';
+    btn.textContent = _orchReleaseEdit ? '💾 保存到 v' + (_orchReleaseEdit.locked ? _orchReleaseEdit.nextVersionNo : _orchReleaseEdit.version) : (isEdit ? '💾 更新 Root Chain' : '🔧 生成 Root Chain');
   }
 }
 
@@ -12069,7 +12115,87 @@ function orchSubChainByIndex(i) {
   });
 }
 
-async function generateOrchRootChain() {
+// 编辑发布版本时在编排页顶部说明当前编辑的是哪个版本，并锁定不属于发布快照的 Chain Key
+function renderOrchReleaseBanner() {
+  const el = document.getElementById('orch-release-banner');
+  if (el) {
+    el.style.display = _orchReleaseEdit ? '' : 'none';
+    el.textContent = _orchReleaseEdit
+      ? (_orchReleaseEdit.locked
+        ? 'v' + _orchReleaseEdit.version + ' 是当前生效或稳定版本，不会被改动。保存时会生成新版本 v' + _orchReleaseEdit.nextVersionNo + '（编辑中），之后都在新版本上编辑；也可以直接发布为新版本。'
+        : '正在编辑 v' + _orchReleaseEdit.version + '（' + (_orchReleaseEdit.editing ? '编辑中' : '已发布') + '）。可以直接保存到这个版本，也可以发布为新的子版本（默认 v' + _orchReleaseEdit.nextVersionNo + '）。直接保存后为编辑中，到发布记录里点"发布"后才能设为生效。') +
+        '新版本不会自动生效，草稿也不会改动。没有保存或发布的修改，关闭页面后会丢失。'
+      : '';
+  }
+  const newBtn = document.getElementById('orch-release-new-btn');
+  if (newBtn) newBtn.style.display = _orchReleaseEdit ? '' : 'none';
+  const key = document.getElementById('orch-chain-key');
+  if (key) key.readOnly = !!_orchReleaseEdit;
+}
+
+// 直接保存到正在编辑的发布版本，版本号不变
+async function saveOrchRelease(chainId, body) {
+  const edit = _orchReleaseEdit;
+  if (!confirm('确定保存到 v' + edit.version + ' 吗？\n会覆盖这个版本原来的内容，不能撤销；以前用 v' + edit.version + ' 执行的记录，流程图也会显示修改后的内容。\n想保留原内容，请取消后点"发布为新版本"。')) return;
+  await submitOrchRelease('保存', async () => {
+    const rel = await api('/api/root-chains/' + encodeURIComponent(chainId) + '/releases/' + edit.version, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({}, body, { base_published_at: edit.publishedAt })),
+    });
+    edit.publishedAt = rel.published_at;
+    edit.editing = rel.is_editing;
+    renderOrchReleaseBanner();
+    showToast('已保存到 v' + edit.version + '，状态为编辑中。改完后请到发布记录里点"发布"', 'success');
+  });
+}
+
+// 提交期间禁用两个按钮，防止重复提交；action 用于按钮和错误提示
+async function submitOrchRelease(action, fn) {
+  const btns = ['orch-generate-btn', 'orch-release-new-btn'].map(id => document.getElementById(id)).filter(Boolean);
+  btns.forEach(b => { b.disabled = true; });
+  btns[0].textContent = action + '中...';
+  try {
+    await fn();
+  } catch (e) {
+    showToast(action + '失败: ' + e.message, 'error');
+  } finally {
+    btns.forEach(b => { b.disabled = false; });
+    setOrchTarget('root');
+  }
+}
+
+// 把对发布版本的修改发布为它的子版本；版本号默认取下一个，可以修改。
+// editing=true（在生效或稳定版本上点保存）时子版本为编辑中，保存后本页切换到子版本继续编辑
+async function publishOrchRelease(chainId, body, editing) {
+  const edit = _orchReleaseEdit;
+  const prefix = edit.nextVersionNo.replace(/\d+$/, '');
+  const input = prompt((editing ? 'v' + edit.version + ' 不会改动，修改将保存到新版本（编辑中）。' : '将修改发布为新版本，不会自动生效。') + '\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
+  if (input === null) return;
+  await submitOrchRelease(editing ? '保存' : '发布', async () => {
+    const base = '/api/root-chains/' + encodeURIComponent(chainId) + '/releases/' + edit.version;
+    const rel = await api(base + '/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({}, body, { publish_version_no: input.trim(), save_as_editing: !!editing, base_published_at: edit.publishedAt })),
+    });
+    if (editing) {
+      const url = new URL(location.href);
+      url.searchParams.set('release', rel.version);
+      history.replaceState(null, '', url);
+      await orchLoadRootChainById(chainId, rel.version);
+      return;
+    }
+    showToast('已发布 v' + rel.version + '，还没有生效。请到发布记录里测试，确认后点"设为生效"', 'success');
+    // 留在本页可以继续改、再发布下一个子版本
+    const next = await api(base + '/edit');
+    edit.nextVersionNo = next.next_version_no;
+    renderOrchReleaseBanner();
+  });
+}
+
+// asNewRelease：编辑发布版本时点「发布为新版本」；否则保存到该版本（生效和稳定版本保存为编辑中的子版本）
+async function generateOrchRootChain(asNewRelease) {
   const chainId = document.getElementById('orch-chain-id').value.trim();
   const isSub = window._orchTarget === 'sub';
   if (isSub && chainId) {
@@ -12182,6 +12308,13 @@ async function generateOrchRootChain() {
     body.exec_timeout_seconds = execTimeoutSec;
     // 节点 Mock 只属于根链草稿（子链不支持）
     body.node_mock_overrides = collectOrchMockOverrides();
+  }
+
+  if (_orchReleaseEdit) {
+    delete body.node_mock_overrides; // 节点 Mock 只属于草稿
+    if (asNewRelease || _orchReleaseEdit.locked) await publishOrchRelease(chainId, body, !asNewRelease);
+    else await saveOrchRelease(chainId, body);
+    return;
   }
 
   const btn = document.getElementById('orch-generate-btn');
@@ -13221,12 +13354,16 @@ async function orchLoadSubChainById(chainId) {
 }
 
 // 根链编排独立页（orch.html）按 chain_id 载入编辑态（不切换已删除的 tab）
-async function orchLoadRootChainById(chainId) {
+// releaseVersion 有值时载入该发布版本的快照（不是草稿），改完发布为它的子版本
+async function orchLoadRootChainById(chainId, releaseVersion) {
   try {
     // 列表接口已瘦身，不返回 dsl_json / 各 override / root_responses 等大字段，
     // 编排需要全量定义，这里按 ID 单条获取。
-    const c = await api('/api/root-chains/' + encodeURIComponent(chainId));
+    const c = await api('/api/root-chains/' + encodeURIComponent(chainId) + (releaseVersion ? '/releases/' + encodeURIComponent(releaseVersion) + '/edit' : ''));
     if (!c) { showToast('未找到根链: ' + chainId, 'error'); return; }
+    _orchReleaseEdit = releaseVersion ? { version: c.version, nextVersionNo: c.next_version_no,
+      publishedAt: c.published_at, locked: !!(c.is_current || c.is_stable), editing: !!c.is_editing } : null;
+    renderOrchReleaseBanner();
     _orchRootEdit = { chainId: c.chain_id, version: c.edit_version || 0 };
     document.getElementById('orch-chain-id').value = c.chain_id || '';
     document.getElementById('orch-chain-key').value = c.chain_key || '';
@@ -13263,7 +13400,8 @@ async function orchLoadRootChainById(chainId) {
       sortOrchConnRows();
       } catch(e) {}
       onOrchChange();
-      showToast('已加载根链到编排页，修改后点击"更新 Root Chain"保存', 'success');
+      showToast(_orchReleaseEdit ? '已载入 v' + _orchReleaseEdit.version + ' 的内容，' + (_orchReleaseEdit.locked ? '保存时会生成新的子版本' : '修改后可以直接保存，或发布为新版本')
+        : '已加载根链到编排页，修改后点击"更新 Root Chain"保存', 'success');
     });
   } catch (e) { showToast('加载根链失败: ' + e.message, 'error'); }
 }

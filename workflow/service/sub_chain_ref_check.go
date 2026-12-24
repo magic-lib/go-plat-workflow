@@ -77,7 +77,7 @@ func (s *WorkflowService) checkSubChainPublishedChange(ctx context.Context, proj
 		}
 		refs = append(refs, &subChainRootRef{
 			ChainID:     rel.ChainID,
-			Name:        fmt.Sprintf("%s（v%d）", rel.Name, rel.Version),
+			Name:        fmt.Sprintf("%s（v%s）", rel.Name, rel.Version),
 			SubChainIDs: splitSubChainBaseIDs(rel.SubChainIDs),
 		})
 	}

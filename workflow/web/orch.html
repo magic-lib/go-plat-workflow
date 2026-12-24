@@ -78,6 +78,7 @@
         <div class="orch-section">
           <h3 id="orch-target-title">编排目标</h3>
           <p class="orch-target-hint" id="orch-target-hint"></p>
+          <div class="orch-release-banner" id="orch-release-banner" role="status" style="display:none"></div>
         </div>
 
         <!-- Chain Info -->
@@ -184,6 +185,7 @@
         <!-- Actions -->
         <div class="orch-actions">
           <button class="btn btn-primary" onclick="generateOrchRootChain()" id="orch-generate-btn">&#128736; 生成 Root Chain</button>
+          <button class="btn btn-outline" onclick="generateOrchRootChain(true)" id="orch-release-new-btn" style="display:none">🚀 发布为新版本</button>
         </div>
       </div>
 
@@ -660,7 +662,7 @@
 <div class="modal-overlay" id="release-modal-overlay">
     <div class="modal" style="width:960px;max-width:96vw">
     <h2 id="release-modal-title">发布记录<button class="modal-close" onclick="closeReleaseModal()" title="关闭">&times;</button></h2>
-    <p style="margin:0 0 10px;color:var(--text-muted);font-size:.82rem">线上生效版本不允许删除；其余版本可直接删除。点击"设为生效"切换生产环境使用的版本（历史记录只增不改）。</p>
+    <p style="margin:0 0 10px;color:var(--text-muted);font-size:.82rem">线上生效版本不允许删除；其余版本可直接删除。点击"设为生效"切换生产环境使用的版本。</p>
     <div class="table-wrap" style="max-height:60vh;overflow-y:auto">
       <table id="release-table">
         <thead><tr><th>版本</th><th>名称</th><th>发布时间</th><th>DSL 大小</th><th>状态</th><th>操作</th></tr></thead>
@@ -1137,7 +1139,7 @@ window.addEventListener('DOMContentLoaded', async function () {
   try {
     if (chainId) {
       if (target === 'root') {
-        await orchLoadRootChainById(chainId);
+        await orchLoadRootChainById(chainId, params.get('release') || '');
       } else {
         await orchLoadSubChainById(chainId);
       }

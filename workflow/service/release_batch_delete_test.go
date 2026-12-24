@@ -11,7 +11,7 @@ func TestBatchDeleteRootChainReleasesValidate(t *testing.T) {
 	if n, err := s.BatchDeleteRootChainReleases(context.Background(), "p", "R1", nil); err != nil || n != 0 {
 		t.Fatalf("empty versions: n=%d err=%v, want 0 nil", n, err)
 	}
-	if _, err := s.BatchDeleteRootChainReleases(context.Background(), "p", "R1", []int{2, 0}); err == nil {
+	if _, err := s.BatchDeleteRootChainReleases(context.Background(), "p", "R1", []string{"2", "0"}); err == nil {
 		t.Fatal("version 0 should be rejected")
 	}
 }

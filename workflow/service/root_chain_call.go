@@ -306,7 +306,7 @@ func (s *WorkflowService) invokeRootChainForTest(ctx context.Context, project, c
 	}
 	releaseID := ""
 	if release, err := s.releaseRepo.GetCurrent(ctx, project, chainID); err == nil && release != nil {
-		releaseID = fmt.Sprintf("%s@%d", chainID, release.Version)
+		releaseID = workflow.ReleaseID(chainID, release.Version)
 	}
 	output, err := s.InvokeRootChain(ctx, project, def.ChainKey, env, traceID, input, false)
 	if err != nil {

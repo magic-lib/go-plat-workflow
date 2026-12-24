@@ -1082,59 +1082,23 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 		return nil, err
 	}
 
-	// 引用的子链（含嵌套）必须是单出口，否则线上执行结果不完整（见 checkSubChainSingleExit）
-	if draft.DSLJSON != "" {
-		draftChain := &types.RuleChain{}
-		if err := json.Unmarshal([]byte(draft.DSLJSON), draftChain); err != nil {
-			return nil, fmt.Errorf("parse root chain dsl failed: %w", err)
-		}
-		_, subNodes, err := s.collectSubChains(ctx, project, draftChain)
-		if err != nil {
-			return nil, err
-		}
-		// 循环节点：配置必须能通过执行时的校验（如遍历模式要配置 loop_items）
-		if err := checkLoopNodes(append(draftChain.Metadata.Nodes, subNodes...)); err != nil {
-			return nil, err
-		}
-		// 节点定义方式的循环节点：循环体子链的必填参数都要有映射
-		if err := s.checkLoopBodyArgs(ctx, project, draftChain, append(draftChain.Metadata.Nodes, subNodes...)); err != nil {
-			return nil, err
-		}
-		// 调用根链节点：目标根链必须已发布、入参配置齐全，且不能形成循环调用
-		if err := s.checkRootChainCalls(ctx, project, chainID, append(draftChain.Metadata.Nodes, subNodes...)); err != nil {
-			return nil, err
-		}
+	if err := s.checkPublishDSL(ctx, project, chainID, draft.DSLJSON); err != nil {
+		return nil, err
 	}
 
 	// 与当前线上版本对比：若内容完全一致则拒绝发布，避免产生重复版本。
 	if current, cerr := s.releaseRepo.GetCurrent(ctx, project, chainID); cerr == nil && current != nil {
 		if rootChainContentEqual(draft, current) {
-			return nil, fmt.Errorf("当前草稿与线上生效版本(v%d)内容完全一致，无需重复发布", current.Version)
+			return nil, fmt.Errorf("当前草稿与线上生效版本(v%s)内容完全一致，无需重复发布", current.Version)
 		}
 	}
 
-	maxVer, err := s.releaseRepo.MaxVersion(ctx, project, chainID)
+	used, err := s.releaseRepo.UsedVersions(ctx, project, chainID)
 	if err != nil {
 		return nil, err
 	}
-	release := &workflow.RootChainReleaseDef{
-		Project:               draft.Project,
-		ChainID:               draft.ChainID,
-		Version:               maxVer + 1,
-		Name:                  draft.Name,
-		Description:           draft.Description,
-		DSLJSON:               draft.DSLJSON,
-		NodeIDs:               draft.NodeIDs,
-		SubChainIDs:           draft.SubChainIDs,
-		ConnectionsData:       draft.ConnectionsData,
-		NodeParamOverrides:    draft.NodeParamOverrides,
-		NodeSwitchOverrides:   draft.NodeSwitchOverrides,
-		NodeNameOverrides:     draft.NodeNameOverrides,
-		NodeCollapseOverrides: draft.NodeCollapseOverrides,
-		RootResponses:         draft.RootResponses,
-		IsCurrent:             true,
-		PublishedAt:           time.Now(),
-	}
+	release := newRelease(draft, workflow.NextMainReleaseVersion(used))
+	release.IsCurrent = true
 
 	if err := s.releaseRepo.Create(ctx, release); err != nil {
 		return nil, err
@@ -1146,9 +1110,37 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
-		Int("version", release.Version).
+		Str("version", release.Version).
 		Msg("root chain published")
 	return release, nil
+}
+
+// checkPublishDSL 发布前校验链内容，从草稿发布和编辑发布版本后发布共用。
+func (s *WorkflowService) checkPublishDSL(ctx context.Context, project, chainID, dslJSON string) error {
+	// 引用的子链（含嵌套）必须是单出口，否则线上执行结果不完整（见 checkSubChainSingleExit）
+	if dslJSON != "" {
+		chain := &types.RuleChain{}
+		if err := json.Unmarshal([]byte(dslJSON), chain); err != nil {
+			return fmt.Errorf("parse root chain dsl failed: %w", err)
+		}
+		_, subNodes, err := s.collectSubChains(ctx, project, chain)
+		if err != nil {
+			return err
+		}
+		// 循环节点：配置必须能通过执行时的校验（如遍历模式要配置 loop_items）
+		if err := checkLoopNodes(append(chain.Metadata.Nodes, subNodes...)); err != nil {
+			return err
+		}
+		// 节点定义方式的循环节点：循环体子链的必填参数都要有映射
+		if err := s.checkLoopBodyArgs(ctx, project, chain, append(chain.Metadata.Nodes, subNodes...)); err != nil {
+			return err
+		}
+		// 调用根链节点：目标根链必须已发布、入参配置齐全，且不能形成循环调用
+		if err := s.checkRootChainCalls(ctx, project, chainID, append(chain.Metadata.Nodes, subNodes...)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // canonicalJSON 将 JSON 字符串规范化为可比较的形式（忽略空白/键序差异）。
@@ -1220,7 +1212,7 @@ func (s *WorkflowService) GetCurrentRelease(ctx context.Context, project, chainI
 }
 
 // GetRootChainRelease 查询指定发布版本；withDeleted=true 时已删除的版本也能查到（查看历史执行当时的流程）。
-func (s *WorkflowService) GetRootChainRelease(ctx context.Context, project, chainID string, version int, withDeleted bool) (*workflow.RootChainReleaseDef, error) {
+func (s *WorkflowService) GetRootChainRelease(ctx context.Context, project, chainID, version string, withDeleted bool) (*workflow.RootChainReleaseDef, error) {
 	if withDeleted {
 		return s.releaseRepo.GetByVersionUnscoped(ctx, project, chainID, version)
 	}
@@ -1233,14 +1225,14 @@ func (s *WorkflowService) ListCurrentReleases(ctx context.Context, project strin
 }
 
 // RollbackRootChain 回滚：将历史发布版本设为生产环境当前版本。
-func (s *WorkflowService) RollbackRootChain(ctx context.Context, project, chainID string, version int) (*workflow.RootChainReleaseDef, error) {
+func (s *WorkflowService) RollbackRootChain(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
 	if err := s.releaseRepo.SetCurrent(ctx, project, chainID, version); err != nil {
 		return nil, err
 	}
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
-		Int("version", version).
+		Str("version", version).
 		Msg("root chain rolled back")
 	return s.releaseRepo.GetByVersion(ctx, project, chainID, version)
 }
@@ -1249,7 +1241,7 @@ func (s *WorkflowService) RollbackRootChain(ctx context.Context, project, chainI
 // 切换后尝试将该版本的 DSL 快照重新加载到 rulego 引擎池，确保线上配置尽快生效（覆盖同 key 的旧 chain）。
 // 注意：数据库层面的 is_current 切换保证成功；若引擎重载因 DSL 含未注册组件（如非法的 condition 类型）而失败，
 // 仅记录告警并不阻断操作，避免脏数据卡死"设为生效"流程（下次正常执行仍会按需加载/重载）。
-func (s *WorkflowService) SetCurrentRelease(ctx context.Context, project, chainID string, version int) (*workflow.RootChainReleaseDef, error) {
+func (s *WorkflowService) SetCurrentRelease(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
 	if err := s.releaseRepo.SetCurrent(ctx, project, chainID, version); err != nil {
 		return nil, err
 	}
@@ -1264,20 +1256,20 @@ func (s *WorkflowService) SetCurrentRelease(ctx context.Context, project, chainI
 			Err(err).
 			Str("project", project).
 			Str("chain_id", chainID).
-			Int("version", version).
+			Str("version", version).
 			Msg("set current ok, but reload chain into engine failed (DSL may contain unregistered component)")
 		return release, nil
 	}
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
-		Int("version", version).
+		Str("version", version).
 		Msg("root chain current release set and reloaded into engine")
 	return release, nil
 }
 
 // SetRootChainReleaseStable 标记 / 取消指定发布版本为线上稳定版本，返回更新后的版本记录。
-func (s *WorkflowService) SetRootChainReleaseStable(ctx context.Context, project, chainID string, version int, stable bool, note string) (*workflow.RootChainReleaseDef, error) {
+func (s *WorkflowService) SetRootChainReleaseStable(ctx context.Context, project, chainID, version string, stable bool, note string) (*workflow.RootChainReleaseDef, error) {
 	note = strings.TrimSpace(note)
 	if len([]rune(note)) > 200 {
 		return nil, fmt.Errorf("稳定版本备注不能超过 200 个字")
@@ -1288,14 +1280,14 @@ func (s *WorkflowService) SetRootChainReleaseStable(ctx context.Context, project
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
-		Int("version", version).
+		Str("version", version).
 		Bool("stable", stable).
 		Msg("root chain release stable flag updated")
 	return s.releaseRepo.GetByVersion(ctx, project, chainID, version)
 }
 
 // DeleteRootChainRelease 删除指定发布版本（当前生效版本、稳定版本不允许删除）。
-func (s *WorkflowService) DeleteRootChainRelease(ctx context.Context, project, chainID string, version int) error {
+func (s *WorkflowService) DeleteRootChainRelease(ctx context.Context, project, chainID, version string) error {
 	release, err := s.releaseRepo.GetByVersion(ctx, project, chainID, version)
 	if err != nil {
 		return err
@@ -1306,7 +1298,7 @@ func (s *WorkflowService) DeleteRootChainRelease(ctx context.Context, project, c
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
-		Int("version", version).
+		Str("version", version).
 		Bool("was_current", release.IsCurrent).
 		Msg("root chain release deleted")
 	if release.IsCurrent {
@@ -1317,13 +1309,13 @@ func (s *WorkflowService) DeleteRootChainRelease(ctx context.Context, project, c
 }
 
 // BatchDeleteRootChainReleases 批量删除根链的发布版本（逻辑删除，全部成功或全部不删）。
-// 稳定版本、当前生效版本不允许批量删除，校验在仓储层事务内完成；版本号去重，非正数直接拒绝。
-func (s *WorkflowService) BatchDeleteRootChainReleases(ctx context.Context, project, chainID string, versions []int) (int, error) {
-	seen := make(map[int]struct{}, len(versions))
-	uniq := make([]int, 0, len(versions))
+// 稳定版本、当前生效版本不允许批量删除，校验在仓储层事务内完成；版本号去重，格式不对直接拒绝。
+func (s *WorkflowService) BatchDeleteRootChainReleases(ctx context.Context, project, chainID string, versions []string) (int, error) {
+	seen := make(map[string]struct{}, len(versions))
+	uniq := make([]string, 0, len(versions))
 	for _, v := range versions {
-		if v <= 0 {
-			return 0, fmt.Errorf("invalid version: %d", v)
+		if _, err := workflow.ParseReleaseVersion(v); err != nil {
+			return 0, err
 		}
 		if _, ok := seen[v]; ok {
 			continue
@@ -1340,7 +1332,7 @@ func (s *WorkflowService) BatchDeleteRootChainReleases(ctx context.Context, proj
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
-		Ints("versions", uniq).
+		Strs("versions", uniq).
 		Msg("root chain releases batch deleted")
 	return len(uniq), nil
 }
@@ -1749,18 +1741,18 @@ const (
 	poolStopGrace = 30 * time.Minute
 	// poolSweepInterval 后台巡检间隔。
 	poolSweepInterval = 1 * time.Minute
-	// currentUnknown 在线版本号未知（版本号从 1 开始，故 -1 可作哨兵）。
+	// currentUnknown 在线版本号未知（版本号不会为空，故空串可作哨兵）。
 	// 发生在发布/回滚/设为生效之后、下一次调用重新解析之前。
 	// 此时巡检必须保守不动，否则回滚到的版本会被误当成可清理项。
-	currentUnknown = -1
+	currentUnknown = ""
 )
 
 // poolVersionEntry 引擎池中某个已加载版本的登记信息。
 type poolVersionEntry struct {
-	// PoolKey 该版本对应的 rulego 引擎池 key（<cacheKey>@<version>）。
+	// PoolKey 该版本对应的 rulego 引擎池 key（<cacheKey>@<version>@<发布时间毫秒>）。
 	PoolKey string
 	// Version 发布版本号。
-	Version int
+	Version string
 	// PublishedAt 该发布版本的发布时间，用于 FIFO 排序（回滚安全）。
 	PublishedAt time.Time
 	// LoadedAt 载入引擎池的时刻，用于同发布时间时的稳定排序。
@@ -1771,9 +1763,9 @@ type poolVersionEntry struct {
 type chainPoolEntry struct {
 	mu sync.Mutex
 	// current 当前在线版本号，永不被清理。
-	current int
+	current string
 	// versions version -> 登记项。
-	versions map[int]*poolVersionEntry
+	versions map[string]*poolVersionEntry
 	// waitStart 队首（最早发布）待清理版本的等待起点。
 	// 清理掉队首后置为当前时刻，使下一个版本从此时起再等待一个 ttl，实现错峰。
 	waitStart time.Time
@@ -1784,7 +1776,7 @@ func (s *WorkflowService) getOrCreateChainPoolEntry(cacheKey string) *chainPoolE
 	if e, ok := s.chainPoolVersions.Get(cacheKey); ok && e != nil {
 		return e
 	}
-	ne := &chainPoolEntry{versions: make(map[int]*poolVersionEntry), current: currentUnknown}
+	ne := &chainPoolEntry{versions: make(map[string]*poolVersionEntry), current: currentUnknown}
 	s.chainPoolVersions.Set(cacheKey, ne)
 	// 极小概率并发覆盖；以 map 中最终生效者为准，避免两个登记表并存。
 	if cur, ok := s.chainPoolVersions.Get(cacheKey); ok && cur != nil {
@@ -1794,11 +1786,15 @@ func (s *WorkflowService) getOrCreateChainPoolEntry(cacheKey string) *chainPoolE
 }
 
 // trackPoolVersion 记录本次使用的版本，并标记其为在线版本。
-func (s *WorkflowService) trackPoolVersion(cacheKey string, version int, poolKey string, publishedAt time.Time) {
+func (s *WorkflowService) trackPoolVersion(cacheKey, version, poolKey string, publishedAt time.Time) {
 	e := s.getOrCreateChainPoolEntry(cacheKey)
 	e.mu.Lock()
 	e.current = version
 	if it, ok := e.versions[version]; ok {
+		if it.PoolKey != poolKey {
+			// 该版本内容改过：旧引擎不再有新请求，后台等存量流程跑完后移除
+			go s.stopAndDropVersion(it.PoolKey, cacheKey, version)
+		}
 		it.PoolKey = poolKey
 		if !publishedAt.IsZero() {
 			it.PublishedAt = publishedAt
@@ -1834,7 +1830,7 @@ func (e *chainPoolEntry) candidatesLocked(retain int) []*poolVersionEntry {
 		if !a.LoadedAt.Equal(b.LoadedAt) {
 			return a.LoadedAt.Before(b.LoadedAt)
 		}
-		return a.Version < b.Version
+		return workflow.CompareReleaseVersion(a.Version, b.Version) < 0
 	})
 	// 保留最近发布的 retain 个，其余为候选
 	if retain > 0 && len(cands) > retain {
@@ -1909,7 +1905,7 @@ func (s *WorkflowService) sweepChainPool(cacheKey string) {
 }
 
 // stopAndDropVersion 优雅停止并移除某个版本的引擎实例。
-func (s *WorkflowService) stopAndDropVersion(poolKey, cacheKey string, version int) {
+func (s *WorkflowService) stopAndDropVersion(poolKey, cacheKey, version string) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Error().Any("panic", rec).Str("pool_key", poolKey).Msg("Recovered panic during engine pool version cleanup")
@@ -1926,7 +1922,7 @@ func (s *WorkflowService) stopAndDropVersion(poolKey, cacheKey string, version i
 	// 2) 摘除池中登记项（此时已排空，内部 Stop 会很快返回）。
 	rulego.Del(poolKey)
 
-	log.Info().Str("cache_key", cacheKey).Int("version", version).Str("pool_key", poolKey).
+	log.Info().Str("cache_key", cacheKey).Str("version", version).Str("pool_key", poolKey).
 		Msg("Idle root chain engine instance evicted by pool policy")
 }
 
@@ -1941,7 +1937,7 @@ func (s *WorkflowService) invalidateChainPoolEntry(cacheKey string) {
 	for _, it := range e.versions {
 		victims = append(victims, it)
 	}
-	e.versions = make(map[int]*poolVersionEntry)
+	e.versions = make(map[string]*poolVersionEntry)
 	e.waitStart = time.Time{}
 	e.mu.Unlock()
 
@@ -1971,7 +1967,7 @@ type invokeCacheEntry struct {
 	ReleaseID string
 	// Version 发布版本号，与 DSL 一起缓存，用于生成带版本的引擎池 key。
 	// 每次发布版本号递增，使新请求使用新的引擎实例，从而与旧版本实例彻底隔离。
-	Version int
+	Version string
 	// PublishedAt 该发布版本的发布时间，缓存后用于版本实例的 FIFO 清理排序。
 	PublishedAt time.Time
 	// CachedAt 写入缓存的时间，超过 invokeCacheTTL 视为过期重新查库。
@@ -2008,7 +2004,7 @@ func (s *WorkflowService) resolvePublishedRootChain(ctx context.Context, project
 	cached, ok := s.invokeRootChainMapCache.Get(cacheKey)
 	var ruleChain *types.RuleChain
 	var releaseID string
-	var releaseVersion int
+	var releaseVersion string
 	var releasePublishedAt time.Time
 	if ok && cached != nil && time.Since(cached.CachedAt) < invokeCacheTTL {
 		ruleChain = cached.RuleChain
@@ -2037,7 +2033,7 @@ func (s *WorkflowService) resolvePublishedRootChain(ctx context.Context, project
 		// metaData.RootChainID 流入节点日志 root_chain_id 字段，污染数据。
 		// 引擎池隔离改用 metaData.PoolKey（cacheKey@version）实现（见 StartWorkFlow）。
 		// 2.4 记录发布版本标识，用于节点日志的 root_chain_release_id 字段
-		releaseID = fmt.Sprintf("%s@%d", rootDef.ChainID, release.Version)
+		releaseID = workflow.ReleaseID(rootDef.ChainID, release.Version)
 		releaseVersion = release.Version
 		releasePublishedAt = release.PublishedAt
 		// 2.5 写入缓存：查库期间若有发布/回滚清过缓存（代际号变了），本次查到的可能是旧版本，不回填
@@ -2057,7 +2053,8 @@ func (s *WorkflowService) resolvePublishedRootChain(ctx context.Context, project
 	//   - 旧版本实例不再被任何新请求引用，且【不会被 Del/Stop】，
 	//     因此正在其上执行的存量流程不受影响，可安全执行完毕后成为孤儿被回收。
 	//   （若直接对旧实例调用 rulego.Del，其内部 Stop() 会在等待 10s 后强制中断长流程。）
-	poolKey := fmt.Sprintf("%s@%d", cacheKey, releaseVersion)
+	// key 里还带发布时间：未生效的版本可以直接修改（同时更新发布时间），改完再设为生效时要按新内容重建引擎。
+	poolKey := fmt.Sprintf("%s@%s@%d", cacheKey, releaseVersion, releasePublishedAt.UnixMilli())
 	// 登记该版本到本链的引擎池登记表（标记在线，参与错峰回收），
 	// 再按策略巡检一次：有流量时即可快速回收超量版本（尤其纯数量策略需立即生效）。
 	s.trackPoolVersion(cacheKey, releaseVersion, poolKey, releasePublishedAt)
@@ -2081,7 +2078,7 @@ func (s *WorkflowService) ExecutePublishedRootChain(ctx context.Context, project
 		return "", err
 	}
 	// 记录本次执行的发布版本标识（形如 R000005@3），写入节点日志的 root_chain_release_id。
-	releaseID := fmt.Sprintf("%s@%d", chainID, release.Version)
+	releaseID := workflow.ReleaseID(chainID, release.Version)
 	return s.engine.ExecuteWithEnv(ctx, project, chainID, jsonPayload, envName, redisCfg, releaseID)
 }
 
