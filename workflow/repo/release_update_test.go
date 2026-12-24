@@ -124,3 +124,44 @@ func TestEditingReleaseMySQL(t *testing.T) {
 		t.Errorf("发布后设为生效 err = %v", err)
 	}
 }
+
+// TestDeleteCurrentReleaseMySQL 在真实 MySQL 上验证：生效版本要等其他版本都删完才能删，它的上级版本不算
+// （上级要等子版本删完才能删，算进去会互相卡住）。默认跳过，运行方式同 TestEditingReleaseMySQL。
+func TestDeleteCurrentReleaseMySQL(t *testing.T) {
+	dsn := os.Getenv("WF_IDSEQ_TEST_DSN")
+	if dsn == "" {
+		t.Skip("未设置 WF_IDSEQ_TEST_DSN，跳过 MySQL 删除生效版本测试")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project, chainID = "__release_del_current_test__", "R_TEST"
+	cleanup := func() {
+		if err := db.Unscoped().Where("project = ?", project).Delete(&models.RootChainReleaseModel{}).Error; err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}
+	cleanup()
+	defer cleanup()
+
+	r, ctx := NewRootChainReleaseRepo(db), context.Background()
+	for _, v := range []string{"2", "19", "20", "20.1", "20.1.2", "20.2", "21"} {
+		if err := r.Create(ctx, &workflow.RootChainReleaseDef{Project: project, ChainID: chainID, Version: v, Name: "t", DSLJSON: "{}", IsCurrent: v == "20.1", PublishedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range []string{"2", "19", "21", "20.2", "20.1.2"} {
+		if err := r.DeleteByVersion(ctx, project, chainID, "20.1"); !errors.Is(err, workflow.ErrReleaseInUse) {
+			t.Fatalf("v%s 还在时删除生效版本 err = %v", v, err)
+		}
+		if err := r.DeleteByVersion(ctx, project, chainID, v); err != nil {
+			t.Fatalf("delete v%s: %v", v, err)
+		}
+	}
+	for _, v := range []string{"20.1", "20"} {
+		if err := r.DeleteByVersion(ctx, project, chainID, v); err != nil {
+			t.Errorf("delete v%s: %v", v, err)
+		}
+	}
+}

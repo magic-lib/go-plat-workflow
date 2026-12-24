@@ -42,7 +42,7 @@ var (
 	ErrExecutionFailed = fmt.Errorf("workflow: execution failed")
 	// ErrReleaseNotFound 发布版本未找到
 	ErrReleaseNotFound = fmt.Errorf("workflow: release not found")
-	// ErrReleaseInUse 当前生产版本不允许删除（仅剩这一条发布记录时除外）
+	// ErrReleaseInUse 当前生产版本不允许删除（其他版本都已删除时除外，上级版本不算）
 	ErrReleaseInUse = fmt.Errorf("workflow: current release in use, cannot delete while other releases exist")
 	// ErrReleaseStable 稳定版本不允许删除（需先取消稳定标记）
 	ErrReleaseStable = fmt.Errorf("workflow: stable release cannot be deleted, unmark stable first")

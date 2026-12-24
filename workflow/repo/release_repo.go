@@ -180,7 +180,7 @@ func (r *RootChainReleaseRepo) UsedVersions(ctx context.Context, project, chainI
 }
 
 // DeleteByVersion 删除指定发布版本。
-// 当前生效版本只有在它是该链仅剩的一条发布记录时才允许删除（删除后该链线上不再有生效版本）；
+// 当前生效版本要等该链其他版本（不含它的上级版本）都删完才允许删除（删除后该链线上不再有生效版本）；
 // 还有其他发布记录时返回 ErrReleaseInUse。稳定版本需先取消稳定标记。
 func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, chainID, version string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -193,13 +193,14 @@ func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, cha
 			return err
 		}
 		if m.IsCurrent {
-			var others int64
+			var existing []string
 			if err := tx.Model(&models.RootChainReleaseModel{}).
 				Where("project = ? AND chain_id = ? AND version <> ?", project, chainID, version).
-				Count(&others).Error; err != nil {
+				Pluck("version", &existing).Error; err != nil {
 				return err
 			}
-			if others > 0 {
+			// 上级版本（20.1 的 20）要等子版本删完才能删，不算其他版本，否则互相卡住都删不掉
+			if slices.ContainsFunc(existing, func(v string) bool { return !strings.HasPrefix(version, v+".") }) {
 				return workflow.ErrReleaseInUse
 			}
 		}

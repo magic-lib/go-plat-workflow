@@ -6735,11 +6735,11 @@ function renderReleaseRows() {
     tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">暂无稳定版本，可在版本行点击"标记稳定"</td></tr>';
     return;
   }
-  // 当前生效版本只有在它是仅剩的一条发布记录时才可删除（删除后该链下线，后台同时清空该链缓存）
-  const onlyOneLeft = all.length === 1;
+  // 当前生效版本要等其他版本都删完才可删除；它的上级版本（20.1 的 20）不算，上级要等子版本删完才能删（删除后该链下线，后台同时清空该链缓存）
+  const onlyCurrentLeft = cur => all.every(r => r === cur || cur.version.startsWith(r.version + '.'));
   tbody.innerHTML = releases.map(r => {
     const depth = r.version.split('.').length - 1;
-    const canDelete = !releaseHasChildren(r.version) && !r.is_stable && (!r.is_current || onlyOneLeft);
+    const canDelete = !releaseHasChildren(r.version) && !r.is_stable && (!r.is_current || onlyCurrentLeft(r));
     const statusHtml = (r.is_editing ? '<span class="badge badge-editing" title="修改后还没有发布，不能设为生效">编辑中</span>'
       : r.is_current ? '<span class="badge badge-on">当前生效</span>' : '<span class="badge badge-off">历史</span>') +
       (r.is_stable ? ' <span class="badge badge-stable" title="线上稳定版本">稳定</span>' : '') +
@@ -7402,7 +7402,7 @@ async function applyCurrentRelease(version) {
 
 async function deleteReleaseVersion(version, isCurrent) {
   const msg = isCurrent
-    ? '确定删除当前生效版本 v' + version + ' 吗？\n这是该链仅剩的发布版本，删除后该链线上不再有生效版本、外部调用将失败，服务端会同时清空该链的缓存。\n删除后可在根链列表里删除整条链。'
+    ? '确定删除当前生效版本 v' + version + ' 吗？\n该链其他版本（不含上级版本）都已删除，删除后该链线上不再有生效版本、外部调用将失败，服务端会同时清空该链的缓存。\n删除后可在根链列表里删除整条链。'
     : '确定删除发布版本 v' + version + ' 吗？\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。';
   if (!confirm(msg)) return;
   try {
