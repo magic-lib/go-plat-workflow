@@ -5,17 +5,17 @@ go 1.24.3
 require (
 	github.com/brianvoe/gofakeit/v7 v7.19.0
 	github.com/hibiken/asynq v0.26.0
-	github.com/magic-lib/go-plat-curl v1.20250627.2-0.20260818105045-be6cec1a72bf
-	github.com/magic-lib/go-plat-mq v1.0.2026081302-0.20261202181906-908852104b4a
-	github.com/magic-lib/go-plat-retry v1.20261016.1
-	github.com/magic-lib/go-plat-startupcfg v1.20260210.2-0.20261017135711-8445ab97b410
-	github.com/magic-lib/go-plat-utils v1.20261102.2-0.20261220105222-9af41bb2a58f
+	github.com/magic-lib/go-plat-curl v1.0.2026122401
+	github.com/magic-lib/go-plat-mq v1.0.2026122401
+	github.com/magic-lib/go-plat-retry v1.0.2026122401
+	github.com/magic-lib/go-plat-startupcfg v1.0.2026122401
+	github.com/magic-lib/go-plat-utils v1.0.2026122402
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/redis/go-redis/v9 v9.22.0
 	github.com/rs/zerolog v1.35.1
 	github.com/rulego/rulego v0.38.0
 	github.com/samber/lo v1.53.0
-	github.com/tidwall/gjson v1.20.7
+	github.com/tidwall/gjson v1.22.1
 	go.uber.org/multierr v1.11.0
 	golang.org/x/crypto v0.48.0
 	gorm.io/driver/mysql v1.6.0
@@ -62,13 +62,12 @@ require (
 	github.com/eclipse/paho.mqtt.golang v1.5.1 // indirect
 	github.com/expr-lang/expr v1.18.1 // indirect
 	github.com/fatih/color v1.18.0 // indirect
-	github.com/forgoer/openssl v1.6.0 // indirect
+	github.com/forgoer/openssl v1.8.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
-	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
+	github.com/gabriel-vasile/mimetype v1.4.17 // indirect
 	github.com/go-dev-frame/sponge v1.16.1 // indirect
-	github.com/go-ego/gse v1.3.3 // indirect
+	github.com/go-ego/gse v1.3.4 // indirect
 	github.com/go-errors/errors v1.5.1 // indirect
-	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.1 // indirect
 	github.com/go-playground/validator/v10 v10.30.1 // indirect
@@ -91,8 +90,8 @@ require (
 	github.com/hashicorp/go-multierror v1.1.1 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
-	github.com/hbollon/go-edlib v1.8.0 // indirect
-	github.com/huandu/xstrings v1.6.7 // indirect
+	github.com/hbollon/go-edlib v1.9.0 // indirect
+	github.com/huandu/xstrings v1.6.12 // indirect
 	github.com/iancoleman/orderedmap v0.3.0 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
@@ -112,7 +111,7 @@ require (
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/lithammer/shortuuid/v3 v3.0.7 // indirect
 	github.com/lqiz/expr v1.1.4 // indirect
-	github.com/magic-lib/go-plat-cache v1.20260210.2-0.20261125074315-669b979214f0 // indirect
+	github.com/magic-lib/go-plat-cache v1.0.2026122401 // indirect
 	github.com/marspere/goencrypt v1.0.7 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
@@ -143,11 +142,11 @@ require (
 	github.com/sony/sonyflake v1.3.0 // indirect
 	github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 // indirect
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
-	github.com/spf13/cast v1.10.0 // indirect
+	github.com/spf13/cast v1.11.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
-	github.com/tidwall/match v1.2.0 // indirect
-	github.com/tidwall/pretty v1.3.1 // indirect
-	github.com/tidwall/sjson v1.2.11 // indirect
+	github.com/tidwall/match v1.2.2 // indirect
+	github.com/tidwall/pretty v1.4.0 // indirect
+	github.com/tidwall/sjson v1.2.12 // indirect
 	github.com/timandy/routine v1.1.6 // indirect
 	github.com/titanous/json5 v1.0.0 // indirect
 	github.com/traefik/yaegi v0.16.3 // indirect
