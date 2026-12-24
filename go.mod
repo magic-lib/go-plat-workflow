@@ -5,8 +5,8 @@ go 1.24.3
 require (
 	github.com/brianvoe/gofakeit/v7 v7.19.0
 	github.com/hibiken/asynq v0.26.0
-	github.com/magic-lib/go-plat-curl v1.0.2026122401
-	github.com/magic-lib/go-plat-mq v1.0.2026122401
+	github.com/magic-lib/go-plat-curl v1.0.2026122402
+	github.com/magic-lib/go-plat-mq v1.0.2026122402
 	github.com/magic-lib/go-plat-retry v1.0.2026122401
 	github.com/magic-lib/go-plat-startupcfg v1.0.2026122401
 	github.com/magic-lib/go-plat-utils v1.0.2026122402
