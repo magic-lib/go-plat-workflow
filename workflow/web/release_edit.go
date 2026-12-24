@@ -83,13 +83,13 @@ func (ws *WebServer) handleUpdateRelease(w http.ResponseWriter, r *http.Request)
 }
 
 // handlePublishEditedRelease POST /api/root-chains/{chain_id}/releases/{version}/publish
-// 把编排页在 {version} 上的修改发布为它的子版本，不切换当前生效版本，因此不需要清线上缓存。
+// 把编排页在 {version} 上的修改发布为它的子版本；save_as_editing=true 时子版本为编辑中。不切换当前生效版本，因此不需要清线上缓存。
 func (ws *WebServer) handlePublishEditedRelease(w http.ResponseWriter, r *http.Request) {
 	req, version, ok := ws.decodeReleaseEdit(w, r)
 	if !ok {
 		return
 	}
-	release, err := ws.svc.PublishEditedRelease(r.Context(), req.buildRequest(), version, strings.TrimSpace(req.PublishVersionNo), req.BasePublishedAt)
+	release, err := ws.svc.PublishEditedRelease(r.Context(), req.buildRequest(), version, strings.TrimSpace(req.PublishVersionNo), req.SaveAsEditing, req.BasePublishedAt)
 	if err != nil {
 		writeReleaseEditError(w, err)
 		return

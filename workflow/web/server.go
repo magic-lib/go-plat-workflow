@@ -1709,6 +1709,8 @@ type executeRequest struct {
 	ReleaseVersion string `json:"release_version"`
 	// PublishVersionNo 编辑发布版本后发布时用户填写的新版本号（如 30.1），空则自动取下一个
 	PublishVersionNo string `json:"publish_version_no"`
+	// SaveAsEditing 编辑生效或稳定版本时点「保存」：生成的子版本为编辑中，还没有发布
+	SaveAsEditing bool `json:"save_as_editing"`
 	// BasePublishedAt 编排页打开发布版本时它的发布时间，提交时用来发现期间被其他人改过
 	BasePublishedAt *time.Time `json:"base_published_at"`
 	// BaseEditVersion 保存根链时带上打开时的 edit_version，用于乐观锁；不传则不校验（强制覆盖）

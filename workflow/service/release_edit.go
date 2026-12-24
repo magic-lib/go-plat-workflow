@@ -128,8 +128,9 @@ func (s *WorkflowService) FinishReleaseEditing(ctx context.Context, project, cha
 }
 
 // PublishEditedRelease 编辑发布版本 baseVersion 后发布为它的子版本。versionNo 为用户填写的版本号，空则自动取下一个。
+// editing=true 时新版本为编辑中，用于在生效和稳定版本上保存修改：改动存到子版本，来源版本不变。
 // 只新增一条发布记录：不改来源版本、不改草稿，也不切换当前生效版本（来源可能是很旧的版本，切换需用户另外确认）。
-func (s *WorkflowService) PublishEditedRelease(ctx context.Context, req *workflow.BuildRequest, baseVersion, versionNo string, openedAt *time.Time) (*workflow.RootChainReleaseDef, error) {
+func (s *WorkflowService) PublishEditedRelease(ctx context.Context, req *workflow.BuildRequest, baseVersion, versionNo string, editing bool, openedAt *time.Time) (*workflow.RootChainReleaseDef, error) {
 	used, err := s.releaseRepo.UsedVersions(ctx, req.Project, req.ChainID)
 	if err != nil {
 		return nil, fmt.Errorf("list used versions: %w", err)
@@ -149,6 +150,7 @@ func (s *WorkflowService) PublishEditedRelease(ctx context.Context, req *workflo
 	}
 
 	release := newRelease(def, version)
+	release.IsEditing = editing
 	if err := s.releaseRepo.Create(ctx, release); err != nil {
 		return nil, fmt.Errorf("create release v%s: %w", version, err)
 	}

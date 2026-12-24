@@ -6760,7 +6760,7 @@ function renderReleaseRows() {
         <td><div class="actions">
           <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('查看 DSL')} onclick="viewReleaseDsl('${r.version}')">${actionIconSvg('code')}</button>
           <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeRelease('${r.version}')">${actionIconSvg('test')}</button>
-          <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs(r.is_current || r.is_stable ? '基于此版本新建（生效和稳定版本不能直接修改）' : '编辑')} onclick="editRelease('${r.version}')">${actionIconSvg('edit')}</button>
+          <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs(r.is_current || r.is_stable ? '编辑（保存时生成子版本，不改动此版本）' : '编辑')} onclick="editRelease('${r.version}')">${actionIconSvg('edit')}</button>
           ${stableBtn}
           ${r.is_editing ? `<button class="btn btn-sm btn-primary btn-icon edit-only" ${actionIconAttrs('发布')} onclick="finishReleaseEditing('${r.version}')">${actionIconSvg('publish')}</button>`
             : r.is_current ? '' : `<button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('设为生效')} onclick="setCurrentRelease('${r.version}')">${actionIconSvg('publish')}</button>`}
@@ -12023,7 +12023,7 @@ function setOrchTarget(type) {
     btn.textContent = isEdit ? '💾 更新 Sub Chain' : '🔧 生成 Sub Chain';
     document.getElementById('orch-sub-section').style.display = ''; // 子链也可再引用其他子链
   } else {
-    btn.textContent = _orchReleaseEdit ? (_orchReleaseEdit.locked ? '🚀 发布为新版本' : '💾 保存到 v' + _orchReleaseEdit.version) : (isEdit ? '💾 更新 Root Chain' : '🔧 生成 Root Chain');
+    btn.textContent = _orchReleaseEdit ? '💾 保存到 v' + (_orchReleaseEdit.locked ? _orchReleaseEdit.nextVersionNo : _orchReleaseEdit.version) : (isEdit ? '💾 更新 Root Chain' : '🔧 生成 Root Chain');
   }
 }
 
@@ -12122,13 +12122,13 @@ function renderOrchReleaseBanner() {
     el.style.display = _orchReleaseEdit ? '' : 'none';
     el.textContent = _orchReleaseEdit
       ? (_orchReleaseEdit.locked
-        ? '正在基于 v' + _orchReleaseEdit.version + ' 新建版本。它是当前生效或稳定版本，不能直接修改，只能发布为新的子版本（默认 v' + _orchReleaseEdit.nextVersionNo + '）。'
+        ? 'v' + _orchReleaseEdit.version + ' 是当前生效或稳定版本，不会被改动。保存时会生成新版本 v' + _orchReleaseEdit.nextVersionNo + '（编辑中），之后都在新版本上编辑；也可以直接发布为新版本。'
         : '正在编辑 v' + _orchReleaseEdit.version + '（' + (_orchReleaseEdit.editing ? '编辑中' : '已发布') + '）。可以直接保存到这个版本，也可以发布为新的子版本（默认 v' + _orchReleaseEdit.nextVersionNo + '）。直接保存后为编辑中，到发布记录里点"发布"后才能设为生效。') +
         '新版本不会自动生效，草稿也不会改动。没有保存或发布的修改，关闭页面后会丢失。'
       : '';
   }
   const newBtn = document.getElementById('orch-release-new-btn');
-  if (newBtn) newBtn.style.display = _orchReleaseEdit && !_orchReleaseEdit.locked ? '' : 'none';
+  if (newBtn) newBtn.style.display = _orchReleaseEdit ? '' : 'none';
   const key = document.getElementById('orch-chain-key');
   if (key) key.readOnly = !!_orchReleaseEdit;
 }
@@ -12165,19 +12165,27 @@ async function submitOrchRelease(action, fn) {
   }
 }
 
-// 把对发布版本的修改发布为它的子版本；版本号默认取下一个，可以修改
-async function publishOrchRelease(chainId, body) {
+// 把对发布版本的修改发布为它的子版本；版本号默认取下一个，可以修改。
+// editing=true（在生效或稳定版本上点保存）时子版本为编辑中，保存后本页切换到子版本继续编辑
+async function publishOrchRelease(chainId, body, editing) {
   const edit = _orchReleaseEdit;
   const prefix = edit.nextVersionNo.replace(/\d+$/, '');
-  const input = prompt('将修改发布为新版本，不会自动生效。\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
+  const input = prompt((editing ? 'v' + edit.version + ' 不会改动，修改将保存到新版本（编辑中）。' : '将修改发布为新版本，不会自动生效。') + '\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
   if (input === null) return;
-  await submitOrchRelease('发布', async () => {
+  await submitOrchRelease(editing ? '保存' : '发布', async () => {
     const base = '/api/root-chains/' + encodeURIComponent(chainId) + '/releases/' + edit.version;
     const rel = await api(base + '/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({}, body, { publish_version_no: input.trim(), base_published_at: edit.publishedAt })),
+      body: JSON.stringify(Object.assign({}, body, { publish_version_no: input.trim(), save_as_editing: !!editing, base_published_at: edit.publishedAt })),
     });
+    if (editing) {
+      const url = new URL(location.href);
+      url.searchParams.set('release', rel.version);
+      history.replaceState(null, '', url);
+      await orchLoadRootChainById(chainId, rel.version);
+      return;
+    }
     showToast('已发布 v' + rel.version + '，还没有生效。请到发布记录里测试，确认后点"设为生效"', 'success');
     // 留在本页可以继续改、再发布下一个子版本
     const next = await api(base + '/edit');
@@ -12186,7 +12194,7 @@ async function publishOrchRelease(chainId, body) {
   });
 }
 
-// asNewRelease：编辑发布版本时点「发布为新版本」；否则保存到该版本（生效和稳定版本只能发布为新版本）
+// asNewRelease：编辑发布版本时点「发布为新版本」；否则保存到该版本（生效和稳定版本保存为编辑中的子版本）
 async function generateOrchRootChain(asNewRelease) {
   const chainId = document.getElementById('orch-chain-id').value.trim();
   const isSub = window._orchTarget === 'sub';
@@ -12304,7 +12312,7 @@ async function generateOrchRootChain(asNewRelease) {
 
   if (_orchReleaseEdit) {
     delete body.node_mock_overrides; // 节点 Mock 只属于草稿
-    if (asNewRelease || _orchReleaseEdit.locked) await publishOrchRelease(chainId, body);
+    if (asNewRelease || _orchReleaseEdit.locked) await publishOrchRelease(chainId, body, !asNewRelease);
     else await saveOrchRelease(chainId, body);
     return;
   }
@@ -13392,7 +13400,7 @@ async function orchLoadRootChainById(chainId, releaseVersion) {
       sortOrchConnRows();
       } catch(e) {}
       onOrchChange();
-      showToast(_orchReleaseEdit ? '已载入 v' + _orchReleaseEdit.version + ' 的内容，' + (_orchReleaseEdit.locked ? '修改后点击"发布为新版本"' : '修改后可以直接保存，或发布为新版本')
+      showToast(_orchReleaseEdit ? '已载入 v' + _orchReleaseEdit.version + ' 的内容，' + (_orchReleaseEdit.locked ? '保存时会生成新的子版本' : '修改后可以直接保存，或发布为新版本')
         : '已加载根链到编排页，修改后点击"更新 Root Chain"保存', 'success');
     });
   } catch (e) { showToast('加载根链失败: ' + e.message, 'error'); }
