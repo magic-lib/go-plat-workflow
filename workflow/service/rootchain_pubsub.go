@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
+	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
@@ -96,13 +96,9 @@ type invalidatePubSub struct {
 
 // newInvalidatePubSub 创建管理器（此时不建立连接）。
 func newInvalidatePubSub(svc *WorkflowService) *invalidatePubSub {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "unknown"
-	}
 	return &invalidatePubSub{
 		svc:    svc,
-		selfID: fmt.Sprintf("%s-%d", host, os.Getpid()),
+		selfID: id.NewUUID(), // 不用「主机名-进程号」：容器里进程号都是 1，主机名相同时会把别的副本当成自己
 		subs:   make(map[string]*redisSubscriber),
 		stop:   make(chan struct{}),
 	}

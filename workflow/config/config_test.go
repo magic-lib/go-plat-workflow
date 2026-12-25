@@ -22,7 +22,6 @@ custom:
     workflow_log_retention_days: 25
     root_chain_pool_max_versions: 0
     root_chain_pool_ttl_minutes: 45
-    root_chain_broadcast_enabled: false
     activity_offline_alert_enabled: false
     activity_offline_alert_threshold_seconds: 90
     activity_offline_alert_remind_minutes: 0
@@ -69,7 +68,6 @@ func TestLoadCustomNormalDefaults(t *testing.T) {
 		MysqlLogRetentionDays:             7,
 		RootChainPoolMaxVersions:          DefaultRootChainPoolMaxVersions,
 		RootChainPoolTTLMinutes:           DefaultRootChainPoolTTLMinutes,
-		RootChainBroadcastEnabled:         DefaultRootChainBroadcastEnabled,
 		ActivityOfflineAlertEnabled:       DefaultActivityOfflineAlertEnabled,
 		ActivityOfflineAlertThresholdSec:  DefaultActivityOfflineAlertThresholdSec,
 		ActivityOfflineAlertRemindMinutes: DefaultActivityOfflineAlertRemindMinutes,
@@ -91,9 +89,6 @@ func TestSetPathAppliesToPolicies(t *testing.T) {
 	}
 	if n, ttl := GetRootChainPoolPolicy(); n != 0 || ttl != 45 {
 		t.Errorf("pool policy = %d, %d, want 0, 45", n, ttl)
-	}
-	if GetRootChainBroadcastEnabled() {
-		t.Error("broadcast should be disabled")
 	}
 	if on, sec, remind := GetActivityOfflineAlertPolicy(); on || sec != 90 || remind != 0 {
 		t.Errorf("offline alert = %v, %d, %d, want false, 90, 0", on, sec, remind)
