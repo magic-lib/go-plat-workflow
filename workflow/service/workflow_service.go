@@ -1879,8 +1879,8 @@ func (s *WorkflowService) sweepChainPool(cacheKey string) {
 		delete(e.versions, head.Version)
 		e.mu.Unlock()
 
-		// 先自行优雅排空（宽限期远大于 rulego.Del 内置的 10s），再摘除池中登记。
-		s.stopAndDropVersion(head.PoolKey, cacheKey, head.Version)
+		// 后台排空后再摘除：可能要等存量流程跑完（最长 poolStopGrace），不能卡住触发清理的请求和巡检。
+		go s.stopAndDropVersion(head.PoolKey, cacheKey, head.Version)
 
 		e.mu.Lock()
 		e.waitStart = time.Now() // 下一个队首从现在起重新计时 → 错峰 T
@@ -1893,7 +1893,7 @@ func (s *WorkflowService) sweepChainPool(cacheKey string) {
 	}
 }
 
-// stopAndDropVersion 优雅停止并移除某个版本的引擎实例。
+// stopAndDropVersion 优雅停止并移除某个版本的引擎实例；会一直等到存量流程跑完，调用方应放到后台执行。
 func (s *WorkflowService) stopAndDropVersion(poolKey, cacheKey, version string) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -1931,7 +1931,7 @@ func (s *WorkflowService) invalidateChainPoolEntry(cacheKey string) {
 	e.mu.Unlock()
 
 	for _, it := range victims {
-		s.stopAndDropVersion(it.PoolKey, cacheKey, it.Version)
+		go s.stopAndDropVersion(it.PoolKey, cacheKey, it.Version)
 	}
 	s.chainPoolVersions.Remove(cacheKey)
 }
