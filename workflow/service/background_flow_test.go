@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/magic-lib/go-plat-utils/id-generator/id"
-	"github.com/magic-lib/go-plat-workflow/workflow/rulegox"
 	cmap "github.com/orcaman/concurrent-map/v2"
 	"github.com/rulego/rulego/api/types"
 )
@@ -167,15 +166,18 @@ func TestResolvePublishedRootChainFromCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rulegox.ActivityFlowConfig{UseCache: true, PoolKey: key + "@3@1000", RootChainReleaseID: "R1@3"}
-	if got != rc || cfg.UseCache != want.UseCache || cfg.PoolKey != want.PoolKey || cfg.RootChainReleaseID != want.RootChainReleaseID || cfg.IsAsync {
+	if got != rc || !cfg.UseCache || !strings.HasPrefix(cfg.PoolKey, key+"@3@") || cfg.RootChainReleaseID != "R1@3" || cfg.IsAsync {
 		t.Fatalf("执行配置不符: %+v", cfg)
+	}
+	oldKey := cfg.PoolKey
+	if _, cfg, err = s.resolvePublishedRootChain(context.Background(), "p", "key"); err != nil || cfg.PoolKey != oldKey {
+		t.Fatalf("内容没改过时应沿用同一个引擎池 key: %+v %v", cfg, err)
 	}
 
 	// 同一版本内容改过（发布时间变了）：引擎池 key 必须变，否则再设为生效会继续跑旧内容
 	s.invokeRootChainMapCache.Set(key, &invokeCacheEntry{RuleChain: rc, ReleaseID: "R1@3", Version: "3", PublishedAt: time.UnixMilli(2000), CachedAt: time.Now()})
 	_, cfg, err = s.resolvePublishedRootChain(context.Background(), "p", "key")
-	if err != nil || cfg.PoolKey != key+"@3@2000" {
+	if err != nil || cfg.PoolKey == oldKey || !strings.HasPrefix(cfg.PoolKey, key+"@3@") {
 		t.Fatalf("修改后引擎池 key 应变化: %+v %v", cfg, err)
 	}
 	if e, _ := s.chainPoolVersions.Get(key); len(e.versions) != 1 || e.versions["3"].PoolKey != cfg.PoolKey {

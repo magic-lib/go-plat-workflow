@@ -74,6 +74,104 @@ type ActivityMetaData struct {
 	ExecID string `json:"exec_id,omitempty"`
 }
 
+// LoadEngine 按 poolKey 从引擎池取根链引擎，没有则用 DSL 创建并放入池中，同时注册引用的子链。
+// 执行流程前调用；服务启动时也用它预先加载生效版本。
+func LoadEngine(project, poolKey string, actConfig *ActivityFlowConfig) (types.RuleEngine, error) {
+	// 全局配置
+	config := rulego.NewConfig()
+
+	// 如果有结束节点，则开启默认失败回调
+	if hasEndNode(actConfig.RootChainDSL.Metadata.Nodes) {
+		config.OnEndWithFailure = true
+	}
+
+	if len(actConfig.SubChainDSL) > 0 {
+		var subErr error
+
+		lo.ForEachWhile(actConfig.SubChainDSL, func(subChainDSL *types.RuleChainBaseInfo, index int) bool {
+			subChainDSL.Root = false
+			_, err := rulego.New(subChainDSL.ID, []byte(conv.String(subChainDSL)), rulego.WithConfig(config), types.WithAspects(&SubChainInjectAspect{}))
+			if err != nil {
+				subErr = err
+				return false
+			}
+			return true
+		})
+		if subErr != nil {
+			return nil, subErr
+		}
+	}
+
+	// 子链按 flow 节点引用的 targetId（project:chainID）注册；池里已有同名实例时按 DSL 是否变化热更新，
+	// 否则子链修改后会一直跑旧版本（rulego.New 遇到同名 key 直接返回旧实例）。
+	for _, sub := range actConfig.SubChains {
+		if sub == nil {
+			continue
+		}
+		sub.RuleChain.Root = false
+		subKey := project + ":" + sub.RuleChain.ID
+		if _, err := engine.LoadOrReload(subKey, []byte(conv.String(sub)), rulego.WithConfig(config)); err != nil {
+			return nil, fmt.Errorf("load sub chain %s failed: %w", subKey, err)
+		}
+	}
+
+	// 引擎加载策略：
+	// - UseCache=true：优先复用全局 pool 中已存在的同名链（以 RootChainID 为 key）。
+	//   命中后若最新 DSL 与已加载的一致则直接复用（性能最优、配置稳定，适合正式环境）；
+	//   若不一致（节点配置已更新）则通过 ReloadSelf 在原实例上热更新（重新 Init 节点），
+	//   既保证配置修改立即生效，又避免整链重建开销，且不改变 pool 中的实例身份。
+	// - UseCache=false（默认）：每次都基于最新 DSL 通过 rulego.New 覆盖重建，确保配置更新立即生效
+	//   （适合 node 测试/开发环境，避免全局 pool 缓存旧链导致修改不生效）。
+	actConfig.RootChainDSL.RuleChain.Root = true
+
+	if actConfig.RootChainDSL.Metadata.FirstNodeIndex == 0 {
+		// 默认没有设置，则尝试找一下
+		fileNodeIndex := engine.FirstNodeIndexByConnection(actConfig.RootChainDSL.Metadata.Connections, actConfig.RootChainDSL.Metadata.Nodes)
+		if fileNodeIndex != -1 {
+			actConfig.RootChainDSL.Metadata.FirstNodeIndex = fileNodeIndex
+		}
+	}
+
+	var engineIns types.RuleEngine
+
+	if actConfig.UseCache {
+		if engineTemp, ok := rulego.Get(poolKey); ok {
+			engineIns = engineTemp
+		}
+	} else {
+		actConfig.RootChainDSL.RuleChain.DebugMode = true
+	}
+
+	if actConfig.RootChainDSL.RuleChain.DebugMode {
+		config.OnDebug = commDebugFunction
+	}
+
+	// flow 节点补 targetId 等配置（只改序列化结果，不动调用方/缓存共享的 DSL 对象）
+	rootChainDSL := engine.NormalizeFlowDSL([]byte(conv.String(actConfig.RootChainDSL)))
+
+	if engineIns == nil {
+		var err error
+		engineIns, err = rulego.New(poolKey, rootChainDSL, rulego.WithConfig(config))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if engineIns == nil {
+		return nil, fmt.Errorf("规则引擎不能为空")
+	}
+
+	// 配置未变化则直接复用旧实例；已变化时热更新该链（重新 Init 节点），使配置立即生效。
+	if !actConfig.UseCache &&
+		!cond.IsSameJson(string(engineIns.DSL()), string(rootChainDSL)) {
+		if err := engineIns.ReloadSelf(rootChainDSL); err != nil {
+			return nil, fmt.Errorf("reload rule chain %s failed: %w", poolKey, err)
+		}
+	}
+
+	return engineIns, nil
+}
+
 func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData *ActivityMetaData) error {
 	if actConfig == nil {
 		return fmt.Errorf("参数不能为空")
@@ -105,102 +203,14 @@ func StartWorkFlow(ctx context.Context, actConfig *ActivityFlowConfig, metaData 
 		}
 	}
 
-	// 全局配置
-	config := rulego.NewConfig()
-
-	// 如果有结束节点，则开启默认失败回调
-	if hasEndNode(actConfig.RootChainDSL.Metadata.Nodes) {
-		config.OnEndWithFailure = true
-	}
-
-	if len(actConfig.SubChainDSL) > 0 {
-		var subErr error
-
-		lo.ForEachWhile(actConfig.SubChainDSL, func(subChainDSL *types.RuleChainBaseInfo, index int) bool {
-			subChainDSL.Root = false
-			_, err := rulego.New(subChainDSL.ID, []byte(conv.String(subChainDSL)), rulego.WithConfig(config), types.WithAspects(&SubChainInjectAspect{}))
-			if err != nil {
-				subErr = err
-				return false
-			}
-			return true
-		})
-		if subErr != nil {
-			return subErr
-		}
-	}
-
-	// 子链按 flow 节点引用的 targetId（project:chainID）注册；池里已有同名实例时按 DSL 是否变化热更新，
-	// 否则子链修改后会一直跑旧版本（rulego.New 遇到同名 key 直接返回旧实例）。
-	for _, sub := range actConfig.SubChains {
-		if sub == nil {
-			continue
-		}
-		sub.RuleChain.Root = false
-		subKey := metaData.Project + ":" + sub.RuleChain.ID
-		if _, err := engine.LoadOrReload(subKey, []byte(conv.String(sub)), rulego.WithConfig(config)); err != nil {
-			return fmt.Errorf("load sub chain %s failed: %w", subKey, err)
-		}
-	}
-
-	// 引擎加载策略：
-	// - UseCache=true：优先复用全局 pool 中已存在的同名链（以 RootChainID 为 key）。
-	//   命中后若最新 DSL 与已加载的一致则直接复用（性能最优、配置稳定，适合正式环境）；
-	//   若不一致（节点配置已更新）则通过 ReloadSelf 在原实例上热更新（重新 Init 节点），
-	//   既保证配置修改立即生效，又避免整链重建开销，且不改变 pool 中的实例身份。
-	// - UseCache=false（默认）：每次都基于最新 DSL 通过 rulego.New 覆盖重建，确保配置更新立即生效
-	//   （适合 node 测试/开发环境，避免全局 pool 缓存旧链导致修改不生效）。
-	actConfig.RootChainDSL.RuleChain.Root = true
-
-	if actConfig.RootChainDSL.Metadata.FirstNodeIndex == 0 {
-		// 默认没有设置，则尝试找一下
-		fileNodeIndex := engine.FirstNodeIndexByConnection(actConfig.RootChainDSL.Metadata.Connections, actConfig.RootChainDSL.Metadata.Nodes)
-		if fileNodeIndex != -1 {
-			actConfig.RootChainDSL.Metadata.FirstNodeIndex = fileNodeIndex
-		}
-	}
-
-	var engineIns types.RuleEngine
-
 	// 引擎池 key：优先用 PoolKey（发布/invoke 路径的确定性 UUID，隔离草稿实例），否则回退 RootChainID。
 	poolKey := metaData.RootChainID
 	if metaData.PoolKey != "" {
 		poolKey = metaData.PoolKey
 	}
-
-	if actConfig.UseCache {
-		if engineTemp, ok := rulego.Get(poolKey); ok {
-			engineIns = engineTemp
-		}
-	} else {
-		actConfig.RootChainDSL.RuleChain.DebugMode = true
-	}
-
-	if actConfig.RootChainDSL.RuleChain.DebugMode {
-		config.OnDebug = commDebugFunction
-	}
-
-	// flow 节点补 targetId 等配置（只改序列化结果，不动调用方/缓存共享的 DSL 对象）
-	rootChainDSL := engine.NormalizeFlowDSL([]byte(conv.String(actConfig.RootChainDSL)))
-
-	if engineIns == nil {
-		var err error
-		engineIns, err = rulego.New(poolKey, rootChainDSL, rulego.WithConfig(config))
-		if err != nil {
-			return err
-		}
-	}
-
-	if engineIns == nil {
-		return fmt.Errorf("规则引擎不能为空")
-	}
-
-	// 配置未变化则直接复用旧实例；已变化时热更新该链（重新 Init 节点），使配置立即生效。
-	if !actConfig.UseCache &&
-		!cond.IsSameJson(string(engineIns.DSL()), string(rootChainDSL)) {
-		if err := engineIns.ReloadSelf(rootChainDSL); err != nil {
-			return fmt.Errorf("reload rule chain %s failed: %w", poolKey, err)
-		}
+	engineIns, err := LoadEngine(metaData.Project, poolKey, actConfig)
+	if err != nil {
+		return err
 	}
 
 	if actConfig.MsgType == "" {
@@ -294,7 +304,11 @@ func flowEndResult(resultParam *paramx.FlowContext, endNodeId string) any {
 	return resultParam.GetResponses()
 }
 
+// commDebugFunction 只记录出错的节点：成功的节点已写入 wf_node_logs。
 func commDebugFunction(chainId string, flowType string, nodeId string, msg types.RuleMsg, relationType string, err error) {
+	if err == nil {
+		return
+	}
 	traceId := msg.GetMetadata().GetValue("trace_id")
 	logData := logs.LogData{
 		LogCommData: logs.LogCommData{
@@ -306,13 +320,9 @@ func commDebugFunction(chainId string, flowType string, nodeId string, msg types
 			CreateTime: time.Now(),
 			Extends:    nil,
 		},
-		Message: []any{msg},
+		Message: []any{err.Error()},
 	}
 
-	code := 0
-	if err != nil {
-		code = 500
-	}
 	paramCtx := new(paramx.FlowContext)
 	_ = conv.Unmarshal(msg.GetData(), paramCtx)
 	nodeIdTag := paramx.StepId(nodeId)
@@ -324,15 +334,15 @@ func commDebugFunction(chainId string, flowType string, nodeId string, msg types
 		resp = one.Responses
 	}
 
-	engine.MysqlLogger.Info(logData, map[string]any{
+	engine.MysqlLogger.Error(logData, map[string]any{
 		"chain_id":      chainId,
 		"node_id":       nodeId,
 		"relation_type": relationType,
-		"error":         err,
-		"code":          code,
+		"trace_id":      traceId,
+		"code":          500,
 		"request":       req,
 		"response":      resp,
-	}, msg.GetMetadata().Values(), msg.GetData())
+	})
 }
 
 func hasEndNode(nodeList []*types.RuleNode) bool {

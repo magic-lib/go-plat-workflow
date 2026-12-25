@@ -26,17 +26,12 @@ const (
 	feishuAlertWebhookKey = "feishu_alert_webhook"
 	// mysqlLogRetentionDaysKey 配置文件中 custom.normal 下数据保留天数的 key 名。
 	mysqlLogRetentionDaysKey = "mysql_log_retention_days"
-	// normalKey 配置文件中 custom.normal 段的 key 名。
-	normalKey = "normal"
 	// rootChainPoolMaxVersionsKey 配置文件中 custom.normal 下
 	// 「每条根链在 rulego 引擎池中最多保留的版本实例数量」的 key 名。
 	rootChainPoolMaxVersionsKey = "root_chain_pool_max_versions"
 	// rootChainPoolTTLMinutesKey 配置文件中 custom.normal 下
 	// 「非在线版本在引擎池中的最长存活时间（分钟）」的 key 名。
 	rootChainPoolTTLMinutesKey = "root_chain_pool_ttl_minutes"
-	// rootChainBroadcastEnabledKey 配置文件中 custom.normal 下
-	// 「是否启用跨副本根链失效广播（Redis pub/sub）」的 key 名。
-	rootChainBroadcastEnabledKey = "root_chain_broadcast_enabled"
 	// activityOfflineAlertEnabledKey 配置文件中 custom.normal 下
 	// 「是否启用 Activity 离线告警」的 key 名（总开关）。
 	activityOfflineAlertEnabledKey = "activity_offline_alert_enabled"
@@ -58,10 +53,6 @@ const (
 	DefaultRootChainPoolMaxVersions = 5
 	// DefaultRootChainPoolTTLMinutes 非在线版本默认最长存活时间（分钟）。
 	DefaultRootChainPoolTTLMinutes = 30
-	// DefaultRootChainBroadcastEnabled 是否默认启用跨副本根链失效广播。
-	// 默认 true 以保证多副本部署下发布能即时全量生效；
-	// 单机部署可显式设为 false，避免创建无谓的 Redis 订阅与后台协程。
-	DefaultRootChainBroadcastEnabled = true
 	// DefaultActivityOfflineAlertEnabled 是否默认启用 Activity 离线告警（总开关）。
 	DefaultActivityOfflineAlertEnabled = true
 	// DefaultActivityOfflineAlertThresholdSec 判定 Activity 离线所需的心跳中断时长（秒）。
@@ -135,10 +126,6 @@ type AppConfig struct {
 	// 0 表示不按时间限制，仅按数量维持（超出即立即清理）。
 	// 缺省 DefaultRootChainPoolTTLMinutes。
 	RootChainPoolTTLMinutes int
-	// RootChainBroadcastEnabled 是否启用跨副本根链失效广播（Redis pub/sub）。
-	// 多副本部署需开启，否则只有收到发布请求的副本会切到新版本；
-	// 单机部署可关闭以省去订阅开销。缺省 DefaultRootChainBroadcastEnabled。
-	RootChainBroadcastEnabled bool
 	// ActivityOfflineAlertEnabled 是否启用 Activity 离线告警（总开关）。
 	// 关闭后即使环境开启了告警也不再发送。缺省 DefaultActivityOfflineAlertEnabled。
 	ActivityOfflineAlertEnabled bool
@@ -160,8 +147,6 @@ var (
 	poolMaxVersions = DefaultRootChainPoolMaxVersions
 	// poolTTLMinutes 非在线版本最长存活时间（分钟）。
 	poolTTLMinutes = DefaultRootChainPoolTTLMinutes
-	// broadcastEnabled 是否启用跨副本失效广播。
-	broadcastEnabled = DefaultRootChainBroadcastEnabled
 )
 
 // Activity 离线告警策略（进程内只加载一次）。
@@ -180,7 +165,6 @@ func loadRootChainCachePolicy() {
 	if cfg, err := Load(); err == nil && cfg != nil {
 		poolMaxVersions = cfg.RootChainPoolMaxVersions
 		poolTTLMinutes = cfg.RootChainPoolTTLMinutes
-		broadcastEnabled = cfg.RootChainBroadcastEnabled
 	}
 }
 
@@ -202,15 +186,6 @@ func loadOfflineAlertPolicy() {
 func GetRootChainPoolPolicy() (maxVersions int, ttlMinutes int) {
 	rootChainCacheOnce.Do(loadRootChainCachePolicy)
 	return poolMaxVersions, poolTTLMinutes
-}
-
-// GetRootChainBroadcastEnabled 返回是否启用跨副本根链失效广播（Redis pub/sub）。
-// 多副本部署需开启；单机部署可关闭（false）以避免创建无谓的 Redis 订阅与后台协程。
-// 首次调用时加载配置文件并缓存结果；加载失败则使用默认值。
-// 注意：配置在进程内只读取一次，修改 app.yaml 需重启进程生效。
-func GetRootChainBroadcastEnabled() bool {
-	rootChainCacheOnce.Do(loadRootChainCachePolicy)
-	return broadcastEnabled
 }
 
 // GetActivityOfflineAlertPolicy 返回 Activity 离线告警策略：
@@ -255,7 +230,7 @@ func GetWorkflowLogRetentionDays() int {
 }
 
 // Load 通过 startupcfg 从配置文件加载应用配置。
-// 未指定 path 时，依次尝试 CONFIG_PATH 环境变量、可执行文件同级的 config/app.yaml，
+// 未指定 path 时，依次尝试 SetPath 设置的路径、CONFIG_PATH 环境变量、可执行文件同级的 config/app.yaml，
 // 以及当前工作目录下的 config/app.yaml。文件不存在返回错误。
 func Load(path ...string) (*AppConfig, error) {
 	p, err := resolvePath(path...)
@@ -301,7 +276,6 @@ func Load(path ...string) (*AppConfig, error) {
 	// 因此用允许 0 的读取方式，不能复用 customNormalInt（它会把 0 当成无效值回退默认）。
 	cfg.RootChainPoolMaxVersions = customNormalIntAllowZero(startCfg.Custom, rootChainPoolMaxVersionsKey, DefaultRootChainPoolMaxVersions)
 	cfg.RootChainPoolTTLMinutes = customNormalIntAllowZero(startCfg.Custom, rootChainPoolTTLMinutesKey, DefaultRootChainPoolTTLMinutes)
-	cfg.RootChainBroadcastEnabled = customNormalBool(startCfg.Custom, rootChainBroadcastEnabledKey, DefaultRootChainBroadcastEnabled)
 	// Activity 离线告警
 	cfg.ActivityOfflineAlertEnabled = customNormalBool(startCfg.Custom, activityOfflineAlertEnabledKey, DefaultActivityOfflineAlertEnabled)
 	cfg.ActivityOfflineAlertThresholdSec = customNormalInt(startCfg.Custom, activityOfflineAlertThresholdSecKey, DefaultActivityOfflineAlertThresholdSec)
@@ -316,21 +290,12 @@ func Load(path ...string) (*AppConfig, error) {
 }
 
 // customNormalString 从 custom.normal 段读取字符串配置项。
-// startCfg.Custom 形如 {"normal":{"host_port":{...},"feishu_alert_webhook":"..."}}，
+// startCfg.Custom 就是 custom.normal 段的内容（startupcfg 已去掉 normal 这一层），
+// 形如 {"host_port":{...},"feishu_alert_webhook":"..."}，
 // 找不到或类型不符时返回空串。
 func customNormalString(custom map[string]interface{}, key string) string {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return ""
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	if v, ok := nm[key].(string); ok {
-		return v
-	}
-	return ""
+	v, _ := custom[key].(string)
+	return v
 }
 
 // customNormalIntAllowZero 与 customNormalInt 类似，但允许显式配置 0：
@@ -338,15 +303,7 @@ func customNormalString(custom map[string]interface{}, key string) string {
 // 显式配置为 0（或负数按 0 计）时返回 0。
 // 用于「0 本身是有效语义」的配置项（如不限制数量 / 不限制时间）。
 func customNormalIntAllowZero(custom map[string]interface{}, key string, def int) int {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return def
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return def
-	}
-	v, ok := nm[key]
+	v, ok := custom[key]
 	if !ok {
 		return def
 	}
@@ -361,15 +318,7 @@ func customNormalIntAllowZero(custom map[string]interface{}, key string, def int
 // 支持 bool、整数（非 0 为真）及常见字符串写法（true/1/yes/y/on）。
 // 仅当 key 不存在或值无法识别时才返回 def。
 func customNormalBool(custom map[string]interface{}, key string, def bool) bool {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return def
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return def
-	}
-	v, ok := nm[key]
+	v, ok := custom[key]
 	if !ok {
 		return def
 	}
@@ -395,15 +344,7 @@ func customNormalBool(custom map[string]interface{}, key string, def bool) bool 
 // customNormalInt 从 custom.normal 段读取整数配置项。
 // 找不到、类型不符或值 <= 0 时返回默认值 def。
 func customNormalInt(custom map[string]interface{}, key string, def int) int {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return def
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return def
-	}
-	v, ok := nm[key]
+	v, ok := custom[key]
 	if !ok {
 		return def
 	}
@@ -450,11 +391,23 @@ func hostPortToAddr(hp interface{}) string {
 	return host + ":" + port
 }
 
+// defaultPath 启动参数 -f 指定的配置文件路径，见 SetPath。
+var defaultPath string
+
+// SetPath 设置 Load 不带参数时使用的配置文件（对应启动参数 -f），优先于 CONFIG_PATH。
+// 需在启动时、第一次读取配置之前调用。
+func SetPath(path string) {
+	defaultPath = path
+}
+
 // resolvePath 解析配置文件的真实路径。
-// 优先级：显式 path > CONFIG_PATH 环境变量 > 多个候选默认路径（存在即用）。
+// 优先级：显式 path > SetPath 设置的路径 > CONFIG_PATH 环境变量 > 多个候选默认路径（存在即用）。
 func resolvePath(path ...string) (string, error) {
 	if len(path) > 0 && path[0] != "" {
 		return path[0], nil
+	}
+	if defaultPath != "" {
+		return defaultPath, nil
 	}
 	// 1. 优先使用 CONFIG_PATH 环境变量
 	if p := os.Getenv("CONFIG_PATH"); p != "" {

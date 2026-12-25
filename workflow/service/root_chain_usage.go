@@ -10,17 +10,17 @@ import (
 	"github.com/rulego/rulego/api/types"
 )
 
-// rootChainUsage 列表「Root 引用」列所需数据：根链草稿引用索引、根链当前信息与每条根链最新发布版本号。
+// rootChainUsage 列表「Root 引用」列所需数据：根链草稿引用索引、根链当前信息与每条根链当前生效的版本号。
 type rootChainUsage struct {
 	// draft 根链草稿 DSL（含子链嵌套传递引用）里的引用，结构同已发布引用索引
 	draft *publishedRefIndex
 	// roots 根链 ChainID → 根链定义（取当前名称）
 	roots map[string]*workflow.RootChainDef
-	// latest 根链 ChainID → 最新发布版本号
-	latest map[string]string
+	// effective 根链 ChainID → 当前生效的版本号，没有生效版本的不在其中
+	effective map[string]string
 }
 
-// buildRootChainUsage 构建项目下的根链草稿引用索引，并查出根链当前信息和最新发布版本号。
+// buildRootChainUsage 构建项目下的根链草稿引用索引，并查出根链当前信息和当前生效的版本号。
 func (s *WorkflowService) buildRootChainUsage(ctx context.Context, project string) (*rootChainUsage, error) {
 	roots, err := s.rootChainRepo.List(ctx, project)
 	if err != nil {
@@ -35,7 +35,7 @@ func (s *WorkflowService) buildRootChainUsageOf(ctx context.Context, project str
 	if err != nil {
 		return nil, err
 	}
-	latest, err := s.releaseRepo.LatestVersionMap(ctx, project)
+	effective, err := s.releaseRepo.EffectiveVersionMap(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (s *WorkflowService) buildRootChainUsageOf(ctx context.Context, project str
 			subByID[sc.ChainID] = sc
 		}
 	}
-	u := &rootChainUsage{draft: newRefIndex(), roots: make(map[string]*workflow.RootChainDef, len(roots)), latest: latest}
+	u := &rootChainUsage{draft: newRefIndex(), roots: make(map[string]*workflow.RootChainDef, len(roots)), effective: effective}
 	for _, root := range roots {
 		if root == nil || root.ChainID == "" {
 			continue
@@ -114,7 +114,7 @@ func indexDraftChainRefs(idx *publishedRefIndex, dslJSON, nodeIDsCSV, subChainID
 }
 
 // merge 合并已发布引用与草稿引用：当前生效版本引用了的标为已发布，其余只在草稿里引用的标为草稿。
-// 名称优先取根链当前名称（取不到用发布快照名称），版本号取根链最新发布版本号；结果按根链 ID 排序。
+// 名称优先取根链当前名称（取不到用发布快照名称），版本号取根链当前生效的版本号；结果按根链 ID 排序。
 func (u *rootChainUsage) merge(published []*workflow.PublishedRootChainRef, draft map[string]*workflow.PublishedRootChainRef) []*workflow.RootChainUsageRef {
 	byID := make(map[string]*workflow.RootChainUsageRef, len(published)+len(draft))
 	build := func(ref *workflow.PublishedRootChainRef, isPublished bool) *workflow.RootChainUsageRef {
@@ -122,11 +122,11 @@ func (u *rootChainUsage) merge(published []*workflow.PublishedRootChainRef, draf
 		if r := u.roots[ref.ChainID]; r != nil && r.Name != "" {
 			name = r.Name
 		}
-		latest := u.latest[ref.ChainID]
-		if latest == "" && isPublished {
-			latest = ref.Version
+		version := u.effective[ref.ChainID]
+		if version == "" && isPublished {
+			version = ref.Version
 		}
-		return &workflow.RootChainUsageRef{ChainID: ref.ChainID, Name: name, Published: isPublished, LatestVersion: latest}
+		return &workflow.RootChainUsageRef{ChainID: ref.ChainID, Name: name, Published: isPublished, EffectiveVersion: version}
 	}
 	for _, p := range published {
 		if p != nil && p.ChainID != "" {

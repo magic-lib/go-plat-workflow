@@ -199,6 +199,9 @@ function openProjectDetail(proj) {
   document.getElementById('project-name').value = proj.name || '';
   document.getElementById('project-status').value = String(proj.status);
   document.getElementById('project-description').value = proj.description || '';
+  const retention = document.getElementById('project-log-retention');
+  retention.value = proj.log_retention_days || '';
+  retention.dataset.saved = retention.value;
   document.getElementById('project-save-btn').textContent = '保存基本信息';
   loadProjectSecrets(proj.project); // admin 可见：加载该项目的多密钥列表
   showEnvConfigPanel();
@@ -219,6 +222,9 @@ function resetProjectForm() {
   document.getElementById('project-name').value = '';
   document.getElementById('project-status').value = '1';
   document.getElementById('project-description').value = '';
+  const retention = document.getElementById('project-log-retention');
+  retention.value = '';
+  retention.dataset.saved = '';
   document.getElementById('project-save-btn').textContent = '创建项目';
   document.getElementById('project-secret').value = '';
   document.getElementById('project-secret-remark').value = '';
@@ -270,12 +276,23 @@ async function saveProject() {
     description: document.getElementById('project-description').value.trim(),
   };
   if (!body.project) { showToast('Project ID 不能为空', 'error'); return; }
+  const retention = document.getElementById('project-log-retention');
+  if (isAdmin()) { // 只有管理员能设置，其他人不传该字段即不修改
+    if (!retention.checkValidity()) {
+      showToast('运行日志保留天数请填 10 到 3650 的整数，或留空使用全局配置', 'error');
+      retention.focus();
+      return;
+    }
+    body.log_retention_days = Number(retention.value) || 0;
+    if (isEdit && !confirmLogRetention(Number(retention.dataset.saved) || 0, body.log_retention_days)) return;
+  }
   try {
     let res;
     if (isEdit) {
       res = await fetch('/api/projects/' + encodeURIComponent(body.project), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
       if (!res.ok) { const t = await res.json().catch(()=>({})); throw new Error(t.error || ('HTTP '+res.status)); }
       showToast('项目已更新', 'success');
+      retention.dataset.saved = body.log_retention_days || '';
       renderProjectModalCrumbs(); // 名称可能改了
     } else {
       res = await fetch('/api/projects', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -285,6 +302,13 @@ async function saveProject() {
     }
     loadProjects(); // 刷新顶部下拉
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
+}
+
+// 保留天数可能变短时二次确认：删掉的日志无法恢复。0 表示使用全局配置。
+function confirmLogRetention(from, to) {
+  if (from === to || (from && to > from)) return true;
+  const what = to ? '超过 ' + to + ' 天的运行日志' : '改用全局配置后，超过全局保留天数的运行日志';
+  return confirm(what + '会在下次清理时（一天内）永久删除，无法恢复。确定保存吗？');
 }
 
 async function deleteProject(id) {
@@ -4136,6 +4160,7 @@ async function loadLogEnvOptions() {
 function clearLogFilters() {
   document.getElementById('log-keyword').value = '';
   document.getElementById('log-level').value = '';
+  document.getElementById('log-range').value = '7';
   document.getElementById('log-event-id').value = '';
   document.getElementById('log-root-chain-id').value = '';
   document.getElementById('log-trace-id').value = '';
@@ -4195,6 +4220,7 @@ async function loadNodeLogs() {
   if (lv) params.set('level', lv);
   if (trace) params.set('trace_id', trace);
   if (env) params.set('env', env);
+  const emptyText = setLogRange(params, 'node-log-range', trace);
   params.set('page', String(_nodeLogPage));
   params.set('page_size', String(_nodeLogPageSize));
   box.innerHTML = '<div class="log-empty">加载中…</div>';
@@ -4203,7 +4229,7 @@ async function loadNodeLogs() {
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
-      box.innerHTML = '<div class="log-empty">暂无运行日志</div>';
+      box.innerHTML = '<div class="log-empty">' + emptyText + '</div>';
       renderNodeLogPager(total);
       return;
     }
@@ -4236,6 +4262,7 @@ function changeNodeLogPage(delta) {
 
 function clearNodeLogFilters() {
   document.getElementById('node-log-level').value = '';
+  document.getElementById('node-log-range').value = '7';
   document.getElementById('node-log-trace-id').value = '';
   const envSel = document.getElementById('node-log-env');
   if (envSel) envSel.value = getActivityListEnv();
@@ -4362,6 +4389,13 @@ function renderNodeLogItemWithActs(r) {
   return base.replace('</div>', btn + actsBox + '</div>');
 }
 
+// 日志列表的时间范围：默认只查最近 7 天；按 trace_id 查时不限时间
+function setLogRange(params, selectId, trace) {
+  const days = trace ? 0 : Number(document.getElementById(selectId).value);
+  if (days) params.set('start', String(Math.floor(Date.now() / 1000) - days * 86400));
+  return days ? '最近 ' + days + ' 天暂无日志，可改选更长的时间范围' : '暂无日志';
+}
+
 async function loadActivityLogs() {
   const box = document.getElementById('log-list');
   if (!_logActivityId) return;
@@ -4382,6 +4416,7 @@ async function loadActivityLogs() {
   if (trace) params.set('trace_id', trace);
   if (span) params.set('span_id', span);
   if (env) params.set('env', env);
+  const emptyText = setLogRange(params, 'log-range', trace);
   params.set('page', String(_logPage));
   params.set('page_size', String(_logPageSize));
   box.innerHTML = '<div class="log-empty">加载中…</div>';
@@ -4390,7 +4425,7 @@ async function loadActivityLogs() {
     const data = Array.isArray(resp) ? resp : (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
-      box.innerHTML = '<div class="log-empty">暂无执行日志</div>';
+      box.innerHTML = '<div class="log-empty">' + emptyText + '</div>';
       renderLogPager(total);
       return;
     }
@@ -4547,6 +4582,7 @@ async function loadAllLogs() {
     renderAllLogPager(0);
     return;
   }
+  const emptyText = setLogRange(params, 'all-log-range', trace);
   params.set('page', String(_allLogPage));
   params.set('page_size', String(_allLogPageSize));
 
@@ -4559,7 +4595,7 @@ async function loadAllLogs() {
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
-      box.innerHTML = '<div class="log-empty">暂无日志</div>';
+      box.innerHTML = '<div class="log-empty">' + emptyText + '</div>';
       renderAllLogPager(total);
       return;
     }
@@ -4651,6 +4687,7 @@ function clearAllLogFilters() {
   if (rc) rc.value = '';
   if (chain) chain.value = '';
   if (payload) payload.value = '';
+  document.getElementById('all-log-range').value = '7';
   _allLogPage = 1;
   loadAllLogs();
 }
@@ -4930,6 +4967,9 @@ function gotoLogsFromStats(opts) {
   if (trace) trace.value = opts.traceId || '';
   const payload = document.getElementById('all-log-payload');
   if (payload) payload.value = '';
+  // 时间范围取能覆盖统计区间的最短一档，否则跳过去可能查不到
+  const statDays = Number((document.getElementById('stat-days') || {}).value) || 7;
+  document.getElementById('all-log-range').value = statDays <= 7 ? '7' : statDays <= 30 ? '30' : '';
   switchTab('logs');
 }
 
@@ -6577,7 +6617,7 @@ function rootChainRowHtml(c, i) {
     <td class="code-cell" title="${esc(c.chain_key||'')}">${esc(c.chain_key||'')}</td>
     <td style="min-width:7em" title="${esc(c.description||'')}">${esc(c.name)}</td>
     <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
-    <td>${curVer ? '<span class="badge badge-info">v' + curVer + '</span>' : '<span style="color:var(--text-muted);font-size:.8rem">未发布</span>'}</td>
+    <td>${curVer ? '<span class="badge badge-info">v' + curVer + '</span>' : `<span style="color:var(--text-muted);font-size:.8rem">${c.has_releases ? '未生效' : '未发布'}</span>`}</td>
     <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
     <td>${paramsHtml}</td>
     <td><div class="actions">
@@ -6651,10 +6691,10 @@ async function createRootChain() {
 // Root Chain 发布与回滚
 // ============================================================
 async function publishRootChain(chainId) {
-  if (!confirm('确定发布根链 ' + chainId + ' 吗？\n当前草稿将快照为新版本，并成为生产环境使用的版本。\n发布后版本不可修改；后续变更请编辑草稿测试后重新发布。')) return;
+  if (!confirm('确定发布根链 ' + chainId + ' 吗？\n当前草稿将快照为新版本，不会自动生效，线上仍使用原来的版本。\n发布后请到发布记录里测试，确认后点"设为生效"。')) return;
   try {
     const rel = await api('/api/root-chains/' + encodeURIComponent(chainId) + '/publish', { method: 'POST' });
-    showToast('已发布: ' + chainId + ' v' + rel.version, 'success');
+    showToast('已发布 ' + chainId + ' v' + rel.version + '，还没有生效。请到发布记录里测试，确认后点"设为生效"', 'success');
     loadRootChains();
   } catch (e) { showToast('发布失败: ' + e.message, 'error'); }
 }
@@ -12758,7 +12798,7 @@ function attachCountPopover(opts) {
   window.addEventListener('scroll', () => pop.classList.remove('show'), true);
 }
 
-// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
+// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、当前生效的版本号、已发布 / 草稿
 attachCountPopover({
   popId: 'rootref-popover',
   selector: 'td.rootref-count',
@@ -12768,7 +12808,7 @@ attachCountPopover({
       return '<div class="ap-none">未被任何根链引用</div>';
     }
     return '<div class="ap-title">引用的根链（' + refs.length + '）</div>' + refs.map(function(r) {
-      const ver = r.latest_version ? 'v' + escHtml(String(r.latest_version)) : '未发布';
+      const ver = r.effective_version ? 'v' + escHtml(String(r.effective_version)) : '未生效';
       const status = r.published
         ? '<span class="ap-label" style="color:#ef4444">🔒已发布</span>'
         : '<span class="ap-label" style="color:#9ca3af">草稿</span>';
@@ -13609,7 +13649,7 @@ function seedOrchCallDefaults(instanceId, chainId, sig) {
 
 let _orchCallPickerCtx = null; // { nodeId } 新增实例 | { instanceId } 更换目标
 
-// 打开目标根链选择框：只列出已发布的根链，排除当前正在编辑的根链
+// 打开目标根链选择框：只列出有生效版本的根链，排除当前正在编辑的根链
 async function openOrchCallChainPicker(ctx) {
   _orchCallPickerCtx = ctx;
   let overlay = document.getElementById('orch-call-modal-overlay');
@@ -13624,7 +13664,7 @@ async function openOrchCallChainPicker(ctx) {
       </div>
       <div class="form-group">
         <select id="orch-call-select" size="10" style="width:100%"></select>
-        <div style="font-size:.75rem;color:var(--text-muted);margin-top:6px">只列出已发布的根链；调用时使用目标根链的当前发布版本，参数和返回值也取自该版本。</div>
+        <div style="font-size:.75rem;color:var(--text-muted);margin-top:6px">只列出有生效版本的根链；调用时使用目标根链的当前生效版本，参数和返回值也取自该版本。</div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="closeOrchCallChainPicker()">取消</button>
@@ -13640,7 +13680,7 @@ async function openOrchCallChainPicker(ctx) {
   try {
     const list = await api('/api/root-chains');
     const selfId = window._orchTarget !== 'sub' ? ((document.getElementById('orch-chain-id') || {}).value || '').trim() : '';
-    window._orchCallChainList = (list || []).filter(c => c && c.has_releases && c.status !== 0 && c.chain_id !== selfId);
+    window._orchCallChainList = (list || []).filter(c => c && c.effective_version && c.status !== 0 && c.chain_id !== selfId);
   } catch (e) {
     window._orchCallChainList = [];
     showToast('加载根链列表失败：' + (e.message || e), 'error');
@@ -13657,7 +13697,7 @@ function renderOrchCallChainOptions() {
     !q || String(c.name || '').toLowerCase().includes(q) || String(c.chain_id || '').toLowerCase().includes(q)
       || String(c.chain_key || '').toLowerCase().includes(q));
   if (!items.length) {
-    sel.innerHTML = '<option value="">— 没有可调用的已发布根链 —</option>';
+    sel.innerHTML = '<option value="">— 没有可调用的根链（需要有生效版本） —</option>';
     return;
   }
   sel.innerHTML = items.map(c =>
@@ -13980,7 +14020,7 @@ function writeNodeChainCallTarget(chainId) {
   return true;
 }
 
-// 类型为调用根链节点时显示目标根链选择，并加载已发布根链列表
+// 类型为调用根链节点时显示目标根链选择，并加载有生效版本的根链列表
 async function toggleNodeChainCallSection(type) {
   const sec = document.getElementById('node-chaincall-section');
   if (!sec) return;
@@ -13998,11 +14038,11 @@ async function toggleNodeChainCallSection(type) {
   } catch (e) {
     showToast('加载根链列表失败：' + (e.message || e), 'error');
   }
-  const published = (list || []).filter(c => c && c.has_releases && c.status !== 0);
+  const published = (list || []).filter(c => c && c.effective_version && c.status !== 0);
   let html = '<option value="">— 不指定（编排时再选择）—</option>' +
     published.map(c => '<option value="' + esc(c.chain_id) + '">' + esc(c.name || c.chain_id) + '（' + esc(c.chain_id) + '）</option>').join('');
   if (cur && !published.some(c => c.chain_id === cur)) {
-    html += '<option value="' + esc(cur) + '">' + esc(cur) + '（未发布或已停用）</option>';
+    html += '<option value="' + esc(cur) + '">' + esc(cur) + '（没有生效版本或已停用）</option>';
   }
   sel.innerHTML = html;
   sel.value = cur;
@@ -14488,7 +14528,7 @@ async function openOrchLoopEditor(instanceId) {
   window._orchLoopBodyCur = cfg.body_id || '';
   refreshOrchLoopEditorFields();
   overlay.classList.add('show');
-  // 根链列表：只列出已发布、启用的根链，排除当前正在编辑的根链
+  // 根链列表：只列出有生效版本、启用的根链，排除当前正在编辑的根链
   if (!window._orchLoopRootList) {
     try {
       const list = await api('/api/root-chains');
@@ -14508,7 +14548,7 @@ function refreshOrchLoopEditorFields() {
   document.getElementById('orch-loop-cond-wrap').style.display = mode === 'while' ? 'block' : 'none';
 }
 
-// 渲染循环体候选：子链取已启用的子链，根链取已发布的根链；都排除当前正在编辑的链
+// 渲染循环体候选：子链取已启用的子链，根链取有生效版本的根链；都排除当前正在编辑的链
 function renderOrchLoopBodyOptions() {
   const sel = document.getElementById('orch-loop-body');
   if (!sel) return;
@@ -14518,8 +14558,8 @@ function renderOrchLoopBodyOptions() {
   const selfId = ((document.getElementById('orch-chain-id') || {}).value || '').trim();
   let list;
   if (bodyType === 'rootchain') {
-    list = (window._orchLoopRootList || []).filter(c => c && c.has_releases && c.status !== 0 && c.chain_id !== selfId);
-    document.getElementById('orch-loop-body-tip').textContent = '只列出已发布的根链；每轮调用目标根链的当前发布版本，取其返回值作为本轮结果。';
+    list = (window._orchLoopRootList || []).filter(c => c && c.effective_version && c.status !== 0 && c.chain_id !== selfId);
+    document.getElementById('orch-loop-body-tip').textContent = '只列出有生效版本的根链；每轮调用目标根链的当前生效版本，取其返回值作为本轮结果。';
   } else {
     list = (_orchSubChains || []).filter(s => s && s.chain_id !== selfId);
     document.getElementById('orch-loop-body-tip').textContent = '每轮把当前执行上下文交给子链执行，取子链的返回值（或结束节点的返回值）作为本轮结果；子链只支持单出口。与调用子链一样，保存本链时嵌入子链当前内容，子链修改后需重新保存本链才会生效。';
@@ -14527,7 +14567,7 @@ function renderOrchLoopBodyOptions() {
   const items = list.filter(c => !q || String(c.name || '').toLowerCase().includes(q) || String(c.chain_id || '').toLowerCase().includes(q));
   const cur = window._orchLoopBodyCur || '';
   if (!items.length) {
-    sel.innerHTML = `<option value="">— 没有可选的${bodyType === 'rootchain' ? '已发布根链' : '子链'} —</option>`;
+    sel.innerHTML = `<option value="">— 没有可选的${bodyType === 'rootchain' ? '根链（需要有生效版本）' : '子链'} —</option>`;
     return;
   }
   sel.innerHTML = items.map(c =>

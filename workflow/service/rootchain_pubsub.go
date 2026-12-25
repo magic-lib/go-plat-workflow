@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
+	"github.com/magic-lib/go-plat-utils/id-generator/id"
 	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
@@ -44,7 +44,6 @@ const (
 
 // 变更原因（用于日志与订阅端区分处理）。
 const (
-	reasonPublish    = "publish"
 	reasonRollback   = "rollback"
 	reasonSetCurrent = "set_current"
 	reasonDelete     = "delete"
@@ -58,7 +57,7 @@ type rootChainInvalidateEvent struct {
 	Project string `json:"project"`
 	// ChainKey 根链 key。
 	ChainKey string `json:"chain_key"`
-	// Reason 变更原因：publish / rollback / set_current / delete / delete_release。
+	// Reason 变更原因：rollback / set_current / delete / delete_release。
 	Reason string `json:"reason"`
 	// SenderID 发送方实例标识，订阅端据此忽略自己发出的消息
 	// （Redis pub/sub 会把消息回发给所有订阅者，包括发送方自己）。
@@ -96,13 +95,9 @@ type invalidatePubSub struct {
 
 // newInvalidatePubSub 创建管理器（此时不建立连接）。
 func newInvalidatePubSub(svc *WorkflowService) *invalidatePubSub {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "unknown"
-	}
 	return &invalidatePubSub{
 		svc:    svc,
-		selfID: fmt.Sprintf("%s-%d", host, os.Getpid()),
+		selfID: id.NewUUID(), // 不用「主机名-进程号」：容器里进程号都是 1，主机名相同时会把别的副本当成自己
 		subs:   make(map[string]*redisSubscriber),
 		stop:   make(chan struct{}),
 	}

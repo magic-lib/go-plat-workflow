@@ -9,14 +9,15 @@ import (
 // ActivityLogModel activity 执行日志持久化模型，对应 wf_activity_logs 表。
 // 由管理端收集器从 redis 消费 worker 上报的日志后写入，供前端按 activity 查看与检索。
 type ActivityLogModel struct {
+	// 主键为 (id, project, ts)：按「项目 + 周」分区要求分区列都在主键里；老表主键仍是 id，转换见 docs/log_partition.md
 	ID           uint   `gorm:"primaryKey;autoIncrement;index:idx_al_proj_id,priority:2" json:"id"`
-	Project      string `gorm:"column:project;type:varchar(128);not null;index:idx_proj_act;index:idx_al_proj_id,priority:1" json:"project"`
+	Project      string `gorm:"primaryKey;column:project;type:varchar(128);not null;index:idx_proj_act;index:idx_al_proj_id,priority:1" json:"project"`
 	Env          string `gorm:"column:env;type:varchar(128);not null" json:"env"`
 	ActNamespace string `gorm:"column:act_namespace;type:varchar(255);not null;index:idx_proj_act" json:"act_namespace"`
 	ActName      string `gorm:"column:act_name;type:varchar(255);not null;index:idx_proj_act" json:"act_name"`
 	EventID      string `gorm:"column:event_id;type:varchar(128);index" json:"event_id"`
 	Level        string `gorm:"column:level;type:varchar(16);not null;index" json:"level"`
-	Timestamp    int64  `gorm:"column:ts;not null;index" json:"timestamp"`
+	Timestamp    int64  `gorm:"primaryKey;autoIncrement:false;column:ts;not null;index" json:"timestamp"`
 	DurationMs   int64  `gorm:"column:duration_ms" json:"duration_ms"`
 	Payload      string `gorm:"column:payload;type:json" json:"payload"`
 	Result       string `gorm:"column:result;type:text" json:"result"`

@@ -65,10 +65,10 @@ func main() {
 	flag.StringVar(&configPath, "f", "", "配置文件路径（最高优先级，覆盖 CONFIG_PATH 与默认候选路径）")
 	flag.Parse()
 
-	// 记录 -f 指定的配置文件路径，供 loadAppConfig 使用
+	// 记录 -f 指定的配置文件路径，之后所有配置都从这个文件读取
 	if configPath != "" {
-		userConfigPath = configPath
-		log.Info().Msg("config file:" + userConfigPath)
+		config.SetPath(configPath)
+		log.Info().Msg("config file:" + configPath)
 	}
 
 	// 启动时打印构建时写入的 git commit id（由 Dockerfile 生成 /app/git_commit_id），
@@ -163,24 +163,13 @@ const shutdownGracePeriod = 25 * time.Second
 var (
 	appConfigOnce   sync.Once
 	appConfigCached *config.AppConfig
-	// userConfigPath 由 -f 命令行参数指定的配置文件路径（最高优先级）。
-	userConfigPath string
 )
 
 // loadAppConfig 加载配置文件（config/app.yaml），失败时返回 nil（不阻断启动，走默认值兜底）。
-// 若指定了 -f 参数，则优先加载该路径。
+// 若指定了 -f 参数，则加载该路径（见 config.SetPath）。
 func loadAppConfig() *config.AppConfig {
 	appConfigOnce.Do(func() {
-		var (
-			cfg *config.AppConfig
-			err error
-		)
-		if userConfigPath != "" {
-			cfg, err = config.Load(userConfigPath)
-		} else {
-			cfg, err = config.Load()
-		}
-		if err == nil {
+		if cfg, err := config.Load(); err == nil {
 			appConfigCached = cfg
 		}
 	})

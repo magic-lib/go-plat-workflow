@@ -247,7 +247,7 @@
       </div>
     </div>
     <div class="form-group" id="node-chaincall-section" style="display:none">
-      <label style="display:block">目标根链 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（只列出已发布的根链；选择后自动加载该根链当前发布版本所需的全部参数和返回值定义）</span></label>
+      <label style="display:block">目标根链 <span style="font-weight:400;color:var(--text-muted);font-size:.8rem">（只列出有生效版本的根链；选择后自动加载该根链当前生效版本所需的全部参数和返回值定义）</span></label>
       <div style="display:flex;gap:8px;align-items:center">
         <select id="node-chaincall-target" style="flex:1" onchange="onNodeChainCallTargetChange()"></select>
         <button type="button" class="btn btn-sm btn-outline" onclick="reloadNodeChainCallSignature()" title="按目标根链当前发布版本重新加载参数与返回值定义">重新加载参数</button>
@@ -532,6 +532,12 @@
         <option value="">环境：全部</option>
       </select>
       <input class="log-keyword" id="log-keyword" placeholder="关键词（匹配入参/结果/错误）" onkeydown="if(event.key==='Enter')loadActivityLogs()">
+      <select id="log-range" aria-label="时间范围" title="时间范围；填了 trace_id 时不限时间">
+        <option value="1">最近 1 天</option>
+        <option value="7" selected>最近 7 天</option>
+        <option value="30">最近 30 天</option>
+        <option value="">全部时间</option>
+      </select>
       <select id="log-level">
         <option value="">级别：全部</option>
         <option value="info">info</option>
@@ -561,6 +567,12 @@
     <div class="log-search-row">
       <select id="node-log-env" style="min-width:140px">
         <option value="">环境：全部</option>
+      </select>
+      <select id="node-log-range" aria-label="时间范围" title="时间范围；填了 trace_id 时不限时间">
+        <option value="1">最近 1 天</option>
+        <option value="7" selected>最近 7 天</option>
+        <option value="30">最近 30 天</option>
+        <option value="">全部时间</option>
       </select>
       <select id="node-log-level">
         <option value="">级别：全部</option>
@@ -662,7 +674,7 @@
 <div class="modal-overlay" id="release-modal-overlay">
     <div class="modal" style="width:960px;max-width:96vw">
     <h2 id="release-modal-title">发布记录<button class="modal-close" onclick="closeReleaseModal()" title="关闭">&times;</button></h2>
-    <p style="margin:0 0 10px;color:var(--text-muted);font-size:.82rem">线上生效版本不允许删除；其余版本可直接删除。点击"设为生效"切换生产环境使用的版本。</p>
+    <p style="margin:0 0 10px;color:var(--text-muted);font-size:.82rem">线上生效版本不允许删除；其余版本可直接删除。发布后不会自动生效，点击"设为生效"才会切换生产环境使用的版本。</p>
     <div class="table-wrap" style="max-height:60vh;overflow-y:auto">
       <table id="release-table">
         <thead><tr><th>版本</th><th>名称</th><th>发布时间</th><th>DSL 大小</th><th>状态</th><th>操作</th></tr></thead>
@@ -832,6 +844,11 @@
     <div class="form-group">
       <label>描述</label>
       <input id="project-description" placeholder="项目描述...">
+    </div>
+    <div class="form-group admin-only">
+      <label for="project-log-retention">运行日志保留天数</label>
+      <input id="project-log-retention" type="number" min="10" max="3650" step="1" placeholder="留空则使用全局配置" aria-describedby="project-log-retention-hint">
+      <div id="project-log-retention-hint" style="margin-top:4px;font-size:.78rem;color:var(--text-muted)">Node 和 Activity 日志共用，10 到 3650 天。每天清理一次，超出天数的日志会被永久删除。</div>
     </div>
     <div class="modal-footer" style="margin-bottom:16px">
       <button class="btn btn-outline" onclick="projectModalBack()">返回</button>

@@ -60,12 +60,28 @@ func (r *ProjectRepo) List(ctx context.Context) ([]*workflow.ProjectDef, error) 
 	return defs, nil
 }
 
+// LogRetentionDays 返回所有项目（含禁用、已删除，它们的历史日志仍按各自天数保留）的日志保留天数，0 表示用全局配置。
+func (r *ProjectRepo) LogRetentionDays(ctx context.Context) (map[string]int, error) {
+	var rows []models.ProjectModel
+	if err := r.db.WithContext(ctx).Unscoped().Select("project", "log_retention_days").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(rows))
+	for _, m := range rows {
+		out[m.Project] = m.LogRetentionDays
+	}
+	return out, nil
+}
+
 // Update 更新项目。
 func (r *ProjectRepo) Update(ctx context.Context, def *workflow.ProjectDef) error {
 	updates := map[string]interface{}{
 		"name":        def.Name,
 		"description": def.Description,
 		"status":      def.Status,
+	}
+	if def.LogRetentionDays != nil {
+		updates["log_retention_days"] = *def.LogRetentionDays
 	}
 	// 密钥已迁移至 wf_project_secrets 子表，项目更新不再处理 secret_key。
 	result := r.db.WithContext(ctx).

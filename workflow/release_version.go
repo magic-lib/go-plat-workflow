@@ -1,11 +1,12 @@
 package workflow
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/magic-lib/go-plat-utils/semverx"
 )
 
 // 发布版本号是字符串，最多 3 段：从草稿发布得到主版本（30），编辑某个发布版本再发布得到它的子版本（30.1、30.1.2）。
@@ -17,22 +18,6 @@ var ErrInvalidReleaseVersion = errors.New("workflow: invalid release version")
 
 // ErrReleaseLocked 发布版本不能直接修改：当前生效、标记稳定，打开后已被其他人改过；编辑中的版本也不能设为生效或标记稳定。
 var ErrReleaseLocked = errors.New("workflow: release locked")
-
-// splitReleaseVersion 拆成 3 段数字，没有的段为 0；格式不对的整体按 0 处理。
-func splitReleaseVersion(v string) (nums [3]int) {
-	parts := strings.Split(v, ".")
-	if len(parts) > len(nums) {
-		return [3]int{}
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n <= 0 {
-			return [3]int{}
-		}
-		nums[i] = n
-	}
-	return nums
-}
 
 // ParseReleaseVersion 校验并规范化 30、30.1、30.1.2（允许带 v 前缀），每段为不带前导零的正整数，最多 3 段。
 func ParseReleaseVersion(s string) (string, error) {
@@ -52,8 +37,17 @@ func ParseReleaseVersion(s string) (string, error) {
 
 // CompareReleaseVersion 按版本先后比较：30 < 30.1 < 30.1.2 < 30.2 < 30.10 < 31，空串最小。
 func CompareReleaseVersion(a, b string) int {
-	x, y := splitReleaseVersion(a), splitReleaseVersion(b)
-	return cmp.Or(cmp.Compare(x[0], y[0]), cmp.Compare(x[1], y[1]), cmp.Compare(x[2], y[2]))
+	// 两边都已保证能解析，不会返回错误
+	c, _ := semverx.Compare(releaseVersionOrZero(a), releaseVersionOrZero(b))
+	return c
+}
+
+// releaseVersionOrZero 空串或格式不对的版本号按 0 处理，比任何发布版本都小。
+func releaseVersionOrZero(v string) string {
+	if semverx.IsValid(v) {
+		return v
+	}
+	return "0"
 }
 
 // IsMainReleaseVersion 是否为从草稿发布的主版本（30），而不是子版本（30.1）。
@@ -63,13 +57,26 @@ func IsMainReleaseVersion(v string) bool {
 
 // NextMainReleaseVersion 从草稿发布时的新版本号：用过的最大主版本加 1（used 含已删除的版本，不复用）。
 func NextMainReleaseVersion(used []string) string {
+	return strconv.Itoa(lastMainRelease(used) + 1)
+}
+
+// LastMainReleaseVersion 用过的最大主版本号，没有发布过时返回空串。
+func LastMainReleaseVersion(used []string) string {
+	if last := lastMainRelease(used); last > 0 {
+		return strconv.Itoa(last)
+	}
+	return ""
+}
+
+func lastMainRelease(used []string) int {
 	last := 0
 	for _, v := range used {
 		if IsMainReleaseVersion(v) {
-			last = max(last, splitReleaseVersion(v)[0])
+			n, _ := strconv.Atoi(v) // 格式不对的得到 0，不影响取最大值
+			last = max(last, n)
 		}
 	}
-	return strconv.Itoa(last + 1)
+	return last
 }
 
 // ReleaseID 发布版本标识，写入节点日志 root_chain_release_id，形如 R000005@3、R000005@30.1。
