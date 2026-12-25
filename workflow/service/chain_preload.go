@@ -14,7 +14,7 @@ import (
 const preloadTimeout = 20 * time.Second
 
 // PreloadEffectiveChains 服务启动时把每条已启用根链的生效版本加载到引擎池；
-// 发布过但没有生效版本的，先把最新发布的版本设为生效。单条失败只记日志，首次调用时会重新加载。
+// 发布过但没有生效版本的，先选一个版本设为生效（见 EnsureEffective）。单条失败只记日志，首次调用时会重新加载。
 func (s *WorkflowService) PreloadEffectiveChains(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, preloadTimeout)
 	defer cancel()
@@ -54,7 +54,7 @@ func (s *WorkflowService) preloadChain(ctx context.Context, c *workflow.RootChai
 	}
 	if version != "" {
 		log.Warn().Str("project", c.Project).Str("chain_id", c.ChainID).Str("version", version).
-			Msg("root chain has no effective release, latest release set as effective")
+			Msg("root chain has no effective release, one was picked and set as effective")
 	}
 	ruleChain, actConfig, err := s.resolvePublishedRootChain(ctx, c.Project, c.ChainKey)
 	if err != nil {

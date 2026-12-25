@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/magic-lib/go-plat-workflow/workflow"
+	"github.com/magic-lib/go-plat-workflow/workflow/common"
 	"github.com/magic-lib/go-plat-workflow/workflow/models"
 	"github.com/rulego/rulego"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
 
-// TestPublishAndPreloadMySQL 在真实 MySQL 上验证：草稿发布后不自动生效；重启时没有生效版本的根链用最新发布的版本并设为生效，
+// TestPublishAndPreloadMySQL 在真实 MySQL 上验证：草稿发布后不自动生效；重启时没有生效版本的根链按生效时间、再按版本号选一个设为生效，
+// 设为生效和回滚前重新做发布检查，
 // 有多条生效记录时用生效时间最新的，并加载到引擎池。
 // 默认跳过；设置 WF_IDSEQ_TEST_DSN（只能指向 test 库）后运行，测试数据用独立项目名，结束后按项目物理删除。
 func TestPublishAndPreloadMySQL(t *testing.T) {
@@ -102,7 +104,7 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 		t.Fatalf("发布后生效版本 = %q，应为空", got)
 	}
 	if got := restart(); got != "2" || currents() != "2" {
-		t.Errorf("没有生效版本时重启：加载 v%s，生效 %q，应都是最新发布的 2", got, currents())
+		t.Errorf("没有生效版本时重启：加载 v%s，生效 %q，应都是版本号最大的 2", got, currents())
 	}
 
 	if _, err := s.SetCurrentRelease(ctx, project, def.ChainID, "1"); err != nil {
@@ -132,5 +134,37 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 	}
 	if m, err := s.releaseRepo.EffectiveVersionMap(ctx, project); err != nil || len(m) != 1 || m[def.ChainID] != "1" {
 		t.Errorf("生效版本号 = %v, %v，应为 1", m, err)
+	}
+	if list, err := s.ListRootChains(ctx, project); err != nil || len(list) != 1 || list[0].EffectiveVersion != "1" {
+		t.Errorf("根链列表 = %+v, %v，生效版本应为 1", list, err)
+	}
+
+	// 数据库里误改成全部不生效：取生效时间最新的 1，而不是版本号最大的 3
+	if err := db.Model(&models.RootChainReleaseModel{}).Where("project = ?", project).Update("is_current", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := restart(); got != "1" || currents() != "1" {
+		t.Errorf("全部不生效时重启：加载 v%s，生效 %q，应为生效时间最新的 1", got, currents())
+	}
+
+	// 目标根链不存在的版本：设为生效和回滚都应拒绝，线上版本不变
+	bad := &workflow.RootChainReleaseDef{Project: project, ChainID: def.ChainID, Name: "bad", Version: "4", PublishedAt: time.Now(),
+		ConnectionsData: "[]", NodeParamOverrides: "{}",
+		DSLJSON: `{"ruleChain":{"id":"R_TEST"},"metadata":{"nodes":[{"id":"c","type":"` + common.RootChainCallNodeTypeName + `","configuration":{"` + common.RootChainCallConfigKey + `":"R_NOT_EXIST"}}],"connections":[]}}`}
+	if err := s.releaseRepo.Create(ctx, bad); err != nil {
+		t.Fatal(err)
+	}
+	for name, switchTo := range map[string]func(context.Context, string, string, string) (*workflow.RootChainReleaseDef, error){
+		"设为生效": s.SetCurrentRelease, "回滚": s.RollbackRootChain,
+	} {
+		if _, err := switchTo(ctx, project, def.ChainID, "4"); err == nil || !strings.Contains(err.Error(), "未通过发布检查") {
+			t.Errorf("%s到有问题的版本：err = %v，应被发布检查拒绝", name, err)
+		}
+	}
+	if currents() != "1" {
+		t.Errorf("检查不通过后生效版本 = %q，应保持 1", currents())
+	}
+	if _, err := s.RollbackRootChain(ctx, project, def.ChainID, "2"); err != nil || currents() != "2" {
+		t.Errorf("回滚到正常版本：%v，生效 %q，应为 2", err, currents())
 	}
 }

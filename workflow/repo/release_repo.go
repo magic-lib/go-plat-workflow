@@ -112,15 +112,15 @@ func (r *RootChainReleaseRepo) ListCurrentByProject(ctx context.Context, project
 	return defs, nil
 }
 
-// EnsureEffective 指定根链没有生效版本时，把最新发布的版本（不含编辑中的）设为生效并返回版本号；
-// 已有生效版本或没有可用版本时不改动，返回空串。
+// EnsureEffective 指定根链没有生效版本时，把生效时间最新的版本设为生效并返回版本号；都没有生效时间的，取版本号最大的。
+// 编辑中的版本不参与；已有生效版本或没有可用版本时不改动，返回空串。
 func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, chainID string) (string, error) {
 	version := ""
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rows []models.RootChainReleaseModel
 		// 锁住该链全部版本再判断：多个实例同时启动，或同时有人在页面上设为生效时，不会互相覆盖
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "version", "is_current", "is_editing", "published_at").
+			Select("id", "version", "is_current", "is_editing", "effective_at").
 			Where("project = ? AND chain_id = ?", project, chainID).
 			Find(&rows).Error; err != nil {
 			return err
@@ -134,7 +134,7 @@ func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, cha
 			if m.IsEditing {
 				continue
 			}
-			if latest == nil || m.PublishedAt.After(latest.PublishedAt) || (m.PublishedAt.Equal(latest.PublishedAt) && m.ID > latest.ID) {
+			if latest == nil || preferAsEffective(m, latest) {
 				latest = m
 			}
 		}
@@ -149,6 +149,14 @@ func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, cha
 		return "", err
 	}
 	return version, nil
+}
+
+// preferAsEffective 没有生效版本时，判断 a 是否比 b 更应该设为生效：先比生效时间，都没有生效时间的比版本号。
+func preferAsEffective(a, b *models.RootChainReleaseModel) bool {
+	if a.EffectiveAt == nil && b.EffectiveAt == nil {
+		return workflow.CompareReleaseVersion(a.Version, b.Version) > 0
+	}
+	return effectiveLater(a, b)
 }
 
 // latestEffective 从生效记录里给每条根链选出生效时间最新的一条，返回 chainID->记录。

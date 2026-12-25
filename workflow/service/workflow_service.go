@@ -936,7 +936,7 @@ func (s *WorkflowService) GetRootChainByKey(ctx context.Context, project, chainK
 	return s.rootChainRepo.GetByKey(ctx, project, chainKey)
 }
 
-// ListRootChains 列出指定项目下所有可用根链，并填充每个根链是否存在发布记录（用于前端隐藏删除按钮）、被哪些根链引用。
+// ListRootChains 列出指定项目下所有可用根链，并填充每个根链是否存在发布记录（用于前端隐藏删除按钮）、当前生效版本号、被哪些根链引用。
 func (s *WorkflowService) ListRootChains(ctx context.Context, project string) ([]*workflow.RootChainDef, error) {
 	chains, err := s.rootChainRepo.List(ctx, project)
 	if err != nil {
@@ -951,8 +951,13 @@ func (s *WorkflowService) ListRootChains(ctx context.Context, project string) ([
 	if err != nil {
 		return nil, err
 	}
+	effective, err := s.releaseRepo.EffectiveVersionMap(ctx, project)
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range chains {
 		c.HasReleases = hasMap[c.ChainID]
+		c.EffectiveVersion = effective[c.ChainID]
 
 		// 解析 dsl_json，提取每个节点 arguments/responses 中引用的 {{arguments.xxx}} 入参，
 		// 赋值给 MustInputParams，供前端列表展示该根链调用所需入参。
@@ -1111,7 +1116,7 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 	return release, nil
 }
 
-// checkPublishDSL 发布前校验链内容，从草稿发布和编辑发布版本后发布共用。
+// checkPublishDSL 发布前校验链内容，从草稿发布、编辑发布版本后发布、切换生效版本共用。
 func (s *WorkflowService) checkPublishDSL(ctx context.Context, project, chainID, dslJSON string) error {
 	// 引用的子链（含嵌套）必须是单出口，否则线上执行结果不完整（见 checkSubChainSingleExit）
 	if dslJSON != "" {
@@ -1220,9 +1225,26 @@ func (s *WorkflowService) ListCurrentReleases(ctx context.Context, project strin
 	return s.releaseRepo.ListCurrentByProject(ctx, project)
 }
 
+// switchCurrent 重新做一次发布检查，通过后把指定版本设为生效并返回更新后的记录。
+// 发布和生效之间，它引用的子链、调用的根链可能已经变化，不能只依赖发布时的检查。
+func (s *WorkflowService) switchCurrent(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
+	release, err := s.releaseRepo.GetByVersion(ctx, project, chainID, version)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkPublishDSL(ctx, project, chainID, release.DSLJSON); err != nil {
+		return nil, fmt.Errorf("v%s 未通过发布检查，不能设为生效：%w", version, err)
+	}
+	if err := s.releaseRepo.SetCurrent(ctx, project, chainID, version); err != nil {
+		return nil, err
+	}
+	return s.releaseRepo.GetByVersion(ctx, project, chainID, version)
+}
+
 // RollbackRootChain 回滚：将历史发布版本设为生产环境当前版本。
 func (s *WorkflowService) RollbackRootChain(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
-	if err := s.releaseRepo.SetCurrent(ctx, project, chainID, version); err != nil {
+	release, err := s.switchCurrent(ctx, project, chainID, version)
+	if err != nil {
 		return nil, err
 	}
 	log.Ctx(ctx).Info().
@@ -1230,18 +1252,15 @@ func (s *WorkflowService) RollbackRootChain(ctx context.Context, project, chainI
 		Str("chain_id", chainID).
 		Str("version", version).
 		Msg("root chain rolled back")
-	return s.releaseRepo.GetByVersion(ctx, project, chainID, version)
+	return release, nil
 }
 
 // SetCurrentRelease 将指定发布版本设为生产环境当前生效版本（即切换线上生效状态）。
 // 切换后尝试将该版本的 DSL 快照重新加载到 rulego 引擎池，确保线上配置尽快生效（覆盖同 key 的旧 chain）。
-// 注意：数据库层面的 is_current 切换保证成功；若引擎重载因 DSL 含未注册组件（如非法的 condition 类型）而失败，
+// 切换前会重新做发布检查，不通过则不切换；切换后若引擎重载因 DSL 含未注册组件（如非法的 condition 类型）而失败，
 // 仅记录告警并不阻断操作，避免脏数据卡死"设为生效"流程（下次正常执行仍会按需加载/重载）。
 func (s *WorkflowService) SetCurrentRelease(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
-	if err := s.releaseRepo.SetCurrent(ctx, project, chainID, version); err != nil {
-		return nil, err
-	}
-	release, err := s.releaseRepo.GetByVersion(ctx, project, chainID, version)
+	release, err := s.switchCurrent(ctx, project, chainID, version)
 	if err != nil {
 		return nil, err
 	}

@@ -13649,7 +13649,7 @@ function seedOrchCallDefaults(instanceId, chainId, sig) {
 
 let _orchCallPickerCtx = null; // { nodeId } 新增实例 | { instanceId } 更换目标
 
-// 打开目标根链选择框：只列出已发布的根链，排除当前正在编辑的根链
+// 打开目标根链选择框：只列出有生效版本的根链，排除当前正在编辑的根链
 async function openOrchCallChainPicker(ctx) {
   _orchCallPickerCtx = ctx;
   let overlay = document.getElementById('orch-call-modal-overlay');
@@ -13664,7 +13664,7 @@ async function openOrchCallChainPicker(ctx) {
       </div>
       <div class="form-group">
         <select id="orch-call-select" size="10" style="width:100%"></select>
-        <div style="font-size:.75rem;color:var(--text-muted);margin-top:6px">只列出已发布的根链；调用时使用目标根链的当前发布版本，参数和返回值也取自该版本。</div>
+        <div style="font-size:.75rem;color:var(--text-muted);margin-top:6px">只列出有生效版本的根链；调用时使用目标根链的当前生效版本，参数和返回值也取自该版本。</div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="closeOrchCallChainPicker()">取消</button>
@@ -13680,7 +13680,7 @@ async function openOrchCallChainPicker(ctx) {
   try {
     const list = await api('/api/root-chains');
     const selfId = window._orchTarget !== 'sub' ? ((document.getElementById('orch-chain-id') || {}).value || '').trim() : '';
-    window._orchCallChainList = (list || []).filter(c => c && c.has_releases && c.status !== 0 && c.chain_id !== selfId);
+    window._orchCallChainList = (list || []).filter(c => c && c.effective_version && c.status !== 0 && c.chain_id !== selfId);
   } catch (e) {
     window._orchCallChainList = [];
     showToast('加载根链列表失败：' + (e.message || e), 'error');
@@ -13697,7 +13697,7 @@ function renderOrchCallChainOptions() {
     !q || String(c.name || '').toLowerCase().includes(q) || String(c.chain_id || '').toLowerCase().includes(q)
       || String(c.chain_key || '').toLowerCase().includes(q));
   if (!items.length) {
-    sel.innerHTML = '<option value="">— 没有可调用的已发布根链 —</option>';
+    sel.innerHTML = '<option value="">— 没有可调用的根链（需要有生效版本） —</option>';
     return;
   }
   sel.innerHTML = items.map(c =>
@@ -14020,7 +14020,7 @@ function writeNodeChainCallTarget(chainId) {
   return true;
 }
 
-// 类型为调用根链节点时显示目标根链选择，并加载已发布根链列表
+// 类型为调用根链节点时显示目标根链选择，并加载有生效版本的根链列表
 async function toggleNodeChainCallSection(type) {
   const sec = document.getElementById('node-chaincall-section');
   if (!sec) return;
@@ -14038,11 +14038,11 @@ async function toggleNodeChainCallSection(type) {
   } catch (e) {
     showToast('加载根链列表失败：' + (e.message || e), 'error');
   }
-  const published = (list || []).filter(c => c && c.has_releases && c.status !== 0);
+  const published = (list || []).filter(c => c && c.effective_version && c.status !== 0);
   let html = '<option value="">— 不指定（编排时再选择）—</option>' +
     published.map(c => '<option value="' + esc(c.chain_id) + '">' + esc(c.name || c.chain_id) + '（' + esc(c.chain_id) + '）</option>').join('');
   if (cur && !published.some(c => c.chain_id === cur)) {
-    html += '<option value="' + esc(cur) + '">' + esc(cur) + '（未发布或已停用）</option>';
+    html += '<option value="' + esc(cur) + '">' + esc(cur) + '（没有生效版本或已停用）</option>';
   }
   sel.innerHTML = html;
   sel.value = cur;
@@ -14528,7 +14528,7 @@ async function openOrchLoopEditor(instanceId) {
   window._orchLoopBodyCur = cfg.body_id || '';
   refreshOrchLoopEditorFields();
   overlay.classList.add('show');
-  // 根链列表：只列出已发布、启用的根链，排除当前正在编辑的根链
+  // 根链列表：只列出有生效版本、启用的根链，排除当前正在编辑的根链
   if (!window._orchLoopRootList) {
     try {
       const list = await api('/api/root-chains');
@@ -14548,7 +14548,7 @@ function refreshOrchLoopEditorFields() {
   document.getElementById('orch-loop-cond-wrap').style.display = mode === 'while' ? 'block' : 'none';
 }
 
-// 渲染循环体候选：子链取已启用的子链，根链取已发布的根链；都排除当前正在编辑的链
+// 渲染循环体候选：子链取已启用的子链，根链取有生效版本的根链；都排除当前正在编辑的链
 function renderOrchLoopBodyOptions() {
   const sel = document.getElementById('orch-loop-body');
   if (!sel) return;
@@ -14558,8 +14558,8 @@ function renderOrchLoopBodyOptions() {
   const selfId = ((document.getElementById('orch-chain-id') || {}).value || '').trim();
   let list;
   if (bodyType === 'rootchain') {
-    list = (window._orchLoopRootList || []).filter(c => c && c.has_releases && c.status !== 0 && c.chain_id !== selfId);
-    document.getElementById('orch-loop-body-tip').textContent = '只列出已发布的根链；每轮调用目标根链的当前发布版本，取其返回值作为本轮结果。';
+    list = (window._orchLoopRootList || []).filter(c => c && c.effective_version && c.status !== 0 && c.chain_id !== selfId);
+    document.getElementById('orch-loop-body-tip').textContent = '只列出有生效版本的根链；每轮调用目标根链的当前生效版本，取其返回值作为本轮结果。';
   } else {
     list = (_orchSubChains || []).filter(s => s && s.chain_id !== selfId);
     document.getElementById('orch-loop-body-tip').textContent = '每轮把当前执行上下文交给子链执行，取子链的返回值（或结束节点的返回值）作为本轮结果；子链只支持单出口。与调用子链一样，保存本链时嵌入子链当前内容，子链修改后需重新保存本链才会生效。';
@@ -14567,7 +14567,7 @@ function renderOrchLoopBodyOptions() {
   const items = list.filter(c => !q || String(c.name || '').toLowerCase().includes(q) || String(c.chain_id || '').toLowerCase().includes(q));
   const cur = window._orchLoopBodyCur || '';
   if (!items.length) {
-    sel.innerHTML = `<option value="">— 没有可选的${bodyType === 'rootchain' ? '已发布根链' : '子链'} —</option>`;
+    sel.innerHTML = `<option value="">— 没有可选的${bodyType === 'rootchain' ? '根链（需要有生效版本）' : '子链'} —</option>`;
     return;
   }
   sel.innerHTML = items.map(c =>

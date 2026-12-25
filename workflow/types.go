@@ -418,6 +418,8 @@ type RootChainDef struct {
 	BaseEditVersion *int `json:"-"`
 	// HasReleases 是否存在发布记录（存在时不允许删除该根链）
 	HasReleases bool `json:"has_releases"`
+	// EffectiveVersion 当前生效的发布版本号，没有生效版本时为空；由列表接口填充，不入库
+	EffectiveVersion string `json:"effective_version,omitempty"`
 	// MustInputParams 必须输入的参数列表
 	MustInputParams []string `json:"must_input_params"`
 	// RootChainRefs 引用了该根链的其他根链（经调用根链节点或循环体，含子链里的调用），标明已发布还是仅草稿引用。

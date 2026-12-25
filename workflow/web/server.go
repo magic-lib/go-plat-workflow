@@ -1137,7 +1137,7 @@ func (ws *WebServer) handleListRootChains(w http.ResponseWriter, r *http.Request
 	}
 
 	// 列表仅用于展示与标记（chain_id / chain_key / name / status / node_ids /
-	// sub_chain_ids / connections_data / has_releases / must_input_params），
+	// sub_chain_ids / connections_data / has_releases / effective_version / must_input_params），
 	// 自带的 dsl_json 与各 override JSON 体积很大，跨多根链时成倍放大网络传输量。
 	// 这里直接置空瘦身；Execute 与编排需要全量时通过 GET /api/root-chains/{chain_id} 单条获取。
 	for _, c := range chains {

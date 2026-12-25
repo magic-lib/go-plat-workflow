@@ -27,6 +27,7 @@ func (s *WorkflowService) CopyRootChain(ctx context.Context, project, chainID st
 	dst.Name = src.Name + rootChainCopySuffix
 	dst.DSLJSON = "{}" // ChainID 创建后才确定，先建记录再回写 DSL
 	dst.HasReleases = false
+	dst.EffectiveVersion = ""
 	dst.MustInputParams = nil
 	if err := s.rootChainRepo.Create(ctx, &dst); err != nil {
 		return nil, fmt.Errorf("create root chain copy failed: %w", err)
