@@ -6617,7 +6617,7 @@ function rootChainRowHtml(c, i) {
     <td class="code-cell" title="${esc(c.chain_key||'')}">${esc(c.chain_key||'')}</td>
     <td style="min-width:7em" title="${esc(c.description||'')}">${esc(c.name)}</td>
     <td><span class="badge ${c.status==1?'badge-on':'badge-off'}">${c.status==1?'启用':'禁用'}</span></td>
-    <td>${curVer ? '<span class="badge badge-info">v' + curVer + '</span>' : '<span style="color:var(--text-muted);font-size:.8rem">未发布</span>'}</td>
+    <td>${curVer ? '<span class="badge badge-info">v' + curVer + '</span>' : `<span style="color:var(--text-muted);font-size:.8rem">${c.has_releases ? '未生效' : '未发布'}</span>`}</td>
     <td class="rootref-count" data-roots="${rootChainRefsJsonAttr(c)}" data-empty="${rootChainRefs(c).length ? '' : '1'}">${rootChainRefsCountHtml(c)}</td>
     <td>${paramsHtml}</td>
     <td><div class="actions">
@@ -6691,10 +6691,10 @@ async function createRootChain() {
 // Root Chain 发布与回滚
 // ============================================================
 async function publishRootChain(chainId) {
-  if (!confirm('确定发布根链 ' + chainId + ' 吗？\n当前草稿将快照为新版本，并成为生产环境使用的版本。\n发布后版本不可修改；后续变更请编辑草稿测试后重新发布。')) return;
+  if (!confirm('确定发布根链 ' + chainId + ' 吗？\n当前草稿将快照为新版本，不会自动生效，线上仍使用原来的版本。\n发布后请到发布记录里测试，确认后点"设为生效"。')) return;
   try {
     const rel = await api('/api/root-chains/' + encodeURIComponent(chainId) + '/publish', { method: 'POST' });
-    showToast('已发布: ' + chainId + ' v' + rel.version, 'success');
+    showToast('已发布 ' + chainId + ' v' + rel.version + '，还没有生效。请到发布记录里测试，确认后点"设为生效"', 'success');
     loadRootChains();
   } catch (e) { showToast('发布失败: ' + e.message, 'error'); }
 }
@@ -12798,7 +12798,7 @@ function attachCountPopover(opts) {
   window.addEventListener('scroll', () => pop.classList.remove('show'), true);
 }
 
-// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、最新版本号、已发布 / 草稿
+// Nodes / SubChains / RootChains / Activities 列表「Root 引用」列：悬停列出根链 ID、名称、当前生效的版本号、已发布 / 草稿
 attachCountPopover({
   popId: 'rootref-popover',
   selector: 'td.rootref-count',
@@ -12808,7 +12808,7 @@ attachCountPopover({
       return '<div class="ap-none">未被任何根链引用</div>';
     }
     return '<div class="ap-title">引用的根链（' + refs.length + '）</div>' + refs.map(function(r) {
-      const ver = r.latest_version ? 'v' + escHtml(String(r.latest_version)) : '未发布';
+      const ver = r.effective_version ? 'v' + escHtml(String(r.effective_version)) : '未生效';
       const status = r.published
         ? '<span class="ap-label" style="color:#ef4444">🔒已发布</span>'
         : '<span class="ap-label" style="color:#9ca3af">草稿</span>';

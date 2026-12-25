@@ -63,13 +63,25 @@ func IsMainReleaseVersion(v string) bool {
 
 // NextMainReleaseVersion 从草稿发布时的新版本号：用过的最大主版本加 1（used 含已删除的版本，不复用）。
 func NextMainReleaseVersion(used []string) string {
+	return strconv.Itoa(lastMainRelease(used) + 1)
+}
+
+// LastMainReleaseVersion 用过的最大主版本号，没有发布过时返回空串。
+func LastMainReleaseVersion(used []string) string {
+	if last := lastMainRelease(used); last > 0 {
+		return strconv.Itoa(last)
+	}
+	return ""
+}
+
+func lastMainRelease(used []string) int {
 	last := 0
 	for _, v := range used {
 		if IsMainReleaseVersion(v) {
 			last = max(last, splitReleaseVersion(v)[0])
 		}
 	}
-	return strconv.Itoa(last + 1)
+	return last
 }
 
 // ReleaseID 发布版本标识，写入节点日志 root_chain_release_id，形如 R000005@3、R000005@30.1。

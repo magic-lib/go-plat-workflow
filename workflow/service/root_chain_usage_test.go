@@ -31,11 +31,11 @@ func TestIndexDraftChainRefs(t *testing.T) {
 	}
 }
 
-// 已发布引用标为已发布，只在草稿里引用的标为草稿；名称优先取根链当前名称；版本取根链最新发布版本；按根链 ID 排序。
+// 已发布引用标为已发布，只在草稿里引用的标为草稿；名称优先取根链当前名称；版本取根链当前生效的版本；按根链 ID 排序。
 func TestRootChainUsageMerge(t *testing.T) {
 	u := &rootChainUsage{
-		roots:  map[string]*workflow.RootChainDef{"R1": {ChainID: "R1", Name: "根链一"}, "R2": {ChainID: "R2", Name: "根链二"}},
-		latest: map[string]string{"R2": "5"},
+		roots:     map[string]*workflow.RootChainDef{"R1": {ChainID: "R1", Name: "根链一"}, "R2": {ChainID: "R2", Name: "根链二"}},
+		effective: map[string]string{"R2": "5"},
 	}
 	published := []*workflow.PublishedRootChainRef{{ChainID: "R2", Name: "旧名", Version: "3"}}
 	draft := map[string]*workflow.PublishedRootChainRef{"R2": {ChainID: "R2"}, "R1": {ChainID: "R1"}}
@@ -44,11 +44,11 @@ func TestRootChainUsageMerge(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("want 2 refs, got %d", len(got))
 	}
-	if got[0].ChainID != "R1" || got[0].Published || got[0].Name != "根链一" || got[0].LatestVersion != "" {
+	if got[0].ChainID != "R1" || got[0].Published || got[0].Name != "根链一" || got[0].EffectiveVersion != "" {
 		t.Errorf("R1 want draft 根链一 no version, got %+v", got[0])
 	}
-	if got[1].ChainID != "R2" || !got[1].Published || got[1].LatestVersion != "5" || got[1].Name != "根链二" {
-		t.Errorf("R2 want published latest v5 根链二, got %+v", got[1])
+	if got[1].ChainID != "R2" || !got[1].Published || got[1].EffectiveVersion != "5" || got[1].Name != "根链二" {
+		t.Errorf("R2 want published effective v5 根链二, got %+v", got[1])
 	}
 	if u.merge(nil, nil) != nil {
 		t.Errorf("no refs should return nil")

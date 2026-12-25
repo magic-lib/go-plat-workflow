@@ -82,6 +82,27 @@ func (r *RootChainRepo) GetByKey(ctx context.Context, project, chainKey string) 
 	return m.ToDef(), nil
 }
 
+// ListReleasedKeys 列出全部项目里已启用、且发布过的根链，只返回 project、chain_id、chain_key。
+func (r *RootChainRepo) ListReleasedKeys(ctx context.Context) ([]*workflow.RootChainDef, error) {
+	var rows []models.RootChainModel
+	err := r.db.WithContext(ctx).
+		Select("project", "chain_id", "chain_key").
+		Where("status = ?", models.NodeStatusEnabled).
+		Where("EXISTS (?)", r.db.Model(&models.RootChainReleaseModel{}).
+			Select("1").
+			Where("wf_root_chain_releases.project = wf_root_chains.project AND wf_root_chain_releases.chain_id = wf_root_chains.chain_id")).
+		Order("project, chain_id").
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	defs := make([]*workflow.RootChainDef, 0, len(rows))
+	for _, m := range rows {
+		defs = append(defs, &workflow.RootChainDef{Project: m.Project, ChainID: m.ChainID, ChainKey: m.ChainKey})
+	}
+	return defs, nil
+}
+
 // GetByID 按根链 ID 查询（不限项目，供 engine 等只有 chainID 的场景使用）。
 // chain_id 单独不是唯一键，多个项目同名时取 id 最小的一条；只在子查询里按 id 排序，
 // 避免带 dsl_json 等大字段的整行参与排序而超出 sort_buffer_size（Error 1038）。

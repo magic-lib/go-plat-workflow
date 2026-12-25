@@ -6,6 +6,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/magic-lib/go-plat-utils/cond"
 	"github.com/magic-lib/go-plat-utils/id-generator/id"
@@ -1066,7 +1067,7 @@ func (s *WorkflowService) DeleteEnvConfig(ctx context.Context, project, envName 
 // RootChain 发布与回滚
 // ============================================================
 
-// PublishRootChain 发布根链：将当前草稿快照为新版本，并设为生产环境当前版本。
+// PublishRootChain 发布根链：将当前草稿快照为新版本。新版本不会自动生效，需再调用 SetCurrentRelease 设为生效。
 func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID string) (*workflow.RootChainReleaseDef, error) {
 	draft, err := s.rootChainRepo.GetByProjectID(ctx, project, chainID)
 	if err != nil {
@@ -1088,14 +1089,18 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 	if err != nil {
 		return nil, err
 	}
-	release := newRelease(draft, workflow.NextMainReleaseVersion(used))
-	release.IsCurrent = true
-
-	if err := s.releaseRepo.Create(ctx, release); err != nil {
-		return nil, err
+	// 发布后不会自动生效，草稿没改又点一次发布时，避免产生内容相同的版本。
+	if v := workflow.LastMainReleaseVersion(used); v != "" {
+		last, err := s.releaseRepo.GetByVersion(ctx, project, chainID, v)
+		if err != nil && !errors.Is(err, workflow.ErrReleaseNotFound) {
+			return nil, err
+		}
+		if err == nil && rootChainContentEqual(draft, last) {
+			return nil, fmt.Errorf("当前草稿与已发布的 v%s 内容完全一致，无需重复发布；需要上线请在发布记录里将它设为生效", v)
+		}
 	}
-	// 新版本设为生产当前版本（同事务清除旧版本标记）
-	if err := s.releaseRepo.SetCurrent(ctx, project, chainID, release.Version); err != nil {
+	release := newRelease(draft, workflow.NextMainReleaseVersion(used))
+	if err := s.releaseRepo.Create(ctx, release); err != nil {
 		return nil, err
 	}
 	log.Ctx(ctx).Info().

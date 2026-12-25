@@ -44,7 +44,6 @@ const (
 
 // 变更原因（用于日志与订阅端区分处理）。
 const (
-	reasonPublish    = "publish"
 	reasonRollback   = "rollback"
 	reasonSetCurrent = "set_current"
 	reasonDelete     = "delete"
@@ -58,7 +57,7 @@ type rootChainInvalidateEvent struct {
 	Project string `json:"project"`
 	// ChainKey 根链 key。
 	ChainKey string `json:"chain_key"`
-	// Reason 变更原因：publish / rollback / set_current / delete / delete_release。
+	// Reason 变更原因：rollback / set_current / delete / delete_release。
 	Reason string `json:"reason"`
 	// SenderID 发送方实例标识，订阅端据此忽略自己发出的消息
 	// （Redis pub/sub 会把消息回发给所有订阅者，包括发送方自己）。

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/magic-lib/go-plat-workflow/workflow/models"
@@ -73,14 +74,14 @@ func (r *RootChainReleaseRepo) GetByVersionUnscoped(ctx context.Context, project
 
 // GetCurrent 查询当前生产环境使用的发布版本。
 // 整行带 dsl_json 等大字段，参与排序会超出 sort_buffer_size（Error 1038），因此只在子查询里按 id 排序，再按主键取整行；
-// 发布过程中可能短暂存在两条生效记录，取 id 最小（切换前）的一条。
+// 正常只有一条生效记录；万一有多条，取生效时间最新的（没有生效时间的排最后，再按 id 取最新）。
 func (r *RootChainReleaseRepo) GetCurrent(ctx context.Context, project, chainID string) (*workflow.RootChainReleaseDef, error) {
 	var m models.RootChainReleaseModel
 	currentID := r.db.WithContext(ctx).
 		Model(&models.RootChainReleaseModel{}).
 		Select("id").
 		Where("project = ? AND chain_id = ? AND is_current = ?", project, chainID, true).
-		Order("id").
+		Order("effective_at DESC, id DESC").
 		Limit(1)
 	err := r.db.WithContext(ctx).Where("id = (?)", currentID).Take(&m).Error
 	if err != nil {
@@ -92,7 +93,7 @@ func (r *RootChainReleaseRepo) GetCurrent(ctx context.Context, project, chainID 
 	return m.ToDef(), nil
 }
 
-// ListCurrentByProject 列出指定项目下所有根链的当前发布版本。
+// ListCurrentByProject 列出指定项目下所有根链的当前发布版本；同一根链万一有多条生效记录，与 GetCurrent 一样只取生效时间最新的。
 func (r *RootChainReleaseRepo) ListCurrentByProject(ctx context.Context, project string) ([]*workflow.RootChainReleaseDef, error) {
 	var modelsList []models.RootChainReleaseModel
 	err := r.db.WithContext(ctx).
@@ -101,11 +102,78 @@ func (r *RootChainReleaseRepo) ListCurrentByProject(ctx context.Context, project
 	if err != nil {
 		return nil, err
 	}
-	defs := make([]*workflow.RootChainReleaseDef, 0, len(modelsList))
+	latest := latestEffective(modelsList)
+	defs := make([]*workflow.RootChainReleaseDef, 0, len(latest))
 	for i := range modelsList {
-		defs = append(defs, modelsList[i].ToDef())
+		if m := &modelsList[i]; latest[m.ChainID] == m {
+			defs = append(defs, m.ToDef())
+		}
 	}
 	return defs, nil
+}
+
+// EnsureEffective 指定根链没有生效版本时，把最新发布的版本（不含编辑中的）设为生效并返回版本号；
+// 已有生效版本或没有可用版本时不改动，返回空串。
+func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, chainID string) (string, error) {
+	version := ""
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []models.RootChainReleaseModel
+		// 锁住该链全部版本再判断：多个实例同时启动，或同时有人在页面上设为生效时，不会互相覆盖
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "version", "is_current", "is_editing", "published_at").
+			Where("project = ? AND chain_id = ?", project, chainID).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		var latest *models.RootChainReleaseModel
+		for i := range rows {
+			m := &rows[i]
+			if m.IsCurrent {
+				return nil
+			}
+			if m.IsEditing {
+				continue
+			}
+			if latest == nil || m.PublishedAt.After(latest.PublishedAt) || (m.PublishedAt.Equal(latest.PublishedAt) && m.ID > latest.ID) {
+				latest = m
+			}
+		}
+		if latest == nil {
+			return nil
+		}
+		version = latest.Version
+		return tx.Model(&models.RootChainReleaseModel{}).Where("id = ?", latest.ID).
+			Updates(map[string]any{"is_current": true, "effective_at": time.Now()}).Error
+	})
+	if err != nil {
+		return "", err
+	}
+	return version, nil
+}
+
+// latestEffective 从生效记录里给每条根链选出生效时间最新的一条，返回 chainID->记录。
+func latestEffective(rows []models.RootChainReleaseModel) map[string]*models.RootChainReleaseModel {
+	latest := make(map[string]*models.RootChainReleaseModel, len(rows))
+	for i := range rows {
+		m := &rows[i]
+		if old := latest[m.ChainID]; old == nil || effectiveLater(m, old) {
+			latest[m.ChainID] = m
+		}
+	}
+	return latest
+}
+
+// effectiveLater 判断 a 是否比 b 更晚生效，顺序与 GetCurrent 的 effective_at DESC, id DESC 一致。
+func effectiveLater(a, b *models.RootChainReleaseModel) bool {
+	switch {
+	case a.EffectiveAt == nil && b.EffectiveAt == nil:
+		return a.ID > b.ID
+	case a.EffectiveAt == nil || b.EffectiveAt == nil:
+		return b.EffectiveAt == nil
+	case a.EffectiveAt.Equal(*b.EffectiveAt):
+		return a.ID > b.ID
+	}
+	return a.EffectiveAt.After(*b.EffectiveAt)
 }
 
 // HasReleases 判断指定根链是否存在发布记录。
@@ -143,26 +211,21 @@ func (r *RootChainReleaseRepo) HasReleasesMap(ctx context.Context, project strin
 	return result, nil
 }
 
-// LatestVersionMap 查询项目下每条根链最新的主版本号（不含已删除版本和 30.1 这类子版本），单次查询返回 chainID->版本号。
-// 版本号是字符串，不能用 SQL 的 MAX，取回后在内存里比较。
-func (r *RootChainReleaseRepo) LatestVersionMap(ctx context.Context, project string) (map[string]string, error) {
-	var rows []struct {
-		ChainID string
-		Version string
-	}
+// EffectiveVersionMap 查询项目下每条根链当前生效的版本号，单次查询返回 chainID->版本号，没有生效版本的不在结果里。
+// 万一有多条生效记录，与 GetCurrent 一样取生效时间最新的。
+func (r *RootChainReleaseRepo) EffectiveVersionMap(ctx context.Context, project string) (map[string]string, error) {
+	var rows []models.RootChainReleaseModel
 	err := r.db.WithContext(ctx).
-		Model(&models.RootChainReleaseModel{}).
-		Select("chain_id, version").
-		Where("project = ?", project).
-		Scan(&rows).Error
+		Select("id", "chain_id", "version", "effective_at").
+		Where("project = ? AND is_current = ?", project, true).
+		Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]string)
-	for _, row := range rows {
-		if workflow.IsMainReleaseVersion(row.Version) && workflow.CompareReleaseVersion(row.Version, out[row.ChainID]) > 0 {
-			out[row.ChainID] = row.Version
-		}
+	latest := latestEffective(rows)
+	out := make(map[string]string, len(latest))
+	for chainID, m := range latest {
+		out[chainID] = m.Version
 	}
 	return out, nil
 }
@@ -341,7 +404,7 @@ func (r *RootChainReleaseRepo) SetCurrent(ctx context.Context, project, chainID,
 		}
 		result := tx.Model(&models.RootChainReleaseModel{}).
 			Where("project = ? AND chain_id = ? AND version = ? AND is_editing = ?", project, chainID, version, false).
-			Update("is_current", true)
+			Updates(map[string]any{"is_current": true, "effective_at": time.Now()})
 		if result.Error != nil {
 			return result.Error
 		}

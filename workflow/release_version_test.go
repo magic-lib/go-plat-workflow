@@ -76,3 +76,14 @@ func TestSubReleaseVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestLastMainReleaseVersion(t *testing.T) {
+	for _, c := range []struct {
+		used []string
+		want string
+	}{{nil, ""}, {[]string{"9", "10", "10.3", "2"}, "10"}} {
+		if got := LastMainReleaseVersion(c.used); got != c.want {
+			t.Errorf("LastMainReleaseVersion(%v) = %q, want %q", c.used, got, c.want)
+		}
+	}
+}

@@ -1435,16 +1435,6 @@ func (ws *WebServer) handlePublishRootChain(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	// 发布成功，需要清理缓存更新
-	oneRoot, err := ws.svc.GetRootChain(r.Context(), project, chainID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// 发布成功需要失效 DSL 缓存，否则线上仍走老版本。
-	// 走 NotifyRootChainChanged：本地失效 + Redis pub/sub 广播，使多副本全部立即切换。
-	ws.svc.NotifyRootChainChanged(project, oneRoot.ChainKey, "publish")
 	log.Info().Str("project", project).Str("chain_id", chainID).Str("version", release.Version).Msg("root chain published via web")
 	writeJSON(w, http.StatusOK, release)
 }
@@ -2896,6 +2886,8 @@ func (ws *WebServer) ListenAndServe(addr string) error {
 	if addr == "" {
 		addr = config.DefaultListenAddr
 	}
+	// 接收请求前先把各根链的生效版本加载好，避免重启后第一次调用现场加载；加载失败不影响启动
+	ws.svc.PreloadEffectiveChains(context.Background())
 	log.Info().Str("addr", addr).Msg("workflow web server starting")
 	srv := &http.Server{
 		Addr: addr,

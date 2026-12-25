@@ -133,18 +133,22 @@ func TestLargeRowQueriesDoNotSortWholeRow(t *testing.T) {
 	}
 }
 
-// 条件不是唯一键的单条查询：命中多行时仍取 id 最小的一行，排序只在只查 id 的子查询里做。
-// 发布时先插入新版本再切换 is_current，中间会短暂有两条生效记录，此时应返回旧版本。
-func TestNonUniqueLookupPicksSmallestID(t *testing.T) {
+// 条件不是唯一键的单条查询：命中多行时按固定顺序取一行，排序只在只查 id 的子查询里做。
+// 同一根链有多条生效记录时取生效时间最新的；根链按 id 取最小的。
+func TestNonUniqueLookupPicksOneID(t *testing.T) {
 	ctx := context.Background()
 	stub := &stubMySQL{cols: []string{"id"}}
 	db := newStubDB(t, stub)
 	_, _ = NewRootChainReleaseRepo(db).GetCurrent(ctx, "p", "R1")
 	_, _ = NewRootChainRepo(db).GetByID(ctx, "R1")
-	subQuery := regexp.MustCompile("id = \\(SELECT `id` FROM .* ORDER BY id LIMIT (\\?|1)\\)")
-	for _, q := range stub.queries {
+	orders := []string{"effective_at DESC, id DESC", "id"}
+	if len(stub.queries) != len(orders) {
+		t.Fatalf("queries = %q", stub.queries)
+	}
+	for i, q := range stub.queries {
+		subQuery := regexp.MustCompile("id = \\(SELECT `id` FROM .* ORDER BY " + orders[i] + " LIMIT (\\?|1)\\)")
 		if !subQuery.MatchString(q) {
-			t.Errorf("应先按 id 升序选出一条 id 再取整行: %s", q)
+			t.Errorf("应先按 %s 选出一条 id 再取整行: %s", orders[i], q)
 		}
 		if strings.Count(q, "`deleted_at` IS NULL") != 2 {
 			t.Errorf("内外层都应过滤软删除: %s", q)

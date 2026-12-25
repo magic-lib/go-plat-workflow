@@ -24,7 +24,7 @@ func TestInvalidatePubSubHandleMessage(t *testing.T) {
 		{"其他实例发的", peer.selfID, false},
 	} {
 		s.invokeRootChainMapCache.Set(key, &invokeCacheEntry{Version: "1"})
-		b, err := json.Marshal(rootChainInvalidateEvent{Project: "p", ChainKey: "key", Reason: reasonPublish, SenderID: c.sender})
+		b, err := json.Marshal(rootChainInvalidateEvent{Project: "p", ChainKey: "key", Reason: reasonSetCurrent, SenderID: c.sender})
 		if err != nil {
 			t.Fatal(err)
 		}

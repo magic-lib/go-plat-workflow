@@ -369,8 +369,8 @@ type RootChainUsageRef struct {
 	Name string `json:"name,omitempty"`
 	// Published true=当前生效发布版本引用了该记录（已发布）；false=只在根链草稿里引用（草稿）
 	Published bool `json:"published"`
-	// LatestVersion 根链最新的主版本号（从草稿发布的版本），未发布过为空
-	LatestVersion string `json:"latest_version,omitempty"`
+	// EffectiveVersion 根链当前生效的版本号，没有生效版本时为空
+	EffectiveVersion string `json:"effective_version,omitempty"`
 }
 
 // RootChainDef 根规则链定义。
