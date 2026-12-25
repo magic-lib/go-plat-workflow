@@ -199,6 +199,9 @@ function openProjectDetail(proj) {
   document.getElementById('project-name').value = proj.name || '';
   document.getElementById('project-status').value = String(proj.status);
   document.getElementById('project-description').value = proj.description || '';
+  const retention = document.getElementById('project-log-retention');
+  retention.value = proj.log_retention_days || '';
+  retention.dataset.saved = retention.value;
   document.getElementById('project-save-btn').textContent = '保存基本信息';
   loadProjectSecrets(proj.project); // admin 可见：加载该项目的多密钥列表
   showEnvConfigPanel();
@@ -219,6 +222,9 @@ function resetProjectForm() {
   document.getElementById('project-name').value = '';
   document.getElementById('project-status').value = '1';
   document.getElementById('project-description').value = '';
+  const retention = document.getElementById('project-log-retention');
+  retention.value = '';
+  retention.dataset.saved = '';
   document.getElementById('project-save-btn').textContent = '创建项目';
   document.getElementById('project-secret').value = '';
   document.getElementById('project-secret-remark').value = '';
@@ -270,12 +276,23 @@ async function saveProject() {
     description: document.getElementById('project-description').value.trim(),
   };
   if (!body.project) { showToast('Project ID 不能为空', 'error'); return; }
+  const retention = document.getElementById('project-log-retention');
+  if (isAdmin()) { // 只有管理员能设置，其他人不传该字段即不修改
+    if (!retention.checkValidity()) {
+      showToast('运行日志保留天数请填 10 到 3650 的整数，或留空使用全局配置', 'error');
+      retention.focus();
+      return;
+    }
+    body.log_retention_days = Number(retention.value) || 0;
+    if (isEdit && !confirmLogRetention(Number(retention.dataset.saved) || 0, body.log_retention_days)) return;
+  }
   try {
     let res;
     if (isEdit) {
       res = await fetch('/api/projects/' + encodeURIComponent(body.project), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
       if (!res.ok) { const t = await res.json().catch(()=>({})); throw new Error(t.error || ('HTTP '+res.status)); }
       showToast('项目已更新', 'success');
+      retention.dataset.saved = body.log_retention_days || '';
       renderProjectModalCrumbs(); // 名称可能改了
     } else {
       res = await fetch('/api/projects', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -285,6 +302,13 @@ async function saveProject() {
     }
     loadProjects(); // 刷新顶部下拉
   } catch (e) { showToast('保存失败: ' + e.message, 'error'); }
+}
+
+// 保留天数可能变短时二次确认：删掉的日志无法恢复。0 表示使用全局配置。
+function confirmLogRetention(from, to) {
+  if (from === to || (from && to > from)) return true;
+  const what = to ? '超过 ' + to + ' 天的运行日志' : '改用全局配置后，超过全局保留天数的运行日志';
+  return confirm(what + '会在下次清理时（一天内）永久删除，无法恢复。确定保存吗？');
 }
 
 async function deleteProject(id) {
@@ -4136,6 +4160,7 @@ async function loadLogEnvOptions() {
 function clearLogFilters() {
   document.getElementById('log-keyword').value = '';
   document.getElementById('log-level').value = '';
+  document.getElementById('log-range').value = '7';
   document.getElementById('log-event-id').value = '';
   document.getElementById('log-root-chain-id').value = '';
   document.getElementById('log-trace-id').value = '';
@@ -4195,6 +4220,7 @@ async function loadNodeLogs() {
   if (lv) params.set('level', lv);
   if (trace) params.set('trace_id', trace);
   if (env) params.set('env', env);
+  const emptyText = setLogRange(params, 'node-log-range', trace);
   params.set('page', String(_nodeLogPage));
   params.set('page_size', String(_nodeLogPageSize));
   box.innerHTML = '<div class="log-empty">加载中…</div>';
@@ -4203,7 +4229,7 @@ async function loadNodeLogs() {
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
-      box.innerHTML = '<div class="log-empty">暂无运行日志</div>';
+      box.innerHTML = '<div class="log-empty">' + emptyText + '</div>';
       renderNodeLogPager(total);
       return;
     }
@@ -4236,6 +4262,7 @@ function changeNodeLogPage(delta) {
 
 function clearNodeLogFilters() {
   document.getElementById('node-log-level').value = '';
+  document.getElementById('node-log-range').value = '7';
   document.getElementById('node-log-trace-id').value = '';
   const envSel = document.getElementById('node-log-env');
   if (envSel) envSel.value = getActivityListEnv();
@@ -4362,6 +4389,13 @@ function renderNodeLogItemWithActs(r) {
   return base.replace('</div>', btn + actsBox + '</div>');
 }
 
+// 日志列表的时间范围：默认只查最近 7 天；按 trace_id 查时不限时间
+function setLogRange(params, selectId, trace) {
+  const days = trace ? 0 : Number(document.getElementById(selectId).value);
+  if (days) params.set('start', String(Math.floor(Date.now() / 1000) - days * 86400));
+  return days ? '最近 ' + days + ' 天暂无日志，可改选更长的时间范围' : '暂无日志';
+}
+
 async function loadActivityLogs() {
   const box = document.getElementById('log-list');
   if (!_logActivityId) return;
@@ -4382,6 +4416,7 @@ async function loadActivityLogs() {
   if (trace) params.set('trace_id', trace);
   if (span) params.set('span_id', span);
   if (env) params.set('env', env);
+  const emptyText = setLogRange(params, 'log-range', trace);
   params.set('page', String(_logPage));
   params.set('page_size', String(_logPageSize));
   box.innerHTML = '<div class="log-empty">加载中…</div>';
@@ -4390,7 +4425,7 @@ async function loadActivityLogs() {
     const data = Array.isArray(resp) ? resp : (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
-      box.innerHTML = '<div class="log-empty">暂无执行日志</div>';
+      box.innerHTML = '<div class="log-empty">' + emptyText + '</div>';
       renderLogPager(total);
       return;
     }
@@ -4547,6 +4582,7 @@ async function loadAllLogs() {
     renderAllLogPager(0);
     return;
   }
+  const emptyText = setLogRange(params, 'all-log-range', trace);
   params.set('page', String(_allLogPage));
   params.set('page_size', String(_allLogPageSize));
 
@@ -4559,7 +4595,7 @@ async function loadAllLogs() {
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
-      box.innerHTML = '<div class="log-empty">暂无日志</div>';
+      box.innerHTML = '<div class="log-empty">' + emptyText + '</div>';
       renderAllLogPager(total);
       return;
     }
@@ -4651,6 +4687,7 @@ function clearAllLogFilters() {
   if (rc) rc.value = '';
   if (chain) chain.value = '';
   if (payload) payload.value = '';
+  document.getElementById('all-log-range').value = '7';
   _allLogPage = 1;
   loadAllLogs();
 }
@@ -4930,6 +4967,9 @@ function gotoLogsFromStats(opts) {
   if (trace) trace.value = opts.traceId || '';
   const payload = document.getElementById('all-log-payload');
   if (payload) payload.value = '';
+  // 时间范围取能覆盖统计区间的最短一档，否则跳过去可能查不到
+  const statDays = Number((document.getElementById('stat-days') || {}).value) || 7;
+  document.getElementById('all-log-range').value = statDays <= 7 ? '7' : statDays <= 30 ? '30' : '';
   switchTab('logs');
 }
 

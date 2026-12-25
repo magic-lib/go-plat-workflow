@@ -71,7 +71,11 @@ func (r *ActivityLogRepo) ListByActivity(ctx context.Context, project, actName s
 			query = query.Where("payload LIKE ? OR result LIKE ? OR error_msg LIKE ?", kw, kw, kw)
 		}
 		if filter.Start > 0 {
-			query = query.Where("ts >= ?", filter.Start)
+			minID, err := firstLogIDSince(r.db.WithContext(ctx), "wf_activity_logs", time.Unix(filter.Start, 0))
+			if err != nil {
+				return nil, 0, err
+			}
+			query = query.Where("id >= ?", minID)
 		}
 		if filter.End > 0 {
 			query = query.Where("ts <= ?", filter.End)
@@ -132,10 +136,4 @@ func (r *ActivityLogRepo) DeleteByActivity(ctx context.Context, project, actName
 		return errors.New("activity log not found")
 	}
 	return nil
-}
-
-// DeleteOlderThan 删除 created_at 早于 before 的运行日志（用于按保留天数清理）。
-func (r *ActivityLogRepo) DeleteOlderThan(ctx context.Context, before time.Time) (int64, error) {
-	result := r.db.WithContext(ctx).Where("created_at < ?", before).Delete(&models.ActivityLogModel{})
-	return result.RowsAffected, result.Error
 }

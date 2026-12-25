@@ -102,6 +102,8 @@ type ProjectDef struct {
 	Status int8 `json:"status"`
 	// CreatedBy 项目创建者用户名；普通用户在已有项目列表中仅展示自己创建的项目。
 	CreatedBy string `json:"created_by,omitempty"`
+	// LogRetentionDays node / activity 运行日志保留天数，0 表示用全局配置；保存时不传（nil）表示不修改。
+	LogRetentionDays *int `json:"log_retention_days,omitempty"`
 	// SecretKeys 项目密钥列表（支持多个，每个含备注），仅用于页面保存（写入），
 	// 通过 GetByID/List 查询时不返回，对外配置查询接口以任一匹配密钥鉴权。
 	SecretKeys []SecretKeyItem `json:"secret_keys,omitempty"`
@@ -1376,6 +1378,8 @@ type NodeLogFilter struct {
 	ChainID string `json:"chain_id,omitempty"`
 	// Keyword 关键词模糊匹配 payload/result/error_msg
 	Keyword string `json:"keyword,omitempty"`
+	// Start 时间范围起点（unix 秒，包含）
+	Start int64 `json:"start,omitempty"`
 	// Limit 每页条数
 	Limit int `json:"limit,omitempty"`
 	// Offset 偏移量

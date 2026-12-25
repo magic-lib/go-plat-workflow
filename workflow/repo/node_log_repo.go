@@ -249,6 +249,13 @@ func (r *NodeLogRepo) ListByFilter(ctx context.Context, project string, f *workf
 		kw := "%" + f.Keyword + "%"
 		query = query.Where("payload LIKE ? OR result LIKE ? OR error_msg LIKE ?", kw, kw, kw)
 	}
+	if f.Start > 0 {
+		minID, err := firstLogIDSince(r.db.WithContext(ctx), "wf_node_logs", time.Unix(f.Start, 0))
+		if err != nil {
+			return nil, 0, err
+		}
+		query = query.Where("id >= ?", minID)
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -270,10 +277,4 @@ func (r *NodeLogRepo) ListByFilter(ctx context.Context, project string, f *workf
 		defs = append(defs, modelsList[i].ToDef())
 	}
 	return defs, total, nil
-}
-
-// DeleteOlderThan 删除 created_at 早于 before 的运行日志（用于按保留天数清理）。
-func (r *NodeLogRepo) DeleteOlderThan(ctx context.Context, before time.Time) (int64, error) {
-	result := r.db.WithContext(ctx).Where("created_at < ?", before).Delete(&models.NodeLogModel{})
-	return result.RowsAffected, result.Error
 }

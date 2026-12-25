@@ -188,27 +188,15 @@ func (ws *WebServer) startLogCleanup() {
 	}()
 }
 
-// runLogCleanupOnce 执行一次日志清理：读取保留天数，删除两表早于 cutoff 的行。
+// maxLogRetentionDays 项目日志保留天数上限（10 年）。
+const maxLogRetentionDays = 3650
+
+// runLogCleanupOnce 执行一次日志清理：项目配置了保留天数的按项目，其余按全局配置。
 func (ws *WebServer) runLogCleanupOnce(ctx context.Context) {
-	days := config.GetWorkflowLogRetentionDays()
-	if days <= 0 {
-		days = config.DefaultWorkflowLogRetentionDays
+	if ws.svc == nil {
+		return
 	}
-	before := time.Now().AddDate(0, 0, -days)
-	if ws.svc != nil && ws.svc.ActivityLogRepo() != nil {
-		if n, err := ws.svc.ActivityLogRepo().DeleteOlderThan(ctx, before); err != nil {
-			log.Error().Msgf("cleanup wf_activity_logs failed: %v", err)
-		} else if n > 0 {
-			log.Info().Msgf("cleanup wf_activity_logs deleted %d rows older than %d days", n, days)
-		}
-	}
-	if ws.svc != nil && ws.svc.NodeLogRepo() != nil {
-		if n, err := ws.svc.NodeLogRepo().DeleteOlderThan(ctx, before); err != nil {
-			log.Error().Msgf("cleanup wf_node_logs failed: %v", err)
-		} else if n > 0 {
-			log.Info().Msgf("cleanup wf_node_logs deleted %d rows older than %d days", n, days)
-		}
-	}
+	ws.svc.CleanupExpiredLogs(ctx, config.GetWorkflowLogRetentionDays())
 }
 
 func (ws *WebServer) registerRoutes() {
@@ -488,6 +476,9 @@ func (ws *WebServer) handleCreateProject(w http.ResponseWriter, r *http.Request)
 	if def.Status == 0 {
 		def.Status = 1
 	}
+	if !checkLogRetentionDays(w, def.LogRetentionDays, u.Role == "admin") {
+		return
+	}
 	def.CreatedBy = u.Username // 记录创建者，普通用户在已有项目列表中仅展示自己的项目
 	if err := ws.svc.CreateProject(r.Context(), &def); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -513,12 +504,32 @@ func (ws *WebServer) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	def.Project = project
+	if !checkLogRetentionDays(w, def.LogRetentionDays, ws.currentUserIsAdmin(r)) {
+		return
+	}
 	if err := ws.svc.UpdateProject(r.Context(), &def); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	log.Info().Str("project", project).Msg("project updated via web")
 	writeJSON(w, http.StatusOK, def)
+}
+
+// checkLogRetentionDays 校验项目日志保留天数（nil 表示不修改）：改短会永久删除日志，只允许管理员设置。
+func checkLogRetentionDays(w http.ResponseWriter, days *int, isAdmin bool) bool {
+	if days == nil {
+		return true
+	}
+	if !isAdmin {
+		writeError(w, http.StatusForbidden, "只有管理员可以设置日志保留天数")
+		return false
+	}
+	if *days != 0 && (*days < config.MinWorkflowLogRetentionDays || *days > maxLogRetentionDays) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("日志保留天数需在 %d 到 %d 之间，留空表示用全局配置",
+			config.MinWorkflowLogRetentionDays, maxLogRetentionDays))
+		return false
+	}
+	return true
 }
 
 func (ws *WebServer) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
@@ -2729,6 +2740,7 @@ func (ws *WebServer) handleListNodeLogs(w http.ResponseWriter, r *http.Request) 
 		Limit:   pageSize,
 		Offset:  (page - 1) * pageSize,
 	}
+	filter.Start, _ = strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
 	logs, total, err := ws.svc.ListNodeLogsGlobal(r.Context(), project, filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -2776,6 +2788,7 @@ func (ws *WebServer) handleListNodeLogsGlobal(w http.ResponseWriter, r *http.Req
 		Limit:       pageSize,
 		Offset:      (page - 1) * pageSize,
 	}
+	filter.Start, _ = strconv.ParseInt(q.Get("start"), 10, 64)
 	logs, total, err := ws.svc.ListNodeLogsGlobal(r.Context(), project, filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -10,14 +10,15 @@ import (
 // 由管理端收集器从 redis（workflow:node:log:<namespace>）消费 node 上报的入参/返回值后写入，
 // 供前端按 node 查看与检索执行情况。
 type NodeLogModel struct {
+	// 主键为 (id, project, ts)：按「项目 + 周」分区要求分区列都在主键里；老表主键仍是 id，转换见 docs/log_partition.md
 	ID          uint   `gorm:"primaryKey;autoIncrement;index:idx_nl_proj_id,priority:2" json:"id"`
-	Project     string `gorm:"column:project;type:varchar(128);not null;index:idx_node_proj;index:idx_nl_proj_created,priority:1;index:idx_nl_proj_id,priority:1" json:"project"`
+	Project     string `gorm:"primaryKey;column:project;type:varchar(128);not null;index:idx_node_proj;index:idx_nl_proj_created,priority:1;index:idx_nl_proj_id,priority:1" json:"project"`
 	Env         string `gorm:"column:env;type:varchar(128);not null" json:"env"`
 	NodeID      string `gorm:"column:node_id;type:varchar(255);not null;index:idx_node_proj" json:"node_id"`
 	NodeName    string `gorm:"column:node_name;type:varchar(255);not null" json:"node_name"`
 	EventID     string `gorm:"column:event_id;type:varchar(500);index:event_id,length:191" json:"event_id"`
 	Level       string `gorm:"column:level;type:varchar(16);not null;index" json:"level"`
-	Timestamp   int64  `gorm:"column:ts;not null;index" json:"timestamp"`
+	Timestamp   int64  `gorm:"primaryKey;autoIncrement:false;column:ts;not null;index" json:"timestamp"`
 	DurationMs  int64  `gorm:"column:duration_ms" json:"duration_ms"`
 	Payload     string `gorm:"column:payload;type:json" json:"payload"`
 	Arguments   string `gorm:"column:arguments;type:json" json:"arguments"`
