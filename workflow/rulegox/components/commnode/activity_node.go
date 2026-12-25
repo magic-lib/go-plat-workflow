@@ -227,27 +227,20 @@ func (x *ActivityNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 		return
 	}
 
-	goroutines.GoAsync(func(param ...any) {
-		engine.MysqlLogger.Info(fmt.Sprintf("[activityNode] OnMsg traceId=%s, nodeId=%s, startTime=%d start", actMetaData.TraceId, nodeStr, 0))
-	})
-
 	nodeSpanId := newNodeSpanID()
 	startTime := time.Now().UnixMilli()
 	err = x.execNode(ctx, nodeSpanId, actMetaData, stepFlowCtx)
 	durationMs := time.Now().UnixMilli() - startTime
 
-	goroutines.GoAsync(func(param ...any) {
-		logInfoStr := fmt.Sprintf("[activityNode] OnMsg traceId=%s, nodeId=%s, startTime=%d end", actMetaData.TraceId, nodeStr, durationMs)
-		if err != nil {
-			engine.MysqlLogger.Error(logInfoStr)
-			engine.MysqlLogErrorString("ActivityNode:", "OnMsg allParam:",
-				"allParam:", allParam,
-				"traceId:", actMetaData.TraceId, "allParamStr:", allParamStr,
+	// 成功的执行过程已记录在 wf_node_logs / wf_activity_logs，这里只记失败
+	if err != nil {
+		execErr := err
+		goroutines.GoAsync(func(param ...any) {
+			engine.MysqlLogErrorString("ActivityNode OnMsg error:", execErr.Error(),
+				"traceId:", actMetaData.TraceId, "nodeId:", nodeStr, "durationMs:", durationMs, "allParamStr:", allParamStr,
 				"nodeSpanId:", nodeSpanId, "actMetaData:", logSafeMeta(actMetaData), "stepFlowCtx:", stepFlowCtx)
-		} else {
-			engine.MysqlLogger.Info(logInfoStr)
-		}
-	})
+		})
+	}
 
 	nodeStep := &paramx.Step{
 		Arguments:   stepFlowCtx.Arguments,
@@ -535,7 +528,6 @@ func (x *ActivityNode) getNodeFlowContext(ctx types.RuleContext, allParam *param
 	if err != nil {
 		return nil, err
 	}
-	engine.MysqlLogger.Info("NodeArguments end:", currNodeId, "arg:", conv.String(nodeParams))
 	allParam.SetStepArguments(currNodeId, nodeParams) // 设置当前节点参数
 
 	stepFlowCtx := paramx.NewFlowContext(string(currNodeId), id.NewUUID(), nodeParams)
@@ -664,12 +656,6 @@ func (x *ActivityNode) execOneActivity(ctx types.RuleContext, nodeSpanId string,
 				reqOpts.AllowNilReturn = actDef.AllowNilReturn
 			}
 		}
-		engine.MysqlLogger.Info("execOneActivity traceId:", metaData.TraceId, " NodeSpanID:", nodeSpanId,
-			" param:", conv.String(dataMap),
-			" arguments:", conv.String(newAct.Arguments),
-			" allDataMap:", conv.String(allDataMap), map[string]any{
-				"trace_id": metaData.TraceId,
-			})
 		// 执行Activity方法
 		resp, err := oneWorker.RequestActivityWithOptions(ctx.GetContext(), newAct, dataMap, metaDataTemp.ToHeader(nil), returnValues, reqOpts)
 		if err != nil {

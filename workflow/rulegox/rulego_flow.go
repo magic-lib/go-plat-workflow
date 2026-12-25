@@ -294,7 +294,11 @@ func flowEndResult(resultParam *paramx.FlowContext, endNodeId string) any {
 	return resultParam.GetResponses()
 }
 
+// commDebugFunction 只记录出错的节点：成功的节点已写入 wf_node_logs。
 func commDebugFunction(chainId string, flowType string, nodeId string, msg types.RuleMsg, relationType string, err error) {
+	if err == nil {
+		return
+	}
 	traceId := msg.GetMetadata().GetValue("trace_id")
 	logData := logs.LogData{
 		LogCommData: logs.LogCommData{
@@ -306,13 +310,9 @@ func commDebugFunction(chainId string, flowType string, nodeId string, msg types
 			CreateTime: time.Now(),
 			Extends:    nil,
 		},
-		Message: []any{msg},
+		Message: []any{err.Error()},
 	}
 
-	code := 0
-	if err != nil {
-		code = 500
-	}
 	paramCtx := new(paramx.FlowContext)
 	_ = conv.Unmarshal(msg.GetData(), paramCtx)
 	nodeIdTag := paramx.StepId(nodeId)
@@ -324,15 +324,15 @@ func commDebugFunction(chainId string, flowType string, nodeId string, msg types
 		resp = one.Responses
 	}
 
-	engine.MysqlLogger.Info(logData, map[string]any{
+	engine.MysqlLogger.Error(logData, map[string]any{
 		"chain_id":      chainId,
 		"node_id":       nodeId,
 		"relation_type": relationType,
-		"error":         err,
-		"code":          code,
+		"trace_id":      traceId,
+		"code":          500,
 		"request":       req,
 		"response":      resp,
-	}, msg.GetMetadata().Values(), msg.GetData())
+	})
 }
 
 func hasEndNode(nodeList []*types.RuleNode) bool {

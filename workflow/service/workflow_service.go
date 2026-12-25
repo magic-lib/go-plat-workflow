@@ -1394,8 +1394,6 @@ func (s *WorkflowService) ExecuteRootChainByID(ctx context.Context, ruleChain *t
 	// 3. 构造流程上下文：全局入参作为 arguments（供 DSL 中的 {{arguments.x}} 取值）
 	flowCtx := s.getParamContext(ruleChain, jsonPayload)
 
-	engine.MysqlLogger.Info("ExecuteRootChainByID", " ruleChain:", ruleChain, " param:", conv.String(jsonPayload), " flowCtx:", conv.String(flowCtx))
-
 	actConfig := &rulegox.ActivityFlowConfig{}
 	if activityFlowConfig != nil {
 		actConfig = activityFlowConfig

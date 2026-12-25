@@ -1969,14 +1969,15 @@ func (ws *WebServer) executeTestChain(w http.ResponseWriter, r *http.Request, re
 }
 
 // logInvokeDone 记录 no_wait 调用的后台流程执行结果（调用方已收到响应，只能通过日志查看）。
-func logInvokeDone(path, method, project, chainKey, envName, traceId string, cost int64, result any, err error) {
+func logInvokeDone(path, method, project, envName, traceId string, req workflow.InvokeRequest, cost int64, result any, err error) {
 	logData := map[string]any{
 		"project":       project,
-		"chain_key":     chainKey,
+		"chain_key":     req.ChainKey,
 		"env":           envName,
 		"trace_id":      traceId,
 		"cost_duration": cost,
 		"no_wait":       true,
+		"request":       req,
 		"response":      result,
 	}
 	logComm := logs.LogCommData{Path: path, Method: method}
@@ -2049,7 +2050,7 @@ func (ws *WebServer) handleInvokeWorkflow(w http.ResponseWriter, r *http.Request
 		// 检查通过即返回 trace_id，流程在后台执行，结束后由 logInvokeDone 记录结果
 		path, method := r.URL.Path, r.Method
 		err = ws.svc.InvokeRootChainNoWait(r.Context(), project, req.ChainKey, envName, traceId, req.Payload, func(flowResult any, flowErr error) {
-			logInvokeDone(path, method, project, req.ChainKey, envName, traceId, time.Now().UnixMilli()-startTime, flowResult, flowErr)
+			logInvokeDone(path, method, project, envName, traceId, req, time.Now().UnixMilli()-startTime, flowResult, flowErr)
 		})
 		if err == nil {
 			result = map[string]any{"trace_id": traceId}
@@ -2088,11 +2089,12 @@ func (ws *WebServer) handleInvokeWorkflow(w http.ResponseWriter, r *http.Request
 		resp.Code = http.StatusInternalServerError
 		resp.Message = err.Error()
 		resp.InternalMsg = err.Error()
+		logData["code"] = resp.Code
 
 		engine.MysqlLogger.Error(&logs.LogData{
 			LogCommData: logComm,
 			Message:     []any{err.Error()},
-		}, resp, logData)
+		}, logData)
 
 		writeJSON(w, http.StatusOK, resp)
 		return
@@ -2100,10 +2102,11 @@ func (ws *WebServer) handleInvokeWorkflow(w http.ResponseWriter, r *http.Request
 
 	resp.Code = 0
 	resp.Message = "success"
+	logData["code"] = resp.Code
 
 	engine.MysqlLogger.Info(&logs.LogData{
 		LogCommData: logComm,
-	}, resp, logData)
+	}, logData)
 
 	writeJSON(w, http.StatusOK, resp)
 }
