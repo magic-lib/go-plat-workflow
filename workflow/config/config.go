@@ -26,8 +26,6 @@ const (
 	feishuAlertWebhookKey = "feishu_alert_webhook"
 	// mysqlLogRetentionDaysKey 配置文件中 custom.normal 下数据保留天数的 key 名。
 	mysqlLogRetentionDaysKey = "mysql_log_retention_days"
-	// normalKey 配置文件中 custom.normal 段的 key 名。
-	normalKey = "normal"
 	// rootChainPoolMaxVersionsKey 配置文件中 custom.normal 下
 	// 「每条根链在 rulego 引擎池中最多保留的版本实例数量」的 key 名。
 	rootChainPoolMaxVersionsKey = "root_chain_pool_max_versions"
@@ -255,7 +253,7 @@ func GetWorkflowLogRetentionDays() int {
 }
 
 // Load 通过 startupcfg 从配置文件加载应用配置。
-// 未指定 path 时，依次尝试 CONFIG_PATH 环境变量、可执行文件同级的 config/app.yaml，
+// 未指定 path 时，依次尝试 SetPath 设置的路径、CONFIG_PATH 环境变量、可执行文件同级的 config/app.yaml，
 // 以及当前工作目录下的 config/app.yaml。文件不存在返回错误。
 func Load(path ...string) (*AppConfig, error) {
 	p, err := resolvePath(path...)
@@ -316,21 +314,12 @@ func Load(path ...string) (*AppConfig, error) {
 }
 
 // customNormalString 从 custom.normal 段读取字符串配置项。
-// startCfg.Custom 形如 {"normal":{"host_port":{...},"feishu_alert_webhook":"..."}}，
+// startCfg.Custom 就是 custom.normal 段的内容（startupcfg 已去掉 normal 这一层），
+// 形如 {"host_port":{...},"feishu_alert_webhook":"..."}，
 // 找不到或类型不符时返回空串。
 func customNormalString(custom map[string]interface{}, key string) string {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return ""
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return ""
-	}
-	if v, ok := nm[key].(string); ok {
-		return v
-	}
-	return ""
+	v, _ := custom[key].(string)
+	return v
 }
 
 // customNormalIntAllowZero 与 customNormalInt 类似，但允许显式配置 0：
@@ -338,15 +327,7 @@ func customNormalString(custom map[string]interface{}, key string) string {
 // 显式配置为 0（或负数按 0 计）时返回 0。
 // 用于「0 本身是有效语义」的配置项（如不限制数量 / 不限制时间）。
 func customNormalIntAllowZero(custom map[string]interface{}, key string, def int) int {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return def
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return def
-	}
-	v, ok := nm[key]
+	v, ok := custom[key]
 	if !ok {
 		return def
 	}
@@ -361,15 +342,7 @@ func customNormalIntAllowZero(custom map[string]interface{}, key string, def int
 // 支持 bool、整数（非 0 为真）及常见字符串写法（true/1/yes/y/on）。
 // 仅当 key 不存在或值无法识别时才返回 def。
 func customNormalBool(custom map[string]interface{}, key string, def bool) bool {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return def
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return def
-	}
-	v, ok := nm[key]
+	v, ok := custom[key]
 	if !ok {
 		return def
 	}
@@ -395,15 +368,7 @@ func customNormalBool(custom map[string]interface{}, key string, def bool) bool 
 // customNormalInt 从 custom.normal 段读取整数配置项。
 // 找不到、类型不符或值 <= 0 时返回默认值 def。
 func customNormalInt(custom map[string]interface{}, key string, def int) int {
-	normal, ok := custom[normalKey]
-	if !ok {
-		return def
-	}
-	nm, ok := normal.(map[string]interface{})
-	if !ok {
-		return def
-	}
-	v, ok := nm[key]
+	v, ok := custom[key]
 	if !ok {
 		return def
 	}
@@ -450,11 +415,23 @@ func hostPortToAddr(hp interface{}) string {
 	return host + ":" + port
 }
 
+// defaultPath 启动参数 -f 指定的配置文件路径，见 SetPath。
+var defaultPath string
+
+// SetPath 设置 Load 不带参数时使用的配置文件（对应启动参数 -f），优先于 CONFIG_PATH。
+// 需在启动时、第一次读取配置之前调用。
+func SetPath(path string) {
+	defaultPath = path
+}
+
 // resolvePath 解析配置文件的真实路径。
-// 优先级：显式 path > CONFIG_PATH 环境变量 > 多个候选默认路径（存在即用）。
+// 优先级：显式 path > SetPath 设置的路径 > CONFIG_PATH 环境变量 > 多个候选默认路径（存在即用）。
 func resolvePath(path ...string) (string, error) {
 	if len(path) > 0 && path[0] != "" {
 		return path[0], nil
+	}
+	if defaultPath != "" {
+		return defaultPath, nil
 	}
 	// 1. 优先使用 CONFIG_PATH 环境变量
 	if p := os.Getenv("CONFIG_PATH"); p != "" {
