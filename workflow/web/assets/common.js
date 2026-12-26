@@ -13510,22 +13510,20 @@ function getOrchSubSig(instanceId) {
 function getOrchSubParams(instanceId) {
   const sig = getOrchSubSig(instanceId);
   if (!sig) return [];
-  const keys = (sig.arguments || []).filter(Boolean);
-  const types = sig.argument_types || {};
-  syncOrchSubParamPreset(instanceId, keys, types);
-  return keys.map(k => ({ key: k, label: k, type: types[k] || 'string', required: false }));
+  const args = sig.arguments || [];
+  syncOrchSubParamPreset(instanceId, args);
+  return args.map(a => ({ key: a.key, label: a.label, type: a.type, required: false }));
 }
 
-function syncOrchSubParamPreset(instanceId, keys, types) {
+function syncOrchSubParamPreset(instanceId, args) {
   if (!_orchParamPreset[instanceId]) _orchParamPreset[instanceId] = {};
   const preset = _orchParamPreset[instanceId];
-  keys.forEach(k => {
-    const type = types[k] || 'string';
-    if (!preset[k]) preset[k] = { src: PARAM_SRC_ENTRY, value: k, type: type };
-    else if (preset[k].src !== PARAM_SRC_FIXED) preset[k].type = type;
+  args.forEach(a => {
+    if (!preset[a.key]) preset[a.key] = { src: PARAM_SRC_ENTRY, value: a.key, type: a.type };
+    else if (preset[a.key].src !== PARAM_SRC_FIXED) preset[a.key].type = a.type;
   });
   Object.keys(preset).forEach(k => {
-    if (!keys.includes(k)) delete preset[k];
+    if (!args.some(a => a.key === k)) delete preset[k];
   });
 }
 
@@ -13617,7 +13615,7 @@ async function fetchOrchCallSig(chainId) {
 function getOrchCallParams(inst) {
   const sig = getOrchCallSig(getOrchCallTarget(inst.instanceId));
   if (!sig) return [];
-  return (sig.arguments || []).filter(Boolean).map(k => ({ key: k, label: k, type: 'string', required: true }));
+  return (sig.arguments || []).map(a => ({ key: a.key, label: a.label, type: a.type, required: true }));
 }
 
 // 调用根链节点的返回值：目标根链的返回值定义（供下游「引用节点」选择）
@@ -13641,8 +13639,8 @@ function getOrchCallTargetLabel(instanceId) {
 function seedOrchCallDefaults(instanceId, chainId, sig) {
   const preset = {};
   preset[ORCH_CALL_TARGET_KEY] = { src: PARAM_SRC_FIXED, value: chainId };
-  (sig.arguments || []).filter(Boolean).forEach(k => {
-    preset[k] = { src: PARAM_SRC_ENTRY, value: k, type: 'string', private: true };
+  (sig.arguments || []).forEach(a => {
+    preset[a.key] = { src: PARAM_SRC_ENTRY, value: a.key, type: a.type, private: true };
   });
   _orchParamPreset[instanceId] = preset;
 }
@@ -14086,8 +14084,8 @@ async function loadNodeChainCallSignature(chainId) {
     return;
   }
   clearParamRows();
-  (sig.arguments || []).filter(Boolean).forEach(k => {
-    addParamRow(k, k, 'string', true, '', '目标根链 ' + chainId + ' 的入参', 'frontend+');
+  (sig.arguments || []).forEach(a => {
+    addParamRow(a.key, a.label, a.type, true, '', '目标根链 ' + chainId + ' 的入参', 'frontend+');
   });
   clearOutputRows();
   (sig.responses || []).filter(r => r && r.key).forEach(r => {
@@ -14414,8 +14412,8 @@ function getOrchLoopParams(inst) {
   if (cfg.body_type !== 'rootchain' || !cfg.body_id) return params;
   const sig = getOrchCallSig(cfg.body_id);
   if (!sig) return params;
-  (sig.arguments || []).filter(k => k && k !== ORCH_LOOP_ITEMS_KEY)
-    .forEach(k => params.push({ key: k, label: k, type: 'string', required: true }));
+  (sig.arguments || []).filter(a => a.key !== ORCH_LOOP_ITEMS_KEY)
+    .forEach(a => params.push({ key: a.key, label: a.label, type: a.type, required: true }));
   return params;
 }
 
@@ -14629,8 +14627,8 @@ async function confirmOrchLoopEditor() {
       || { src: legacyRange ? PARAM_SRC_FIXED : PARAM_SRC_UPSTREAM, value: legacyRange, type: 'slice' };
   }
   if (sig) {
-    (sig.arguments || []).filter(k => k && k !== ORCH_LOOP_ITEMS_KEY).forEach(k => {
-      preset[k] = oldPreset[k] || { src: PARAM_SRC_FIXED, value: '', type: 'string' };
+    (sig.arguments || []).filter(a => a.key !== ORCH_LOOP_ITEMS_KEY).forEach(a => {
+      preset[a.key] = oldPreset[a.key] || { src: PARAM_SRC_FIXED, value: '', type: a.type };
     });
   }
   _orchParamPreset[instanceId] = preset;

@@ -1,9 +1,11 @@
 package builder
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 
+	"github.com/magic-lib/go-plat-workflow/workflow"
 	"github.com/magic-lib/go-plat-workflow/workflow/common"
 	"github.com/rulego/rulego/api/types"
 )
@@ -157,13 +159,10 @@ func CollectInputArgumentTypes(nodes []*types.RuleNode) map[string]string {
 			if typ == "" || typ == "formula" {
 				continue
 			}
-			value, _ := m["value"].(string)
-			value = strings.TrimSpace(value)
-			match := argKeyRe.FindStringSubmatch(value)
-			if match == nil || match[0] != value {
+			name := wholeArgumentRef(m["value"])
+			if name == "" {
 				continue
 			}
-			name := match[1]
 			key, _ := m["key"].(string)
 			if defaultKeys[key] && (typ == "bool" || typ == "slice" || typ == "map") {
 				skip[name] = true
@@ -178,4 +177,56 @@ func CollectInputArgumentTypes(nodes []*types.RuleNode) map[string]string {
 		delete(out, name)
 	}
 	return out
+}
+
+// wholeArgumentRef 返回 value 引用的入参名；value 不是单独一个 {{arguments.xxx}}（含拼接文本、公式）时返回空。
+func wholeArgumentRef(v any) string {
+	value, _ := v.(string)
+	value = strings.TrimSpace(value)
+	match := argKeyRe.FindStringSubmatch(value)
+	if match == nil || match[0] != value {
+		return ""
+	}
+	return match[1]
+}
+
+// CollectInputArgumentDefs 返回各入参的定义（入参范围与顺序同 CollectAllInputArguments），格式同返回值定义：
+//   - Label：直接引用该入参的节点参数的显示名（additionalInfo.node_param_labels），多个节点都有时取第一个，没有则用入参名；
+//   - Type：见 CollectInputArgumentTypes，取不到的为 string。
+func CollectInputArgumentDefs(nodes []*types.RuleNode) []workflow.RootResponseItem {
+	labels := make(map[string]string)
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		raw, _ := node.AdditionalInfo["node_param_labels"].(string)
+		list, _ := node.Configuration["arguments"].([]any)
+		nodeLabels := make(map[string]string)
+		// 显示名只用于展示，解析失败时用入参名
+		if raw == "" || json.Unmarshal([]byte(raw), &nodeLabels) != nil {
+			continue
+		}
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			key, _ := m["key"].(string)
+			if name := wholeArgumentRef(m["value"]); name != "" && labels[name] == "" {
+				labels[name] = strings.TrimSpace(nodeLabels[key])
+			}
+		}
+	}
+
+	argTypes := CollectInputArgumentTypes(nodes)
+	keys := CollectAllInputArguments(nodes)
+	defs := make([]workflow.RootResponseItem, 0, len(keys))
+	for _, k := range keys {
+		def := workflow.RootResponseItem{Key: k, Label: labels[k], Type: argTypes[k]}
+		if def.Label == "" {
+			def.Label = k
+		}
+		if def.Type == "" {
+			def.Type = "string"
+		}
+		defs = append(defs, def)
+	}
+	return defs
 }

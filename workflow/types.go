@@ -437,8 +437,8 @@ type RootChainCallSignature struct {
 	Name string `json:"name"`
 	// Version 当前发布版本号
 	Version string `json:"version"`
-	// Arguments 调用该根链需要传入的入参名（发布 DSL 及其子链中所有 {{arguments.xxx}}）
-	Arguments []string `json:"arguments"`
+	// Arguments 调用该根链需要传入的入参定义（发布 DSL 及其子链中所有 {{arguments.xxx}}），格式同返回值定义：key / label / type
+	Arguments []RootResponseItem `json:"arguments"`
 	// Responses 该根链的返回值定义（发布快照）
 	Responses []RootResponseItem `json:"responses"`
 }
@@ -449,10 +449,8 @@ type SubChainCallSignature struct {
 	ChainID string `json:"chain_id"`
 	// Name 子链名称
 	Name string `json:"name"`
-	// Arguments 子链需要的入参名（子链及与它共用入参的下级子链里所有 {{arguments.xxx}}）
-	Arguments []string `json:"arguments"`
-	// ArgumentTypes 入参类型（入参名 -> 类型），取子链节点参数上配置的类型；没有列出的入参按 string 处理
-	ArgumentTypes map[string]string `json:"argument_types"`
+	// Arguments 子链需要的入参定义（子链及与它共用入参的下级子链里所有 {{arguments.xxx}}），格式同返回值定义：key / label / type
+	Arguments []RootResponseItem `json:"arguments"`
 	// Responses 子链返回值定义（子链 DSL 的 additionalInfo.root_responses）
 	Responses []RootResponseItem `json:"responses"`
 }
