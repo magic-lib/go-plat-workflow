@@ -172,11 +172,10 @@ func (s *WorkflowService) GetSubChainCallSignature(ctx context.Context, project,
 	}
 	argNodes := append(append(make([]*types.RuleNode, 0, len(chain.Metadata.Nodes)+len(subArgNodes)), chain.Metadata.Nodes...), subArgNodes...)
 	return &workflow.SubChainCallSignature{
-		ChainID:       def.ChainID,
-		Name:          def.Name,
-		Arguments:     builder.CollectAllInputArguments(argNodes),
-		ArgumentTypes: builder.CollectInputArgumentTypes(argNodes),
-		Responses:     subChainResponses(chain),
+		ChainID:   def.ChainID,
+		Name:      def.Name,
+		Arguments: builder.CollectInputArgumentDefs(argNodes),
+		Responses: subChainResponses(chain),
 	}, nil
 }
 
