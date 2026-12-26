@@ -290,6 +290,9 @@ func (b *DSLBuilder) AssembleSubChain(ctx context.Context, req *workflow.BuildSu
 		NodeNameOverrides:   req.NodeNameOverrides,
 	}
 	ruleChain := b.buildRuleChain(fullReq, nodes, subChains)
+	if err := checkSubChainNodes(ruleChain.Metadata.Nodes); err != nil {
+		return nil, err
+	}
 	// 子链标记为非 Root
 	ruleChain.RuleChain.Root = false
 	// 子链返回值定义与根链一样写入 DSL（additionalInfo.root_responses），随子链内容嵌入引用它的链

@@ -751,6 +751,9 @@ func (s *WorkflowService) RegisterSubChain(ctx context.Context, def *workflow.Su
 		def.ChainID = workflow.NewTempBizID()
 	}
 	normalizeSubChainDSL(def)
+	if err := builder.CheckSubChainDSL(def.DSLJSON); err != nil {
+		return err
+	}
 	return s.subChainRepo.Create(ctx, def)
 }
 
@@ -762,6 +765,14 @@ func (s *WorkflowService) GenerateSubChainID(ctx context.Context) (string, error
 
 // BatchRegisterSubChains 批量注册子链（upsert：project+chain_id 冲突则更新，否则插入）。
 func (s *WorkflowService) BatchRegisterSubChains(ctx context.Context, defs []*workflow.SubChainDef) error {
+	for _, def := range defs {
+		if def == nil {
+			continue
+		}
+		if err := builder.CheckSubChainDSL(def.DSLJSON); err != nil {
+			return fmt.Errorf("子链 %s: %w", def.ChainID, err)
+		}
+	}
 	return s.subChainRepo.BatchUpsert(ctx, defs)
 }
 
@@ -811,6 +822,9 @@ func (s *WorkflowService) UpdateSubChain(ctx context.Context, def *workflow.SubC
 	}
 	// 同 RegisterSubChain：DSL 中 ruleChain.id 固定为子链 ID，name 同步为当前名称。
 	normalizeSubChainDSL(def)
+	if err := builder.CheckSubChainDSL(def.DSLJSON); err != nil {
+		return err
+	}
 	return s.subChainRepo.Update(ctx, def)
 }
 

@@ -8021,12 +8021,20 @@ async function loadOrchData(force = false) {
   return _orchDataLoadPromise;
 }
 
+// 当前编排目标可用的节点。调用根链节点只能给别的根链用（避免循环）：编排子链时不提供；
+// 编排根链时不提供目标就是本链的（绕一圈调回本链的由后端保存时检查）
+function orchSelectableNodes() {
+  const selfId = document.getElementById('orch-chain-id').value.trim();
+  return (_orchNodes || []).filter(n => n.type !== ORCH_CALL_NODE_TYPE
+    || (window._orchTarget !== 'sub' && !(selfId && orchCallDefTarget(n.node_id) === selfId)));
+}
+
 function renderOrchNodeList(filterText, filterNs, filterTag, filterType) {
   const q = (filterText||'').toLowerCase();
   const ns = (filterNs||'').trim();
   const tag = (filterTag||'').trim();
   const type = (filterType||'').trim();
-  _orchNodeListFiltered = (_orchNodes || []).filter(n => {
+  _orchNodeListFiltered = orchSelectableNodes().filter(n => {
     if (ns && (n.namespace||'') !== ns) return false;
     if (tag && !((n.tags||[]).includes(tag))) return false;
     if (type && (n.type||'') !== type) return false;
@@ -8411,7 +8419,7 @@ function refreshOrchNodeTypeFilter() {
   const sel = document.getElementById('orch-node-type-filter');
   if (!sel) return;
   const cur = sel.value;
-  const types = Array.from(new Set((_orchNodes || []).map(n => (n.type || '').trim()).filter(Boolean))).sort();
+  const types = Array.from(new Set(orchSelectableNodes().map(n => (n.type || '').trim()).filter(Boolean))).sort();
   sel.innerHTML = '<option value="">全部类型</option>' + types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
   sel.value = types.includes(cur) ? cur : '';
 }
@@ -12033,11 +12041,20 @@ function copyOrchDsl() {
 // Generate & save root chain
 // 编排目标：'root' = Root Chain，'sub' = Sub Chain
 window._orchTarget = 'root';
+let _orchNodeListKey = ''; // 节点列表上次刷新时的「编排目标:链 ID」
 
 // 切换编排目标（Root Chain / Sub Chain）。
 // sub 目标下不显示 Sub Chains 选择区（子链嵌套子链引用在连接中已是可选目标，仍可引用）。
 function setOrchTarget(type) {
   window._orchTarget = type;
+  // 可选节点随编排目标和当前链变化，变了才刷新节点列表（否则会跳回第一页）；节点还没加载时由 loadOrchData 渲染
+  const listKey = type + ':' + document.getElementById('orch-chain-id').value.trim();
+  const changed = _orchNodeListKey !== listKey;
+  _orchNodeListKey = listKey;
+  if (changed && (_orchNodes || []).length) {
+    refreshOrchNodeTypeFilter();
+    filterOrchNodes();
+  }
   // root/sub 模式内容区分：切换 root-only / sub-only 区块显隐
   const showRoot = (type === 'root');
   // 注意：默认 CSS 把 .root-only/.sub-only 设为 display:none，这里显式设为 'block'
@@ -12056,7 +12073,7 @@ function setOrchTarget(type) {
   if (titleEl) titleEl.textContent = showRoot ? '编排 Root Chain' : '编排 Sub Chain';
   if (hintEl) hintEl.textContent = showRoot
     ? 'Root Chain 为流程入口，可设置全局唯一的 Chain Key 供外部按业务键调用。'
-    : 'Sub Chain 为可复用的子流程，供其他 Root/Sub Chain 在连接中引用，无 Chain Key。';
+    : 'Sub Chain 为可复用的子流程，供其他 Root/Sub Chain 在连接中引用，无 Chain Key，不能调用根链。';
   const btn = document.getElementById('orch-generate-btn');
   const isEdit = btn.dataset.edit === '1';
   if (type === 'sub') {
@@ -14513,6 +14530,9 @@ async function openOrchLoopEditor(instanceId) {
     </div>`;
     document.body.appendChild(overlay);
   }
+  // 子链不能调用根链，循环体只能选子链
+  const rootOpt = overlay.querySelector('#orch-loop-body-type option[value="rootchain"]');
+  rootOpt.hidden = rootOpt.disabled = window._orchTarget === 'sub';
   const cfg = getOrchLoopConfig(instanceId);
   document.getElementById('orch-loop-mode').value = cfg.mode || 'foreach';
   document.getElementById('orch-loop-body-type').value = cfg.body_type || 'subchain';
