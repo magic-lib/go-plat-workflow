@@ -9110,6 +9110,11 @@ function orchInstanceSwitchText(instanceId) {
   return orchInstanceSwitchInfo(instanceId).text;
 }
 
+// 编排时可按实例配置 switch_condition 的节点类型（子链实例另行判断）
+function isOrchSwitchableType(type) {
+  return type === 'custom/Activity' || type === ORCH_COND_NODE_TYPE || type === ORCH_CALL_NODE_TYPE;
+}
+
 // 判断连接起点类别：node(可配路由) / sub(子链) / unsupported(节点类型不支持) / unknown(未找到定义)
 function orchConnFromKind(fromId) {
   if (!fromId) return 'none';
@@ -9121,7 +9126,7 @@ function orchConnFromKind(fromId) {
       const n = orchNodeDefById(String(fromId).split('__')[0] || fromId);
       t = n ? (n.type || '') : '';
     }
-    return (t === 'custom/Activity' || t === 'custom/CondSwitch') ? 'node' : 'unsupported';
+    return isOrchSwitchableType(t) ? 'node' : 'unsupported';
   }
   const subs = (typeof _orchSubChains !== 'undefined' && _orchSubChains) ? _orchSubChains : (window._orchSubChains || []);
   if (getSelectedOrchSubIds().includes(fromId) || subs.some(s => s.chain_id === orchSubBaseId(fromId))) return 'sub';
@@ -9191,7 +9196,7 @@ function refreshOrchConnWarns() {
         }
       } else if (kind === 'unsupported') {
         level = 'warn';
-        msg = '关系「' + String(type).trim() + '」需要路由条件，但起点节点类型不支持 switch_condition（仅 custom/Activity 与 custom/CondSwitch 支持）。';
+        msg = '关系「' + String(type).trim() + '」需要路由条件，但起点节点类型不支持 switch_condition（仅 custom/Activity、custom/CondSwitch 与 custom/RootChainCall 支持）。';
       } else {
         level = 'warn';
         msg = '关系「' + String(type).trim() + '」需要路由条件，但未找到起点节点定义，无法校验 switch_condition。';
@@ -9353,10 +9358,10 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     const callLine = (inst && inst.type === ORCH_CALL_NODE_TYPE) ? `<small>→ 调用根链: ${esc(orchCallTargetText(inst))}</small>`
       : (isOrchInputInst(inst) ? `<small>→ ${esc(orchInputDefsSummary(inst.instanceId))}</small>`
         : (isOrchLoopInst(inst) ? `<small>→ ${esc(orchLoopSummary(inst.instanceId))}</small>` : ''));
-    // 该实例生效的 switch_condition（覆盖值优先，其次节点默认；仅 Activity / CondSwitch 有意义）直接显示在节点内：
+    // 该实例生效的 switch_condition（覆盖值优先，其次节点默认；仅可配路由的节点有意义）直接显示在节点内：
     // 用醒目配色标识，最多两行、超出省略（样式见 .orch-sw-cond），取代原来的悬停泡泡层（会引起布局抖动）
     let swLine = '';
-    if (n && (n.type === 'custom/Activity' || n.type === 'custom/CondSwitch')) {
+    if (n && isOrchSwitchableType(n.type)) {
       const effExpr = Object.prototype.hasOwnProperty.call(_orchSwitchOverrides, id)
         ? _orchSwitchOverrides[id] : nodeSwitchConditionText(n);
       const expr = String(effExpr || '').replace(/\s+/g, ' ').trim();
@@ -9503,9 +9508,9 @@ function orchBuildDslPreview() {
     // 应用 Live Preview 中对该实例的名称覆盖，使 DSL Preview 与图上编辑联动
     const nameOv = (_orchNameOverrides || {})[id];
     const finalName = (nameOv && nameOv.trim()) ? nameOv.trim() : n.name;
-    // 应用 Live Preview 中对该实例的 switch_condition 覆盖（仅 Activity/CondSwitch 生效，与后端一致）
+    // 应用 Live Preview 中对该实例的 switch_condition 覆盖（仅可配路由的节点生效，与后端一致）
     const swOv = (_orchSwitchOverrides || {})[id];
-    if (swOv && swOv.trim() && (n.type === 'custom/Activity' || n.type === 'custom/CondSwitch')) {
+    if (swOv && swOv.trim() && isOrchSwitchableType(n.type)) {
       config.node_config = config.node_config || {};
       config.node_config.switch_condition = swOv.trim();
     }
@@ -11152,6 +11157,8 @@ function renderOrchSwitchVarBoxes(inBox, outBox, n, instanceId) {
   const inItems = [], outItems = [];
   // 条件判断节点：节点定义参数与本链定义的参数合并展示（同名以本链为准）
   const inst = instanceId ? (window._orchNodeInstances || []).find(x => x.instanceId === instanceId) : null;
+  // 编排时才选目标根链的调用节点：参数和返回值取目标根链的，不在节点定义里
+  if (isOrchCallInst(inst)) n = { params: getOrchCallParams(inst), outputs: getOrchCallOutputs(inst) };
   const inParams = isOrchCondInst(inst) ? mergeOrchCondParams(inst, n ? parseVarArr(n.params) : []) : (n ? parseVarArr(n.params) : []);
   inParams.forEach(p => {
     if (!p || !p.key) return;
@@ -11172,7 +11179,7 @@ function renderOrchSwitchVarBoxes(inBox, outBox, n, instanceId) {
 }
 
 // 打开某个节点实例（instanceId）的 switch_condition 编辑器。
-// 支持 Activity / CondSwitch 节点：有节点定义时回填默认值，缺失时直接编辑本链值。
+// 支持 Activity / CondSwitch / 调用根链节点：有节点定义时回填默认值，缺失时直接编辑本链值。
 // 参数列表（输入参数/输出返回值）直接从节点详情接口拉取，确保与节点编辑页一致、不漏参数。
 async function orchOpenNodeSwitchEditor(instanceId) {
   if (!instanceId) { showToast('未指定节点', 'error'); return; }
@@ -11204,9 +11211,9 @@ async function orchOpenNodeSwitchEditor(instanceId) {
   document.getElementById('orch-switch-override-flag').textContent = hasOverride
     ? '当前为覆盖值（仅本链生效，不影响节点定义）'
     : (hasDef ? '当前为节点默认值（未覆盖）' : '节点定义不在列表中，直接编辑本链中的路由条件');
-  // 判断节点类型是否支持路由条件（仅 Activity / CondSwitch 适用）
+  // 判断节点类型是否支持路由条件
   const nodeType = (inst && inst.type) ? inst.type : (hasDef ? n.type : '');
-  const isSwitchable = (nodeType === 'custom/Activity' || nodeType === 'custom/CondSwitch');
+  const isSwitchable = isOrchSwitchableType(nodeType);
   const condWrap = document.getElementById('orch-switch-cond-wrap');
   if (condWrap) condWrap.style.display = isSwitchable ? 'block' : 'none';
   // 参数输入节点 / 条件判断节点：查出已添加的参数列表，可继续新增、修改、删除
@@ -11246,7 +11253,7 @@ async function orchOpenNodeSwitchEditor(instanceId) {
         }
         // 用详情回填 switch_condition 文本框（缓存缺失时也能显示该节点真实路由条件）
         const detailType = detail.type;
-        const isSwitchableDetail = (detailType === 'custom/Activity' || detailType === 'custom/CondSwitch');
+        const isSwitchableDetail = isOrchSwitchableType(detailType);
         const ta2 = document.getElementById('orch-switch-text');
         if (ta2 && isSwitchableDetail) {
           const hasOverride = Object.prototype.hasOwnProperty.call(_orchSwitchOverrides, instanceId);
@@ -11292,14 +11299,14 @@ function saveOrchSwitchOverride() {
   if (!id) { showToast('未指定编辑节点', 'error'); return; }
   const inst = (window._orchNodeInstances || []).find(x => x.instanceId === id);
   const isSub = getSelectedOrchSubIds().includes(id);
-  const isSwitchable = isSub || (inst && (inst.type === 'custom/Activity' || inst.type === 'custom/CondSwitch'));
+  const isSwitchable = isSub || (inst && isOrchSwitchableType(inst.type));
   // 参数输入节点 / 条件判断节点：先校验参数列表，不通过时不关闭弹框
   const hasInputDefs = isOrchInputInst(inst) || isOrchCondInst(inst);
   const inputDefs = hasInputDefs ? collectOrchInputParamRows(ORCH_INPUT_SWITCH_BOX_ID) : null;
   if (hasInputDefs && !inputDefs) return;
   const ta = document.getElementById('orch-switch-text');
   const val = (ta.value || '').trim();
-  // 路由条件仅在 Activity / CondSwitch 节点写入；其它节点忽略，并清除可能残留的覆盖
+  // 路由条件仅在可配路由的节点写入；其它节点忽略，并清除可能残留的覆盖
   if (isSwitchable) {
     if (val === '') { delete _orchSwitchOverrides[id]; } else { _orchSwitchOverrides[id] = val; }
   } else {

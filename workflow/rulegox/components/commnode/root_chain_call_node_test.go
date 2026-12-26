@@ -3,6 +3,7 @@ package commnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -71,7 +72,13 @@ const rootChainCallTestDSL = `{
 
 func runRootChainCallChain(t *testing.T, chainID string) (string, *paramx.FlowContext, error) {
 	t.Helper()
-	ruleEngine, err := rulego.New(chainID, []byte(rootChainCallTestDSL))
+	return runRootChainCallDSL(t, chainID, rootChainCallTestDSL)
+}
+
+// runRootChainCallDSL 用指定 DSL 跑一次调用根链节点，返回结束关系、流程上下文和错误。
+func runRootChainCallDSL(t *testing.T, chainID, dsl string) (string, *paramx.FlowContext, error) {
+	t.Helper()
+	ruleEngine, err := rulego.New(chainID, []byte(dsl))
 	if err != nil {
 		t.Fatalf("new engine: %v", err)
 	}
@@ -162,38 +169,6 @@ func TestRootChainCallNode_InitRequiresTarget(t *testing.T) {
 	}
 }
 
-// runRootChainCallDSL 用指定 DSL 跑一次调用根链节点，返回该节点的步骤结果。
-func runRootChainCallDSL(t *testing.T, chainID, dsl string) *paramx.Step {
-	t.Helper()
-	ruleEngine, err := rulego.New(chainID, []byte(dsl))
-	if err != nil {
-		t.Fatalf("new engine: %v", err)
-	}
-	defer rulego.Del(chainID)
-	flowCtx := paramx.NewFlowContext("R000001", "inst", map[string]any{"uid": 7}, func(key string, val any) (any, bool) {
-		return val, false
-	})
-	md := types.NewMetadata()
-	md.PutValue("project", "p1")
-	md.PutValue("env", "test")
-	md.PutValue("root_chain_id", "R000001")
-	msg := types.NewMsg(0, "TEST", types.JSON, md, conv.String(flowCtx))
-	var data string
-	done := make(chan struct{})
-	ruleEngine.OnMsg(msg, types.WithOnEnd(func(ctx types.RuleContext, m types.RuleMsg, err error, relationType string) {
-		data = m.GetData()
-		close(done)
-	}))
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timeout")
-	}
-	out := new(paramx.FlowContext)
-	_ = conv.Unmarshal(data, out)
-	return out.GetStep("N000009__call")
-}
-
 func TestRootChainCallNode_ResponsesByDefinition(t *testing.T) {
 	fake := &fakeRootChainInvoker{resp: map[string]any{"score": 99, "inner": "x"}}
 	SetRootChainInvoker(fake)
@@ -201,14 +176,16 @@ func TestRootChainCallNode_ResponsesByDefinition(t *testing.T) {
 
 	withKeys := strings.Replace(rootChainCallTestDSL, `"target_chain_id": "R000002",`,
 		`"target_chain_id": "R000002", "responses": [{"key": "score"}, {"key": "level"}],`, 1)
-	step := runRootChainCallDSL(t, "root_chain_call_resp_keys", withKeys)
+	_, out, _ := runRootChainCallDSL(t, "root_chain_call_resp_keys", withKeys)
+	step := out.GetStep("N000009__call")
 	if step == nil || conv.String(step.Responses) != `{"level":null,"score":99}` {
 		t.Fatalf("unexpected responses: %+v", step)
 	}
 
 	empty := strings.Replace(rootChainCallTestDSL, `"target_chain_id": "R000002",`,
 		`"target_chain_id": "R000002", "responses": [],`, 1)
-	step = runRootChainCallDSL(t, "root_chain_call_resp_empty", empty)
+	_, out, _ = runRootChainCallDSL(t, "root_chain_call_resp_empty", empty)
+	step = out.GetStep("N000009__call")
 	if step == nil || conv.String(step.Responses) != `{}` {
 		t.Fatalf("expected empty object, got %+v", step)
 	}
@@ -224,5 +201,37 @@ func TestPickRootChainCallResponses(t *testing.T) {
 	keys := RootChainCallResponseKeys([]any{map[string]any{"key": "x"}, map[string]any{"key": " "}})
 	if len(keys) != 1 || keys[0] != "x" {
 		t.Fatalf("keys %v", keys)
+	}
+}
+
+// 配置了路由条件：成功后按本节点入参与返回值求值决定关系；调用报错、条件求值报错都走 Failure。
+func TestRootChainCallNode_SwitchCondition(t *testing.T) {
+	defer SetRootChainInvoker(nil)
+	cases := []struct {
+		name, cond, want string
+		invokeErr        error
+	}{
+		{"bool true", "[responses.score] > 60", types.True, nil},
+		{"bool false", "[responses.score] > 100", types.False, nil},
+		{"custom relation", "If([responses.score] > 60, 'High', 'Low')", "High", nil},
+		{"by arguments", "[arguments.flag] == 'fixed'", types.True, nil},
+		{"by dotted argument", "[arguments.N1__x.phone] == '138'", types.True, nil},
+		{"blank condition", "  ", types.Success, nil},
+		{"eval error", "[responses.score] >", types.Failure, nil},
+		{"invoke error", "[responses.score] > 60", types.Failure, errors.New("boom")},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			SetRootChainInvoker(&fakeRootChainInvoker{resp: map[string]any{"score": 99}, err: c.invokeErr})
+			dsl := strings.Replace(rootChainCallTestDSL, `"target_chain_id": "R000002",`,
+				`"target_chain_id": "R000002", "node_config": {"switch_condition": "`+c.cond+`"},`, 1)
+			relation, out, err := runRootChainCallDSL(t, fmt.Sprintf("root_chain_call_route_%d", i), dsl)
+			if relation != c.want || (err != nil) != (c.want == types.Failure) {
+				t.Fatalf("relation=%s want=%s err=%v", relation, c.want, err)
+			}
+			if step := out.GetStep("N000009__call"); step == nil || (step.Status == paramx.StepStatusSuccess) != (c.want != types.Failure) {
+				t.Fatalf("unexpected step: %+v", step)
+			}
+		})
 	}
 }

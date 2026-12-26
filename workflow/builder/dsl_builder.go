@@ -866,9 +866,9 @@ func (b *DSLBuilder) buildRuleNodes(instances []instanceRef, defById map[string]
 		}
 
 		// 应用每节点 switch_condition 覆盖（仅本链生效）：写入该 DSL 节点 configuration.node_config.switch_condition，不改节点定义。
-		// 覆盖键为节点实例 instanceId（形如 baseId__random），仅 Activity / CondSwitch 节点有意义。
+		// 覆盖键为节点实例 instanceId（形如 baseId__random），仅 Activity / CondSwitch / RootChainCall 节点有意义。
 		if sw, ok := switchOverrides[inst.instanceId]; ok && strings.TrimSpace(sw) != "" {
-			if node.Type == common.ActivityNodeTypeName || node.Type == common.CondSwitchNodeTypeName {
+			if node.Type == common.ActivityNodeTypeName || node.Type == common.CondSwitchNodeTypeName || node.Type == common.RootChainCallNodeTypeName {
 				nc, _ := config["node_config"].(map[string]any)
 				if nc == nil {
 					nc = make(map[string]any)
