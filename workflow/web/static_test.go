@@ -113,3 +113,12 @@ func TestAcceptsGzip(t *testing.T) {
 		}
 	}
 }
+
+// 浏览器只有拿到正确的类型才会显示 svg 图标
+func TestServeAssetsSVGContentType(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&WebServer{}).serveAssets(rec, httptest.NewRequest(http.MethodGet, "/assets/logo.svg", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("status=%d type=%s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}

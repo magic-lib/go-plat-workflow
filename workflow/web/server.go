@@ -416,6 +416,8 @@ func (ws *WebServer) serveAssets(w http.ResponseWriter, r *http.Request) {
 		contentType = "text/css; charset=utf-8"
 	case strings.HasSuffix(name, ".js"):
 		contentType = "application/javascript; charset=utf-8"
+	case strings.HasSuffix(name, ".svg"):
+		contentType = "image/svg+xml"
 	}
 	// 浏览器可缓存但每次回源校验（ETag，未变返回 304），前端改动立即生效；支持 gzip 压缩
 	writeStatic(w, r, "assets/"+name, contentType, data)
