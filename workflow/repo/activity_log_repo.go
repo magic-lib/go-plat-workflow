@@ -33,7 +33,7 @@ func (r *ActivityLogRepo) Create(ctx context.Context, def *workflow.ActivityLogD
 // filter 中可包含：level（精确）、act_namespace、act_name、event_id（精确）、
 // keyword（模糊匹配 payload/result/error_msg）、start/end（unix 秒时间范围）。
 func (r *ActivityLogRepo) ListByActivity(ctx context.Context, project, actName string, filter *workflow.ActivityLogFilter) ([]*workflow.ActivityLogDef, int64, error) {
-	query := r.db.WithContext(ctx).Model(&models.ActivityLogModel{})
+	query := withReadLimit(ctx, r.db).Model(&models.ActivityLogModel{})
 	query = query.Where("project = ?", project)
 	if actName != "" {
 		query = query.Where("act_name = ?", actName)
