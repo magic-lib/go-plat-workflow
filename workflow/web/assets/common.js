@@ -5325,7 +5325,7 @@ function addParamRow(key, label, type, required, defaultValue, description, poli
   row.innerHTML = `
     <input class="param-key" placeholder="参数键" value="${esc(key||'')}" onchange="refreshNodeParamOptions()">
     <input class="param-label" placeholder="显示名" value="${esc(label||'')}">
-    <select class="param-type">
+    <select class="param-type" onchange="refreshNodeParamOptions()">
       ${ARG_TYPE_OPTIONS.map(t => `<option value="${t}" ${t===type?'selected':''}>${t}</option>`).join('')}
     </select>
     <label class="param-required"><input type="checkbox" ${reqChecked}>必填</label>
@@ -6135,7 +6135,7 @@ function addActParamRow(key, label, type, required, value, description, policy, 
   row.innerHTML = `
     <input class="param-key" placeholder="参数键" value="${esc(key||'')}">
     <input class="param-label" placeholder="显示名" value="${esc(label||'')}">
-    <select class="param-type">
+    <select class="param-type" onchange="onActParamOptionsInput(this)">
       ${ARG_TYPE_OPTIONS.map(t => `<option value="${t}" ${t===type?'selected':''}>${t}</option>`).join('')}
     </select>
     <label class="param-required"><input type="checkbox" ${reqChecked}>必填</label>
@@ -6145,7 +6145,7 @@ function addActParamRow(key, label, type, required, value, description, policy, 
     <button class="btn btn-sm btn-outline param-options-btn" type="button" aria-expanded="false" onclick="toggleActParamOptions(this)" title="设置后，节点和编排里只能从这些值中选择">可选值</button>
     <button class="btn-remove-param" onclick="removeActParamRow('act-param-row-${actParamSeq}')" title="删除此参数">&times;</button>
     <div class="param-options-panel" hidden>
-      <select class="param-options-source" aria-label="可选值来源" onchange="onActParamOptionsInput(this)">${optionSourceHtml(optionsRef)}</select>
+      <fieldset class="param-options-refs"><legend>引用公共可选值，可勾选多组；都不勾选时自己填写</legend>${optionSourceHtml(optionsRef)}</fieldset>
       <div class="param-options-shared" hidden></div>
       <textarea class="param-options-text" rows="5" aria-label="可选值，每行一个" placeholder="每行一个可选值，可整段粘贴" oninput="onActParamOptionsInput(this)">${esc(normalizeParamOptions(options).join('\n'))}</textarea>
       <div class="param-options-hint"></div>
@@ -6188,7 +6188,7 @@ function collectActParams() {
     }
     const item = { key, label, type, required, policy, value: value === '' ? '' : value, description };
     const options = actParamRowOptions(row);
-    const optionsRef = row.querySelector('.param-options-source').value;
+    const optionsRef = actParamRowRefs(row).join(',');
     if (optionsRef) item.options_ref = optionsRef;
     else if (options.length) item.options = options;
     params.push(item);
@@ -7083,7 +7083,8 @@ function releaseFlowModel(rel) {
   const nodes = {};
   (Array.isArray(meta.nodes) ? meta.nodes : []).forEach(n => {
     if (!n || !n.id) return;
-    const def = sortJsonKeys({ node: n, param_overrides: overrides[n.id] || null });
+    // 可选值的组只影响编排时怎么选，不影响执行，不算改动
+    const def = sortJsonKeys(JSON.parse(JSON.stringify({ node: n, param_overrides: overrides[n.id] || null }, (k, v) => k === 'options_group' ? undefined : v)));
     nodes[n.id] = { type: n.type || '', name: n.name || '', def: def, sig: JSON.stringify(def) };
   });
   let rawConns = Array.isArray(meta.connections) ? meta.connections : [];
@@ -8680,16 +8681,42 @@ function normalizeParamOptions(list) {
   return out;
 }
 
+// 固定值拆成已选列表：slice 参数可多选，值是 JSON 数组；其它类型最多一个
+function optSelectedValues(value, multi) {
+  const s = value === null || value === undefined ? '' : (typeof value === 'object' ? JSON.stringify(value) : String(value).trim());
+  if (!s) return [];
+  if (multi) {
+    try {
+      const list = JSON.parse(s);
+      if (Array.isArray(list)) return normalizeParamOptions(list);
+    } catch (e) { /* 不是数组，按单个值显示 */ }
+  }
+  return [s];
+}
+
+// 多选的已选列表转成保存用的 JSON 数组；可选值全是整数时存数字（如 [2,3]），和手填的写法一致
+function optMultiValue(picked, options) {
+  const isInt = v => String(Number(v)) === v && Number.isSafeInteger(Number(v));
+  return JSON.stringify(options.concat(picked).every(isInt) ? picked.map(Number) : picked);
+}
+
+// 按实际保存的值显示：多选显示数组，如 ["P7","P1"]
+function optSelectText(value, emptyText) {
+  return value === '[]' ? '未选择（[]）' : value || emptyText;
+}
+
 // 可选值下拉。隐藏 input 带 cls，读值方式与原来的文本框一致；选中后触发它的 input 事件。
-// opt: { emptyText 未选时的提示, oninput 选中后执行的内联代码, style, label 无障碍名称 }
+// opt: { multi 可多选（值为 JSON 数组）, fill 多选一个都不选时存 []（默认不存值）, disabled 不能展开, emptyText 未选时的提示, oninput 选中后执行的内联代码, style, label 无障碍名称 }
 function optSelectHtml(cls, options, value, opt) {
   const o = opt || {};
-  const val = value === null || value === undefined ? '' : String(value).trim();
-  const emptyText = o.emptyText || '请选择';
-  return `<span class="opt-select${val && !options.includes(val) ? ' is-invalid' : ''}" data-options="${esc(JSON.stringify(options))}" data-empty="${esc(emptyText)}"${o.style ? ` style="${esc(o.style)}"` : ''}>` +
+  let val = value === null || value === undefined ? '' : (typeof value === 'object' ? JSON.stringify(value) : String(value).trim());
+  if (o.multi && options.includes(val)) val = optMultiValue([val], options); // 改成 slice 之前选的单个值
+  const picked = optSelectedValues(val, o.multi);
+  const text = optSelectText(val, o.emptyText || '请选择');
+  return `<span class="opt-select${picked.some(v => !options.includes(v)) ? ' is-invalid' : ''}" data-options="${esc(JSON.stringify(options))}"${o.multi ? ' data-multi="1"' : ''}${o.fill ? ' data-fill="1"' : ''} data-empty="${esc(o.emptyText || '请选择')}"${o.style ? ` style="${esc(o.style)}"` : ''}>` +
     `<input type="hidden" class="${cls}" value="${esc(val)}"${o.oninput ? ` oninput="${esc(o.oninput)}"` : ''}>` +
-    `<button type="button" class="opt-select-btn${val ? '' : ' is-empty'}" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc((o.label ? o.label + '：' : '') + (val || emptyText))}" data-label="${esc(o.label || '')}" title="${esc(val || emptyText)}" onclick="toggleOptPop(this)">` +
-      `<span class="opt-select-text">${esc(val || emptyText)}</span><span class="opt-select-arrow" aria-hidden="true">▾</span></button>` +
+    `<button type="button" class="opt-select-btn${picked.length ? '' : ' is-empty'}" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc((o.label ? o.label + '：' : '') + text)}" data-label="${esc(o.label || '')}" title="${esc(text)}" onclick="toggleOptPop(this)"${o.disabled ? ' disabled' : ''}>` +
+      `<span class="opt-select-text">${esc(text)}</span><span class="opt-select-arrow" aria-hidden="true">▾</span></button>` +
     `<span class="opt-select-warn">⚠️ 不在可选值中</span></span>`;
 }
 
@@ -8735,7 +8762,11 @@ function toggleOptPop(btn) {
   _optPopActive = -1;
   btn.setAttribute('aria-expanded', 'true');
   const search = pop.querySelector('.opt-pop-search');
+  const multi = box.hasAttribute('data-multi');
   search.value = '';
+  search.placeholder = multi ? '搜索，可多选' : '搜索';
+  pop.classList.toggle('is-multi', multi);
+  pop.querySelector('.opt-pop-list').setAttribute('aria-multiselectable', String(multi));
   pop.style.display = '';
   renderOptPopList();
   positionOptPop();
@@ -8770,11 +8801,16 @@ function renderOptPopList() {
   const list = _optPop.querySelector('.opt-pop-list');
   const q = _optPop.querySelector('.opt-pop-search').value.trim().toLowerCase();
   const cur = _optPopBox.querySelector('input[type="hidden"]').value;
-  const items = optSelectOptions(_optPopBox).filter(v => !q || v.toLowerCase().includes(q));
+  const multi = _optPopBox.hasAttribute('data-multi');
+  const picked = optSelectedValues(cur, multi);
+  const options = optSelectOptions(_optPopBox);
+  // 多选时把已选但不在可选值中的也列出来，方便取消
+  const extra = multi ? picked.filter(v => !options.includes(v)) : [];
+  const items = extra.concat(options).filter(v => !q || v.toLowerCase().includes(q));
   // 已选过值时才给「清空选择」
-  const clear = cur && !q ? '<div class="opt-pop-item opt-pop-clear" role="option" aria-selected="false" data-value="">清空选择</div>' : '';
+  const clear = picked.length && !q ? '<div class="opt-pop-item opt-pop-clear" role="option" aria-selected="false" data-value="">清空选择</div>' : '';
   list.innerHTML = clear + (items.map(v =>
-    `<div class="opt-pop-item${v === cur ? ' is-current' : ''}" role="option" aria-selected="${v === cur}" data-value="${esc(v)}">${esc(v)}</div>`).join('') ||
+    `<div class="opt-pop-item${picked.includes(v) ? ' is-current' : ''}" role="option" aria-selected="${picked.includes(v)}" data-value="${esc(v)}">${esc(v)}${extra.includes(v) ? '（不在可选值中）' : ''}</div>`).join('') ||
     '<div class="opt-pop-none">没有匹配的可选值。需要新值时，请到 Activity 的参数或公共可选值里添加</div>');
   markOptPopActive();
 }
@@ -8819,31 +8855,47 @@ function onOptPopKeydown(e) {
 function pickOptPopItem(item) {
   const box = _optPopBox;
   if (!box) return;
-  hideOptPop(true);
-  setOptSelectValue(box, item.getAttribute('data-value') || '');
-  box.querySelector('input[type="hidden"]').dispatchEvent(new Event('input', { bubbles: true }));
+  const input = box.querySelector('input[type="hidden"]');
+  const value = item.getAttribute('data-value') || '';
+  if (box.hasAttribute('data-multi')) {
+    // 多选：点一下选中，再点取消，下拉保持打开
+    let picked = optSelectedValues(input.value, true);
+    picked = !value ? [] : picked.includes(value) ? picked.filter(v => v !== value) : picked.concat(value);
+    setOptSelectValue(box, picked.length || box.hasAttribute('data-fill') ? optMultiValue(picked, optSelectOptions(box)) : '');
+    renderOptPopList();
+    _optPopActive = Array.from(_optPop.querySelectorAll('.opt-pop-item')).findIndex(el => value && el.getAttribute('data-value') === value);
+    markOptPopActive();
+    _optPop.querySelector('.opt-pop-search').focus({ preventScroll: true });
+  } else {
+    hideOptPop(true);
+    setOptSelectValue(box, value);
+  }
+  input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function setOptSelectValue(box, value) {
   const btn = box.querySelector('.opt-select-btn');
-  const text = value || box.getAttribute('data-empty') || '';
+  const picked = optSelectedValues(value, box.hasAttribute('data-multi'));
+  const options = optSelectOptions(box);
+  const text = optSelectText(value, box.getAttribute('data-empty') || '');
   const label = btn.getAttribute('data-label');
   box.querySelector('input[type="hidden"]').value = value;
   btn.querySelector('.opt-select-text').textContent = text;
   btn.title = text;
   btn.setAttribute('aria-label', (label ? label + '：' : '') + text);
-  btn.classList.toggle('is-empty', !value);
-  box.classList.toggle('is-invalid', !!value && !optSelectOptions(box).includes(value));
+  btn.classList.toggle('is-empty', !picked.length);
+  box.classList.toggle('is-invalid', picked.some(v => !options.includes(v)));
 }
 
-// 参数行的「默认值」：有可选值时用下拉，没有时用文本框；选项没变化则不动，避免打断输入
+// 参数行的「默认值」：有可选值时用下拉（slice 可多选），没有时用文本框；选项和类型没变化则不动，避免打断输入
 function setParamDefaultControl(row, options) {
   const box = row.querySelector('.opt-select');
   const cur = row.querySelector('.param-default');
   if (!cur) return;
-  if (box ? JSON.stringify(options) === box.getAttribute('data-options') : !options.length) return;
+  const multi = row.querySelector('.param-type').value === 'slice';
+  if (box ? JSON.stringify(options) === box.getAttribute('data-options') && multi === box.hasAttribute('data-multi') : !options.length) return;
   (box || cur).outerHTML = options.length
-    ? optSelectHtml('param-default', options, cur.value, { emptyText: '默认值', label: '默认值' })
+    ? optSelectHtml('param-default', options, cur.value, { multi, emptyText: '默认值', label: '默认值' })
     : `<input class="param-default" placeholder="默认值" value="${esc(cur.value)}">`;
 }
 
@@ -8856,17 +8908,23 @@ async function loadOptionSets() {
   _optionSets = await api('/api/option-sets') || [];
 }
 
-function optionSetValues(key) {
-  const set = _optionSets.find(s => s.key === key);
-  return set ? set.options : [];
+function splitOptionRefs(refs) {
+  return normalizeParamOptions(String(refs || '').split(','));
 }
 
-// Activity 参数「可选值来源」的选项
-function optionSourceHtml(ref) {
-  const known = !ref || _optionSets.some(s => s.key === ref);
-  return '<option value="">自己填写</option>' +
-    _optionSets.map(s => `<option value="${esc(s.key)}"${s.key === ref ? ' selected' : ''}>引用公共：${esc(s.name)}（${esc(s.key)}）</option>`).join('') +
-    (known ? '' : `<option value="${esc(ref)}" selected>引用公共：${esc(ref)}（已不存在）</option>`);
+// 引用的公共可选值合并后的列表；refs 多份用逗号分隔
+function optionSetValues(refs) {
+  const keys = splitOptionRefs(refs);
+  return normalizeParamOptions(_optionSets.filter(s => keys.includes(s.key)).flatMap(s => s.options));
+}
+
+// Activity 参数可勾选引用的公共可选值；refs 为已引用的 key，多份用逗号分隔
+function optionSourceHtml(refs) {
+  const picked = splitOptionRefs(refs);
+  const item = (key, text) => `<label><input type="checkbox" class="param-options-ref" value="${esc(key)}"${picked.includes(key) ? ' checked' : ''} onchange="onActParamOptionsInput(this)">${esc(text)}</label>`;
+  return _optionSets.map(s => item(s.key, s.name + '（' + s.key + '）')).join('') +
+    picked.filter(k => !_optionSets.some(s => s.key === k)).map(k => item(k, k + '（已不存在）')).join('') ||
+    '<span class="param-options-hint">当前项目还没有公共可选值</span>';
 }
 
 // 复制到别的项目时，目标项目不一定有这份公共可选值，把引用换成实际列表
@@ -9010,9 +9068,13 @@ async function deleteOptionSet(key) {
 }
 
 // ---- Activity 编辑页：维护可选值 ----
+function actParamRowRefs(row) {
+  return Array.from(row.querySelectorAll('.param-options-ref:checked')).map(el => el.value);
+}
+
 function actParamRowOptions(row) {
-  const ref = row.querySelector('.param-options-source').value;
-  if (ref) return optionSetValues(ref);
+  const refs = actParamRowRefs(row);
+  if (refs.length) return optionSetValues(refs.join(','));
   const ta = row.querySelector('.param-options-text');
   return normalizeParamOptions(ta ? ta.value.split('\n') : []);
 }
@@ -9023,7 +9085,7 @@ function toggleActParamOptions(btn) {
   btn.setAttribute('aria-expanded', String(!panel.hidden));
   if (!panel.hidden) {
     const ta = panel.querySelector('textarea');
-    (ta.hidden ? panel.querySelector('.param-options-source') : ta).focus({ preventScroll: true });
+    (ta.hidden ? panel.querySelector('.param-options-ref:checked') : ta).focus({ preventScroll: true });
     panel.scrollIntoView({ block: 'nearest' });
   }
 }
@@ -9031,15 +9093,18 @@ function toggleActParamOptions(btn) {
 // 可选值或来源改动后：切换「自己填写 / 引用公共」的内容，更新按钮上的数量，并把默认值切成下拉 / 文本框
 function onActParamOptionsInput(el) {
   const row = el.closest('.param-row');
-  const ref = row.querySelector('.param-options-source').value;
+  const refs = actParamRowRefs(row);
+  const ref = refs.length > 0;
   const options = actParamRowOptions(row);
-  row.querySelector('.param-options-btn').textContent = (ref ? '引用公共' : '可选值') + (options.length ? ' (' + options.length + ')' : '');
+  row.querySelector('.param-options-btn').textContent = (refs.length > 1 ? '引用 ' + refs.length + ' 组' : ref ? '引用公共' : '可选值') + (options.length ? ' (' + options.length + ')' : '');
   row.querySelector('.param-options-text').hidden = !!ref;
   const shared = row.querySelector('.param-options-shared');
   shared.hidden = !ref;
-  shared.textContent = options.join('\n');
+  shared.textContent = refs.length > 1
+    ? refs.map(k => { const s = _optionSets.find(x => x.key === k); return (s ? s.name : k) + '：' + optionSetValues(k).join('、'); }).join('\n')
+    : options.join('\n');
   row.querySelector('.param-options-hint').textContent = ref
-    ? '内容跟随公共可选值，这里只能查看；要增减请到 Activities 页面的「公共可选值」里改，所有引用的参数会一起变。'
+    ? (refs.length > 1 ? '编排时先选组，再从这组里选值。' : '') + '内容跟随公共可选值，这里只能查看；要增减请到 Activities 页面的「公共可选值」里改，所有引用的参数会一起变。'
     : '每行一个，保存时自动去掉空行和重复项。设置后，节点和编排里这个参数的固定值只能从中选择；留空表示不限制。';
   setParamDefaultControl(row, options);
 }
@@ -9048,7 +9113,7 @@ function onActParamOptionsInput(el) {
 function actParamDefaultError(params) {
   const bad = params.find(p => {
     const options = p.options_ref ? optionSetValues(p.options_ref) : (p.options || []);
-    return options.length && p.value !== '' && !options.includes(String(p.value));
+    return options.length && optSelectedValues(p.value, p.type === 'slice').some(v => !options.includes(v));
   });
   return bad ? '参数 ' + bad.key + ' 的默认值「' + bad.value + '」不在可选值中，请重新选择或清空默认值' : '';
 }
@@ -9063,7 +9128,7 @@ function activityArgDef(actItem, key) {
   if (typeof params === 'string') { try { params = JSON.parse(params || '[]'); } catch (e) { params = []; } }
   const def = (Array.isArray(params) ? params : []).find(p => p && p.key === key) || {};
   return {
-    from: def.options_ref ? '公共可选值 ' + def.options_ref : (act ? act.activity_id : ''),
+    from: def.options_ref ? '公共可选值 ' + splitOptionRefs(def.options_ref).join('、') : (act ? act.activity_id : ''),
     type: def.type || def.value_type || '',
     options: normalizeParamOptions(act && act.param_options ? act.param_options[key] : null), // 后端已把引用换成实际列表
   };
@@ -9124,6 +9189,48 @@ function orchParamOptions(instanceId, key) {
   const inst = (window._orchNodeInstances || []).find(i => i.instanceId === instanceId);
   const def = inst ? (_orchNodes || []).find(n => n.node_id === inst.nodeId) : null;
   return normalizeParamOptions(def && def.param_options ? def.param_options[key] : null);
+}
+
+// 参数引用了多组公共可选值时的组；只有一组时返回空，编排页直接选值
+function orchParamOptionGroups(instanceId, key) {
+  const inst = (window._orchNodeInstances || []).find(i => i.instanceId === instanceId);
+  const def = inst ? (_orchNodes || []).find(n => n.node_id === inst.nodeId) : null;
+  return (def && def.param_option_groups && def.param_option_groups[key]) || [];
+}
+
+let _orchLastOptionGroup = ''; // 当前链上次选的组，新加的节点默认用它
+
+// 还没选组的参数用哪组：已有值只属于一组时就是那组；没有值时用这条链上次选的组（没选过则取链里用得最多的）
+function guessOrchOptionGroup(groups, picked) {
+  if (picked.length) {
+    const fit = groups.filter(g => picked.every(v => g.options.includes(v)));
+    return fit.length === 1 ? fit[0].key : '';
+  }
+  const has = key => groups.some(g => g.key === key);
+  if (has(_orchLastOptionGroup)) return _orchLastOptionGroup;
+  const count = {};
+  Object.values(_orchParamPreset).forEach(kv => Object.values(kv).forEach(p => {
+    if (p && has(p.options_group)) count[p.options_group] = (count[p.options_group] || 0) + 1;
+  }));
+  return Object.keys(count).sort((a, b) => count[b] - count[a])[0] || '';
+}
+
+// 换组：新组里也有的值保留，其余去掉并提示
+function onOrchOptionGroupChange(sel) {
+  const field = sel.closest('.override-field');
+  const nodeId = field.getAttribute('data-node'), key = field.getAttribute('data-key');
+  const group = orchParamOptionGroups(nodeId, key).find(g => g.key === sel.value);
+  if (!group) return;
+  const multi = orchParamDefType(nodeId, key) === 'slice';
+  const picked = optSelectedValues(field.querySelector('.param-value-input').value, multi);
+  const kept = picked.filter(v => group.options.includes(v));
+  const dropped = picked.filter(v => !kept.includes(v));
+  _orchLastOptionGroup = group.key;
+  storeParamPreset(); // 先按当前界面暂存，所选的组随之写入
+  renderFixedInput(field.querySelector('.param-value-slot'), !kept.length ? '' : multi ? optMultiValue(kept, group.options) : kept[0]);
+  storeParamPreset();
+  field.querySelector('.param-option-group').focus({ preventScroll: true });
+  if (dropped.length) showToast('「' + group.name + '」里没有 ' + dropped.join('、') + '，已去掉', 'info');
 }
 
 function onOrchOptionPicked(input) {
@@ -10466,6 +10573,13 @@ function onOrchRefNodeFieldChange(sel) {
   storeParamPreset();
 }
 
+// 自动填入的固定配置写入暂存：没改过任何参数就保存时，也要带上
+function saveOrchFixedPreset(nodeId, key, patch) {
+  if (!_orchParamPreset[nodeId]) _orchParamPreset[nodeId] = {};
+  _orchParamPreset[nodeId][key] = Object.assign({ private: false, type: orchParamDefType(nodeId, key), label: '', required: false, description: '', policy: 'frontend' },
+    _orchParamPreset[nodeId][key], { key, src: PARAM_SRC_FIXED }, patch);
+}
+
 function renderFixedInput(slot, value, placeholder) {
   // 固定配置输入框独占整行，与来源选择框换行展示
   slot.style.flex = '1 1 100%';
@@ -10475,7 +10589,30 @@ function renderFixedInput(slot, value, placeholder) {
   const options = field ? orchParamOptions(field.getAttribute('data-node'), key) : [];
   if (options.length) {
     // 设置了可选值：只能选择，类型跟随参数定义，不可手动修改
-    slot.innerHTML = optSelectHtml('param-value-input', options, value, { oninput: 'onOrchOptionPicked(this)', label: key, style: 'flex:1;min-width:200px' });
+    const nodeId = field.getAttribute('data-node');
+    const multi = orchParamDefType(nodeId, key) === 'slice';
+    // slice 一条都不选时按 [] 保存；节点参数有默认值时先不填，避免盖掉默认值
+    if (multi && !value) {
+      const inst = (window._orchNodeInstances || []).find(i => i.instanceId === nodeId);
+      const def = (inst && getOrchInstanceParams(inst).find(p => p.key === key)) || {};
+      if (!def.value || !def.value.length) {
+        value = '[]';
+        saveOrchFixedPreset(nodeId, key, { value, type: 'slice' });
+      }
+    }
+    // 引用了多组：先选组，再从这组里选值
+    const groups = orchParamOptionGroups(nodeId, key);
+    let group = null;
+    let groupHtml = '';
+    if (groups.length > 1) {
+      const saved = ((_orchParamPreset[nodeId] || {})[key] || {}).options_group;
+      group = groups.find(g => g.key === saved) || groups.find(g => g.key === guessOrchOptionGroup(groups, optSelectedValues(value, multi)));
+      if (group && group.key !== saved) saveOrchFixedPreset(nodeId, key, { value: value || '', options_group: group.key });
+      groupHtml = `<select class="param-option-group${group ? '' : ' is-empty'}" aria-label="${esc(key)} 的组" title="先选组，再从这组里选值" onchange="onOrchOptionGroupChange(this)">` +
+        (group ? '' : '<option value="" selected disabled>请选择组</option>') +
+        groups.map(g => `<option value="${esc(g.key)}"${g === group ? ' selected' : ''}>${esc(g.name)}</option>`).join('') + '</select>';
+    }
+    slot.innerHTML = groupHtml + optSelectHtml('param-value-input', group ? group.options : options, value, { multi, fill: true, disabled: groups.length > 1 && !group, emptyText: groups.length > 1 && !group ? '先选择组' : '', oninput: 'onOrchOptionPicked(this)', label: key, style: 'flex:1;min-width:200px' });
     const typeSel = field.querySelector('.param-type');
     if (typeSel) typeSel.disabled = true;
     return;
@@ -10669,6 +10806,8 @@ function storeParamPreset() {
       src, value, private: isPrivate, type: ptype,
       key: key, label: plabel, required: prequired, description: pdesc, policy: 'frontend'
     };
+    const groupSel = field.querySelector('.param-option-group');
+    if (groupSel && groupSel.value) _orchParamPreset[nodeId][key].options_group = groupSel.value;
   });
 }
 
@@ -10717,6 +10856,7 @@ function collectOrchParamOverrides() {
       const rr = isReturn ? ((_orchRootResponses || []).find(r => (r.key || '') === key)) : null;
       if (!result[nodeId]) result[nodeId] = {};
       const entry = { src: finalSrc, value: finalVal, private: !!isPrivate, type: keys[key].type || '' };
+      if (finalSrc === PARAM_SRC_FIXED && keys[key].options_group) entry.options_group = keys[key].options_group;
       if (isReturn) {
         // 像普通 Activity 节点一样保存完整的参数记录（key/label/type/required/policy/value/description）
         entry.key = key;
@@ -10737,6 +10877,7 @@ function collectOrchParamOverrides() {
 function applyOrchParamOverrides(saved) {
   _orchParamPreset = {};
   _orchFixedSeeded = {};
+  _orchLastOptionGroup = '';
   if (!saved) return;
   try {
     const obj = typeof saved === 'string' ? JSON.parse(saved) : saved;
@@ -10753,7 +10894,8 @@ function applyOrchParamOverrides(saved) {
           _orchParamPreset[nodeId][key] = {
             src, value, private: !!raw.private, type: raw.type || '',
             key: raw.key || key, label: raw.label || '', required: !!raw.required,
-            description: raw.description || '', policy: raw.policy || 'frontend'
+            description: raw.description || '', policy: raw.policy || 'frontend',
+            options_group: raw.options_group || ''
           };
         } else {
           // 旧格式：纯值，按格式推断
@@ -13188,7 +13330,8 @@ function argRenderArgInput(key, bind, argCtx) {
     const argDef = argCtx.argDef || {};
     if ((argDef.options || []).length) {
       // 该参数设置了可选值：固定配置只能选择，类型跟随参数定义（选中后还原），不可手动修改
-      return optSelectHtml('arg-val', argDef.options, valVal, { emptyText: defVal ? '不选则用活动默认值' : '请选择', oninput: 'onArgOptionPicked(this)', label: key, style: 'flex:1' }) +
+      const multi = argDefaultBindType(argDef.type) === 'slice';
+      return optSelectHtml('arg-val', argDef.options, valVal || (multi && !defVal ? '[]' : ''), { multi, fill: true, emptyText: defVal ? '不选则用活动默认值' : '请选择', oninput: 'onArgOptionPicked(this)', label: key, style: 'flex:1' }) +
         typeSel.replace('<select ', '<select disabled data-def-type="' + escAttr(argDefaultBindType(argDef.type)) + '" ');
     }
     return '<input class="arg-val" value="' + escAttr(valVal) + '" placeholder="' + escAttr(ph) + '" oninput="syncActivityConfig()" style="flex:1;min-width:0;padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:.78rem">' + typeSel;

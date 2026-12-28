@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,14 +53,14 @@ func (s *WorkflowService) UpdateOptionSet(ctx context.Context, def *workflow.Opt
 	if err != nil {
 		return fmt.Errorf("list option sets: %w", err)
 	}
-	oldSets := optionSetValues(sets)
-	if _, ok := oldSets[def.Key]; !ok {
+	idx := slices.IndexFunc(sets, func(set *workflow.OptionSetDef) bool { return set.Key == def.Key })
+	if idx < 0 {
 		return workflow.ErrOptionSetNotFound
 	}
 	if !confirmed {
-		newSets := optionSetValues(sets)
-		newSets[def.Key] = def.Options
-		used, err := s.findInvalidatedValues(ctx, def.Project, oldSets, newSets)
+		newSets := slices.Clone(sets)
+		newSets[idx] = def
+		used, err := s.findInvalidatedValues(ctx, def.Project, sets, newSets)
 		if err != nil {
 			return err
 		}
@@ -100,9 +101,11 @@ func (s *WorkflowService) checkActivityOptionRefs(ctx context.Context, def *work
 		return fmt.Errorf("list option sets: %w", err)
 	}
 	values := optionSetValues(sets)
-	for param, key := range refs {
-		if _, ok := values[key]; !ok {
-			return fmt.Errorf("%w：参数 %s 引用的 %s", workflow.ErrOptionSetNotFound, param, key)
+	for param, keys := range refs {
+		for _, key := range keys {
+			if _, ok := values[key]; !ok {
+				return fmt.Errorf("%w：参数 %s 引用的 %s", workflow.ErrOptionSetNotFound, param, key)
+			}
 		}
 	}
 	return nil
@@ -110,7 +113,7 @@ func (s *WorkflowService) checkActivityOptionRefs(ctx context.Context, def *work
 
 // findInvalidatedValues 找出公共可选值从 oldSets 改成 newSets 后不再可选、但链里仍在用的值，
 // 检查根链草稿、子链和各根链当前生效的发布版本。
-func (s *WorkflowService) findInvalidatedValues(ctx context.Context, project string, oldSets, newSets map[string][]string) ([]string, error) {
+func (s *WorkflowService) findInvalidatedValues(ctx context.Context, project string, oldSets, newSets []*workflow.OptionSetDef) ([]string, error) {
 	activities, err := s.activityRepo.List(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("list activities: %w", err)
@@ -119,7 +122,10 @@ func (s *WorkflowService) findInvalidatedValues(ctx context.Context, project str
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
-	oldOptions, newOptions := nodeOptionMap(nodes, activities, oldSets), nodeOptionMap(nodes, activities, newSets)
+	fillNodeParamOptions(nodes, activities, oldSets)
+	oldOptions := nodeParamOptions(nodes)
+	fillNodeParamOptions(nodes, activities, newSets)
+	newOptions := nodeParamOptions(nodes)
 
 	var used []string
 	collect := func(title, nodeIDs, overridesJSON string) error {
@@ -185,24 +191,38 @@ func optionSetValues(sets []*workflow.OptionSetDef) map[string][]string {
 	return out
 }
 
-// activityOptionMap 各 Activity 参数的可选值，引用公共可选值的已换成实际列表；key 为 ActivityOptionKey。
-func activityOptionMap(activities []*workflow.ActivityDef, sets map[string][]string) map[string]map[string][]string {
-	out := make(map[string]map[string][]string)
+// fillNodeParamOptions 按 Activity 的参数定义算出各节点参数的可选值和组
+func fillNodeParamOptions(nodes []*workflow.NodeDef, activities []*workflow.ActivityDef, sets []*workflow.OptionSetDef) {
+	values := optionSetValues(sets)
+	options := make(map[string]map[string][]string)
+	groups := make(map[string]map[string][]workflow.OptionGroup)
 	for _, a := range activities {
-		if opts := workflow.ResolveActivityParamOptions(a.Arguments, sets); opts != nil {
-			out[workflow.ActivityOptionKey(a.ActNamespace, a.ActName)] = opts
+		key := workflow.ActivityOptionKey(a.ActNamespace, a.ActName)
+		if opts := workflow.ResolveActivityParamOptions(a.Arguments, values); opts != nil {
+			options[key] = opts
+		}
+		if g := workflow.ResolveActivityOptionGroups(a.Arguments, sets); g != nil {
+			groups[key] = g
 		}
 	}
-	return out
+	for _, n := range nodes {
+		n.ParamOptions = n.ResolveParamOptions(options)
+		n.ParamOptionGroups = n.ResolveParamOptionGroups(groups, n.ParamOptions)
+	}
 }
 
-// nodeOptionMap 各节点参数的可选值：节点 ID -> 参数 key -> 可选值
-func nodeOptionMap(nodes []*workflow.NodeDef, activities []*workflow.ActivityDef, sets map[string][]string) map[string]map[string][]string {
-	options := activityOptionMap(activities, sets)
-	out := make(map[string]map[string][]string)
+// nodeParamOptions 取出各节点已算好的可选值
+func nodeParamOptions(nodes []*workflow.NodeDef) workflow.NodeParamOptions {
+	out := workflow.NodeParamOptions{
+		Options: make(map[string]map[string][]string),
+		Groups:  make(map[string]map[string][]workflow.OptionGroup),
+	}
 	for _, n := range nodes {
-		if opts := n.ResolveParamOptions(options); opts != nil {
-			out[n.NodeID] = opts
+		if len(n.ParamOptions) > 0 {
+			out.Options[n.NodeID] = n.ParamOptions
+		}
+		if len(n.ParamOptionGroups) > 0 {
+			out.Groups[n.NodeID] = n.ParamOptionGroups
 		}
 	}
 	return out
@@ -211,8 +231,10 @@ func nodeOptionMap(nodes []*workflow.NodeDef, activities []*workflow.ActivityDef
 func fillOptionSetRefs(sets []*workflow.OptionSetDef, activities []*workflow.ActivityDef) {
 	refs := make(map[string][]workflow.OptionSetRef)
 	for _, a := range activities {
-		for param, key := range workflow.ActivityOptionRefs(a.Arguments) {
-			refs[key] = append(refs[key], workflow.OptionSetRef{ActivityID: a.ActivityID, Name: a.Name, ParamKey: param})
+		for param, keys := range workflow.ActivityOptionRefs(a.Arguments) {
+			for _, key := range keys {
+				refs[key] = append(refs[key], workflow.OptionSetRef{ActivityID: a.ActivityID, Name: a.Name, ParamKey: param})
+			}
 		}
 	}
 	for _, set := range sets {

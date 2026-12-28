@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// 公共可选值：按项目维护一份可选值列表，Activity 参数用 arguments[].options_ref 引用它的 key，
+// 公共可选值：按项目维护一份可选值列表，Activity 参数用 arguments[].options_ref 引用它的 key（引用多份时用逗号分隔），
 // 只存引用不复制内容，改一处所有引用的参数同时生效。
 
 var (
@@ -70,22 +70,23 @@ func (d *OptionSetDef) Normalize() error {
 	return nil
 }
 
-// ActivityOptionRefs 提取 Activity 参数定义里引用的公共可选值（参数 key -> 公共可选值 key）。
-func ActivityOptionRefs(arguments json.RawMessage) map[string]string {
-	out := make(map[string]string)
+// ActivityOptionRefs 提取 Activity 参数定义里引用的公共可选值（参数 key -> 公共可选值 key 列表）。
+func ActivityOptionRefs(arguments json.RawMessage) map[string][]string {
+	out := make(map[string][]string)
 	for _, it := range parseActivityOptionItems(arguments) {
-		if ref := strings.TrimSpace(it.OptionsRef); it.Key != "" && ref != "" {
-			out[it.Key] = ref
+		if refs := it.refs(); it.Key != "" && len(refs) > 0 {
+			out[it.Key] = refs
 		}
 	}
 	return out
 }
 
 // FindNewlyInvalidValues 找出按 oldOptions 可选、按 newOptions 不再可选的固定值，参数含义同 FindParamOptionViolations。
-func FindNewlyInvalidValues(instanceIDs []string, overrides map[string]map[string]any, oldOptions, newOptions map[string]map[string][]string) []ParamOptionViolation {
+func FindNewlyInvalidValues(instanceIDs []string, overrides map[string]map[string]any, oldOptions, newOptions NodeParamOptions) []ParamOptionViolation {
 	var out []ParamOptionViolation
 	for _, v := range FindParamOptionViolations(instanceIDs, overrides, newOptions) {
-		if containsString(oldOptions[instanceBaseID(v.InstanceID)][v.Key], v.Value) {
+		allowed, _ := oldOptions.allowed(instanceBaseID(v.InstanceID), v.Key, v.GroupKey)
+		if containsString(allowed, v.Value) {
 			out = append(out, v)
 		}
 	}

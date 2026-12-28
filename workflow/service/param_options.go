@@ -8,7 +8,7 @@ import (
 	"github.com/magic-lib/go-plat-workflow/workflow"
 )
 
-// FillNodeParamOptions 给节点补上参数可选值（ParamOptions，取自节点引用的 Activity 参数定义，不入库）。
+// FillNodeParamOptions 给节点补上参数可选值和组（ParamOptions、ParamOptionGroups，取自节点引用的 Activity 参数定义，不入库）。
 func (s *WorkflowService) FillNodeParamOptions(ctx context.Context, project string, nodes []*workflow.NodeDef) error {
 	if len(nodes) == 0 {
 		return nil
@@ -21,10 +21,7 @@ func (s *WorkflowService) FillNodeParamOptions(ctx context.Context, project stri
 	if err != nil {
 		return fmt.Errorf("list option sets: %w", err)
 	}
-	options := activityOptionMap(activities, optionSetValues(sets))
-	for _, n := range nodes {
-		n.ParamOptions = n.ResolveParamOptions(options)
-	}
+	fillNodeParamOptions(nodes, activities, sets)
 	return nil
 }
 
@@ -42,13 +39,7 @@ func (s *WorkflowService) checkParamOptions(ctx context.Context, project string,
 	if err := s.FillNodeParamOptions(ctx, project, nodes); err != nil {
 		return err
 	}
-	nodeOptions := make(map[string]map[string][]string)
-	for _, n := range nodes {
-		if len(n.ParamOptions) > 0 {
-			nodeOptions[n.NodeID] = n.ParamOptions
-		}
-	}
-	violations := workflow.FindParamOptionViolations(instanceIDs, overrides, nodeOptions)
+	violations := workflow.FindParamOptionViolations(instanceIDs, overrides, nodeParamOptions(nodes))
 	if len(violations) == 0 {
 		return nil
 	}
