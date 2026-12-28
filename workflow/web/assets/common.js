@@ -8700,11 +8700,6 @@ function optMultiValue(picked, options) {
   return JSON.stringify(options.concat(picked).every(isInt) ? picked.map(Number) : picked);
 }
 
-// 按实际保存的值显示：多选显示数组，如 ["P7","P1"]
-function optSelectText(value, emptyText) {
-  return value === '[]' ? '未选择（[]）' : value || emptyText;
-}
-
 // 可选值下拉。隐藏 input 带 cls，读值方式与原来的文本框一致；选中后触发它的 input 事件。
 // opt: { multi 可多选（值为 JSON 数组）, fill 多选一个都不选时存 []（默认不存值）, disabled 不能展开, emptyText 未选时的提示, oninput 选中后执行的内联代码, style, label 无障碍名称 }
 function optSelectHtml(cls, options, value, opt) {
@@ -8712,7 +8707,7 @@ function optSelectHtml(cls, options, value, opt) {
   let val = value === null || value === undefined ? '' : (typeof value === 'object' ? JSON.stringify(value) : String(value).trim());
   if (o.multi && options.includes(val)) val = optMultiValue([val], options); // 改成 slice 之前选的单个值
   const picked = optSelectedValues(val, o.multi);
-  const text = optSelectText(val, o.emptyText || '请选择');
+  const text = val || o.emptyText || '请选择'; // 按实际保存的值显示：多选显示数组，如 ["P7","P1"]、[]
   return `<span class="opt-select${picked.some(v => !options.includes(v)) ? ' is-invalid' : ''}" data-options="${esc(JSON.stringify(options))}"${o.multi ? ' data-multi="1"' : ''}${o.fill ? ' data-fill="1"' : ''} data-empty="${esc(o.emptyText || '请选择')}"${o.style ? ` style="${esc(o.style)}"` : ''}>` +
     `<input type="hidden" class="${cls}" value="${esc(val)}"${o.oninput ? ` oninput="${esc(o.oninput)}"` : ''}>` +
     `<button type="button" class="opt-select-btn${picked.length ? '' : ' is-empty'}" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc((o.label ? o.label + '：' : '') + text)}" data-label="${esc(o.label || '')}" title="${esc(text)}" onclick="toggleOptPop(this)"${o.disabled ? ' disabled' : ''}>` +
@@ -8877,7 +8872,7 @@ function setOptSelectValue(box, value) {
   const btn = box.querySelector('.opt-select-btn');
   const picked = optSelectedValues(value, box.hasAttribute('data-multi'));
   const options = optSelectOptions(box);
-  const text = optSelectText(value, box.getAttribute('data-empty') || '');
+  const text = value || box.getAttribute('data-empty') || '';
   const label = btn.getAttribute('data-label');
   box.querySelector('input[type="hidden"]').value = value;
   btn.querySelector('.opt-select-text').textContent = text;
