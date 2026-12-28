@@ -3093,7 +3093,9 @@ function hideHbPop() {
 }
 
 // 打开 activity 编辑弹窗
-function openActivityModal(act) {
+async function openActivityModal(act) {
+  // 参数的「可选值来源」要列出当前项目的公共可选值，每次打开都取最新的
+  try { await loadOptionSets(); } catch (e) { showToast('加载公共可选值失败: ' + e.message, 'error'); return; }
   const isEdit = !!act;
   document.getElementById('act-modal-title').innerHTML = (isEdit ? '编辑 Activity' : '新建 Activity') + '<button class="modal-close" onclick="closeActivityModal()" title="关闭">&times;</button>';
   document.getElementById('act-is-edit').value = isEdit ? '1' : '0';
@@ -3129,7 +3131,7 @@ function openActivityModal(act) {
   let args = act ? act.arguments : null;
   if (typeof args === 'string') { try { args = JSON.parse(args); } catch(e) { args = null; } }
   if (Array.isArray(args) && args.length > 0) {
-    args.forEach(p => addActParamRow(p.key, p.label, p.type, p.required, p.value !== undefined && p.value !== null ? p.value : p.default_value, p.description, p.policy, p.options));
+    args.forEach(p => addActParamRow(p.key, p.label, p.type, p.required, p.value !== undefined && p.value !== null ? p.value : p.default_value, p.description, p.policy, p.options, p.options_ref));
   }
   // Responses 保持为 JSON 字符串
   let resp = act ? act.responses : null;
@@ -3342,7 +3344,7 @@ async function copyActivitiesToProject() {
       activity_type: src.activity_type || '',
       kind: src.kind || '',
       http_config: src.http_config || '',
-      arguments: src.arguments || null,
+      arguments: inlineSharedOptions(src),
       arg_template: src.arg_template || '',
       responses: src.responses || null,
       status: src.status || 1,
@@ -6110,7 +6112,7 @@ function clearOutputRows() {
 // ============================================================
 let actParamSeq = 0;
 
-function addActParamRow(key, label, type, required, value, description, policy, options) {
+function addActParamRow(key, label, type, required, value, description, policy, options, optionsRef) {
   actParamSeq++;
   const container = document.getElementById('act-params-container');
   const emptyEl = document.getElementById('act-param-rows-empty');
@@ -6143,8 +6145,10 @@ function addActParamRow(key, label, type, required, value, description, policy, 
     <button class="btn btn-sm btn-outline param-options-btn" type="button" aria-expanded="false" onclick="toggleActParamOptions(this)" title="设置后，节点和编排里只能从这些值中选择">可选值</button>
     <button class="btn-remove-param" onclick="removeActParamRow('act-param-row-${actParamSeq}')" title="删除此参数">&times;</button>
     <div class="param-options-panel" hidden>
+      <select class="param-options-source" aria-label="可选值来源" onchange="onActParamOptionsInput(this)">${optionSourceHtml(optionsRef)}</select>
+      <div class="param-options-shared" hidden></div>
       <textarea class="param-options-text" rows="5" aria-label="可选值，每行一个" placeholder="每行一个可选值，可整段粘贴" oninput="onActParamOptionsInput(this)">${esc(normalizeParamOptions(options).join('\n'))}</textarea>
-      <div class="param-options-hint">每行一个，保存时自动去掉空行和重复项。设置后，节点和编排里这个参数的固定值只能从中选择；留空表示不限制。</div>
+      <div class="param-options-hint"></div>
     </div>
   `;
   container.appendChild(row);
@@ -6184,7 +6188,9 @@ function collectActParams() {
     }
     const item = { key, label, type, required, policy, value: value === '' ? '' : value, description };
     const options = actParamRowOptions(row);
-    if (options.length) item.options = options;
+    const optionsRef = row.querySelector('.param-options-source').value;
+    if (optionsRef) item.options_ref = optionsRef;
+    else if (options.length) item.options = options;
     params.push(item);
   });
   return params;
@@ -8660,7 +8666,7 @@ function addOrchConnRow(fromId, toId, connType) {
 
 // ============================================================
 // 参数可选值
-// 可选值只在 Activity 参数定义（arguments[].options）里维护；节点参数顺着「Activity 参数 → 引用节点」的绑定自动继承，
+// 可选值在 Activity 参数定义里维护：自己填写（arguments[].options）或引用公共可选值（arguments[].options_ref）；节点参数顺着「Activity 参数 → 引用节点」的绑定自动继承，
 // 编排页用后端算好的 param_options。设置了可选值的参数，固定值只能从下拉里选。
 // ============================================================
 
@@ -8769,7 +8775,7 @@ function renderOptPopList() {
   const clear = cur && !q ? '<div class="opt-pop-item opt-pop-clear" role="option" aria-selected="false" data-value="">清空选择</div>' : '';
   list.innerHTML = clear + (items.map(v =>
     `<div class="opt-pop-item${v === cur ? ' is-current' : ''}" role="option" aria-selected="${v === cur}" data-value="${esc(v)}">${esc(v)}</div>`).join('') ||
-    '<div class="opt-pop-none">没有匹配的可选值。需要新值时，请到 Activity 的参数里添加</div>');
+    '<div class="opt-pop-none">没有匹配的可选值。需要新值时，请到 Activity 的参数或公共可选值里添加</div>');
   markOptPopActive();
 }
 
@@ -8841,8 +8847,172 @@ function setParamDefaultControl(row, options) {
     : `<input class="param-default" placeholder="默认值" value="${esc(cur.value)}">`;
 }
 
+// ---- 公共可选值 ----
+let _optionSets = [];        // 当前项目的公共可选值
+let _optionSetEditing = null; // 正在编辑的那份；新建时为 null
+let _optionSetConfirmed = false; // 去掉的值仍在使用，用户已看到提示
+
+async function loadOptionSets() {
+  _optionSets = await api('/api/option-sets') || [];
+}
+
+function optionSetValues(key) {
+  const set = _optionSets.find(s => s.key === key);
+  return set ? set.options : [];
+}
+
+// Activity 参数「可选值来源」的选项
+function optionSourceHtml(ref) {
+  const known = !ref || _optionSets.some(s => s.key === ref);
+  return '<option value="">自己填写</option>' +
+    _optionSets.map(s => `<option value="${esc(s.key)}"${s.key === ref ? ' selected' : ''}>引用公共：${esc(s.name)}（${esc(s.key)}）</option>`).join('') +
+    (known ? '' : `<option value="${esc(ref)}" selected>引用公共：${esc(ref)}（已不存在）</option>`);
+}
+
+// 复制到别的项目时，目标项目不一定有这份公共可选值，把引用换成实际列表
+function inlineSharedOptions(act) {
+  let args = act.arguments;
+  if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { return act.arguments; } }
+  if (!Array.isArray(args)) return act.arguments || null;
+  return args.map(p => {
+    if (!p || !p.options_ref) return p;
+    const { options_ref, ...rest } = p;
+    return { ...rest, options: (act.param_options || {})[p.key] || [] };
+  });
+}
+
+async function openOptionSetModal() {
+  if (!getProject()) { showToast('请先选择项目', 'error'); return; }
+  showOptionSetList();
+  document.getElementById('option-set-rows').innerHTML = '<div class="empty-state">加载中...</div>';
+  document.getElementById('option-set-overlay').classList.add('show');
+  await reloadOptionSetRows();
+}
+
+function closeOptionSetModal() {
+  if (!document.getElementById('option-set-form').hidden && optionSetFormChanged() &&
+      !window.confirm('修改还没有保存，确定关闭吗？')) return;
+  document.getElementById('option-set-overlay').classList.remove('show');
+}
+
+function showOptionSetList() {
+  document.getElementById('option-set-title').textContent = '公共可选值';
+  document.getElementById('option-set-list').hidden = false;
+  document.getElementById('option-set-form').hidden = true;
+}
+
+async function reloadOptionSetRows() {
+  const box = document.getElementById('option-set-rows');
+  try { await loadOptionSets(); } catch (e) {
+    box.innerHTML = '<div class="empty-state">加载失败：' + esc(e.message) + '</div>';
+    return;
+  }
+  if (!_optionSets.length) {
+    box.innerHTML = '<div class="empty-state">还没有公共可选值。多个 Activity 的参数要用同一份列表时，点「新建」建一份，再到参数的「可选值」里引用。</div>';
+    return;
+  }
+  box.innerHTML = _optionSets.map(s => {
+    const refs = s.refs || [];
+    const tip = refs.map(r => r.activity_id + ' ' + r.name + ' 的参数 ' + r.param_key).join('\n');
+    return `<div class="option-set-row">
+      <div class="option-set-info">
+        <div><strong>${esc(s.name)}</strong> <code>${esc(s.key)}</code></div>
+        ${s.remark ? `<div class="option-set-remark">${esc(s.remark)}</div>` : ''}
+        <div class="option-set-meta" title="${esc(tip)}">${s.options.length} 个可选值 · ${refs.length ? '被 ' + esc([...new Set(refs.map(r => r.activity_id))].join('、')) + ' 引用' : '还没有被引用'}</div>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline" onclick="editOptionSet('${escAttr(s.key)}')" aria-label="编辑 ${esc(s.name)}">编辑</button>
+      <button type="button" class="btn btn-sm btn-danger" onclick="deleteOptionSet('${escAttr(s.key)}')" aria-label="删除 ${esc(s.name)}"${refs.length ? ' disabled title="还在被引用，先到 Activity 参数里取消引用再删除"' : ''}>删除</button>
+    </div>`;
+  }).join('');
+}
+
+function editOptionSet(key) {
+  const s = _optionSets.find(x => x.key === key) || null;
+  _optionSetEditing = s;
+  document.getElementById('option-set-title').textContent = s ? '编辑公共可选值' : '新建公共可选值';
+  document.getElementById('option-set-name').value = s ? s.name : '';
+  const keyInput = document.getElementById('option-set-key');
+  keyInput.value = s ? s.key : '';
+  keyInput.readOnly = !!s;
+  document.getElementById('option-set-remark').value = s ? s.remark : '';
+  document.getElementById('option-set-options').value = s ? s.options.join('\n') : '';
+  const refs = s ? (s.refs || []) : [];
+  document.getElementById('option-set-refs').textContent = refs.length
+    ? '引用它的参数：' + refs.map(r => r.activity_id + ' ' + r.name + '（' + r.param_key + '）').join('、') + '。保存后立即生效，不用重新发布。'
+    : '';
+  document.getElementById('option-set-save').disabled = false;
+  resetOptionSetConfirm();
+  document.getElementById('option-set-list').hidden = true;
+  document.getElementById('option-set-form').hidden = false;
+  document.getElementById('option-set-name').focus();
+}
+
+function optionSetFormValue() {
+  const val = id => document.getElementById(id).value.trim();
+  return {
+    name: val('option-set-name'), key: val('option-set-key'), remark: val('option-set-remark'),
+    options: normalizeParamOptions(document.getElementById('option-set-options').value.split('\n')),
+  };
+}
+
+function optionSetFormChanged() {
+  const s = _optionSetEditing || { name: '', key: '', remark: '', options: [] };
+  return JSON.stringify(optionSetFormValue()) !== JSON.stringify({ name: s.name, key: s.key, remark: s.remark, options: s.options });
+}
+
+function backToOptionSetList() {
+  if (optionSetFormChanged() && !window.confirm('修改还没有保存，确定返回吗？')) return;
+  showOptionSetList();
+}
+
+// 内容又改了，之前的「仍然保存」确认作废
+function resetOptionSetConfirm() {
+  _optionSetConfirmed = false;
+  document.getElementById('option-set-msg').hidden = true;
+  document.getElementById('option-set-save').textContent = _optionSetEditing ? '保存修改' : '新建';
+  document.getElementById('option-set-count').textContent = '每行一个，自动去掉空行和重复项，当前 ' + optionSetFormValue().options.length + ' 个。';
+}
+
+async function saveOptionSet() {
+  const btn = document.getElementById('option-set-save');
+  const msg = document.getElementById('option-set-msg');
+  const editing = _optionSetEditing;
+  const body = { ...optionSetFormValue(), version: editing ? editing.version : 0, confirmed: _optionSetConfirmed };
+  btn.disabled = true;
+  try {
+    await api('/api/option-sets' + (editing ? '/' + encodeURIComponent(editing.key) : ''), {
+      method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    showToast(editing ? '修改已保存' : '公共可选值已新建', 'success');
+    showOptionSetList();
+    await reloadOptionSetRows();
+    loadActivities(); // 节点页用的是 Activity 缓存里换算好的可选值
+  } catch (e) {
+    const inUse = e.code === 'option_value_in_use';
+    msg.textContent = inUse
+      ? e.message + '\n\n保存后这些链照常执行，用的还是旧文字；要换成新文字，请到编排页重新选择并发布。'
+      : e.message;
+    msg.hidden = false;
+    _optionSetConfirmed = inUse;
+    if (inUse) btn.textContent = '仍然保存';
+    msg.scrollIntoView({ block: 'nearest' });
+  } finally { btn.disabled = false; }
+}
+
+async function deleteOptionSet(key) {
+  const s = _optionSets.find(x => x.key === key);
+  if (!s || !window.confirm('确定删除公共可选值「' + s.name + '」（' + key + '）吗？删除后不能恢复。')) return;
+  try {
+    await api('/api/option-sets/' + encodeURIComponent(key), { method: 'DELETE' });
+    showToast('公共可选值已删除', 'success');
+  } catch (e) { showToast('删除失败: ' + e.message, 'error'); }
+  await reloadOptionSetRows();
+}
+
 // ---- Activity 编辑页：维护可选值 ----
 function actParamRowOptions(row) {
+  const ref = row.querySelector('.param-options-source').value;
+  if (ref) return optionSetValues(ref);
   const ta = row.querySelector('.param-options-text');
   return normalizeParamOptions(ta ? ta.value.split('\n') : []);
 }
@@ -8852,22 +9022,34 @@ function toggleActParamOptions(btn) {
   panel.hidden = !panel.hidden;
   btn.setAttribute('aria-expanded', String(!panel.hidden));
   if (!panel.hidden) {
-    panel.querySelector('textarea').focus({ preventScroll: true });
+    const ta = panel.querySelector('textarea');
+    (ta.hidden ? panel.querySelector('.param-options-source') : ta).focus({ preventScroll: true });
     panel.scrollIntoView({ block: 'nearest' });
   }
 }
 
-// 可选值改动后：更新按钮上的数量，并把默认值切成下拉 / 文本框
-function onActParamOptionsInput(ta) {
-  const row = ta.closest('.param-row');
+// 可选值或来源改动后：切换「自己填写 / 引用公共」的内容，更新按钮上的数量，并把默认值切成下拉 / 文本框
+function onActParamOptionsInput(el) {
+  const row = el.closest('.param-row');
+  const ref = row.querySelector('.param-options-source').value;
   const options = actParamRowOptions(row);
-  row.querySelector('.param-options-btn').textContent = options.length ? '可选值 (' + options.length + ')' : '可选值';
+  row.querySelector('.param-options-btn').textContent = (ref ? '引用公共' : '可选值') + (options.length ? ' (' + options.length + ')' : '');
+  row.querySelector('.param-options-text').hidden = !!ref;
+  const shared = row.querySelector('.param-options-shared');
+  shared.hidden = !ref;
+  shared.textContent = options.join('\n');
+  row.querySelector('.param-options-hint').textContent = ref
+    ? '内容跟随公共可选值，这里只能查看；要增减请到 Activities 页面的「公共可选值」里改，所有引用的参数会一起变。'
+    : '每行一个，保存时自动去掉空行和重复项。设置后，节点和编排里这个参数的固定值只能从中选择；留空表示不限制。';
   setParamDefaultControl(row, options);
 }
 
 // 默认值不在可选值里的参数，返回提示文案；都合规返回空串
 function actParamDefaultError(params) {
-  const bad = params.find(p => p.options && p.value !== '' && !p.options.includes(String(p.value)));
+  const bad = params.find(p => {
+    const options = p.options_ref ? optionSetValues(p.options_ref) : (p.options || []);
+    return options.length && p.value !== '' && !options.includes(String(p.value));
+  });
   return bad ? '参数 ' + bad.key + ' 的默认值「' + bad.value + '」不在可选值中，请重新选择或清空默认值' : '';
 }
 
@@ -8880,10 +9062,14 @@ function activityArgDef(actItem, key) {
   let params = act ? act.arguments : null;
   if (typeof params === 'string') { try { params = JSON.parse(params || '[]'); } catch (e) { params = []; } }
   const def = (Array.isArray(params) ? params : []).find(p => p && p.key === key) || {};
-  return { activityId: act ? act.activity_id : '', type: def.type || def.value_type || '', options: normalizeParamOptions(def.options) };
+  return {
+    from: def.options_ref ? '公共可选值 ' + def.options_ref : (act ? act.activity_id : ''),
+    type: def.type || def.value_type || '',
+    options: normalizeParamOptions(act && act.param_options ? act.param_options[key] : null), // 后端已把引用换成实际列表
+  };
 }
 
-// 当前表单里各节点参数继承到的可选值：{ 参数 key: { options, from: [activity_id] } }
+// 当前表单里各节点参数继承到的可选值：{ 参数 key: { options, from: [来源] } }
 // 规则与后端 NodeDef.ResolveParamOptions 一致：多处引用取交集，交集为空则不限制
 function nodeFormParamOptions() {
   const out = {};
@@ -8898,10 +9084,10 @@ function nodeFormParamOptions() {
       const def = activityArgDef(row, key);
       if (!def.options.length) return;
       const cur = out[m[1]];
-      if (!cur) out[m[1]] = { options: def.options, from: [def.activityId] };
+      if (!cur) out[m[1]] = { options: def.options, from: [def.from] };
       else {
         cur.options = cur.options.filter(v => def.options.includes(v));
-        if (!cur.from.includes(def.activityId)) cur.from.push(def.activityId);
+        if (!cur.from.includes(def.from)) cur.from.push(def.from);
       }
     });
   });
@@ -8922,7 +9108,7 @@ function refreshNodeParamOptions() {
       note.className = 'param-options-note';
       row.appendChild(note);
     }
-    note.textContent = '可选值（' + info.options.length + ' 个）来自 ' + info.from.join('、') + '，编排时直接选择；要增减请编辑该 Activity';
+    note.textContent = '可选值（' + info.options.length + ' 个）来自 ' + info.from.join('、') + '，编排时直接选择；要增减请到来源处修改';
   });
 }
 

@@ -973,6 +973,8 @@ type ActivityDef struct {
 	HTTPConfig string `json:"http_config,omitempty"`
 	// Arguments 默认参数绑定配置，JSON 格式（[]*param.BindConfig 数组）
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// ParamOptions 各参数的可选值（参数 key -> 可选值），引用公共可选值的已换成实际列表；列表接口实时计算，不入库
+	ParamOptions map[string][]string `json:"param_options,omitempty"`
 	// ArgTemplate 参数模板字符串，支持 {{id.responses.field}} 语法
 	ArgTemplate string `json:"arg_template,omitempty"`
 	// Responses 自定义返回值映射，JSON 格式

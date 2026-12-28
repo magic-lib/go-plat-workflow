@@ -17,12 +17,11 @@ func (s *WorkflowService) FillNodeParamOptions(ctx context.Context, project stri
 	if err != nil {
 		return fmt.Errorf("list activities: %w", err)
 	}
-	options := make(map[string]map[string][]string)
-	for _, a := range activities {
-		if opts := workflow.ActivityParamOptions(a.Arguments); opts != nil {
-			options[workflow.ActivityOptionKey(a.ActNamespace, a.ActName)] = opts
-		}
+	sets, err := s.optionSetRepo.List(ctx, project)
+	if err != nil {
+		return fmt.Errorf("list option sets: %w", err)
 	}
+	options := activityOptionMap(activities, optionSetValues(sets))
 	for _, n := range nodes {
 		n.ParamOptions = n.ResolveParamOptions(options)
 	}

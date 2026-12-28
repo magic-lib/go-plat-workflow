@@ -10,7 +10,7 @@ import (
 	"github.com/magic-lib/go-plat-utils/conv"
 )
 
-// 参数可选值：只在 Activity 的参数定义（arguments[].options）里维护一份，
+// 参数可选值：在 Activity 的参数定义里维护，自己填写（arguments[].options）或引用公共可选值（arguments[].options_ref），
 // 节点参数顺着「Activity 参数 → 引用节点参数」的绑定关系自动继承，不在节点或链上另存副本。
 
 // ErrParamValueNotInOptions 编排里新填的固定值不在参数的可选值列表中
@@ -24,30 +24,23 @@ func ActivityOptionKey(actNamespace, actName string) string {
 	return actNamespace + "|" + actName
 }
 
-// ActivityParamOptions 提取 Activity 参数定义里的可选值（参数 key -> 可选值），去掉空白项与重复项。
+// ActivityParamOptions 提取 Activity 参数定义里自己填写的可选值（参数 key -> 可选值），去掉空白项与重复项。
 // 没有任何参数设置可选值时返回 nil。
 func ActivityParamOptions(arguments json.RawMessage) map[string][]string {
-	var items []struct {
-		Key     string `json:"key"`
-		Options []any  `json:"options"`
-	}
-	if err := json.Unmarshal(unwrapJSONString(arguments), &items); err != nil {
-		return nil
-	}
+	return ResolveActivityParamOptions(arguments, nil)
+}
+
+// ResolveActivityParamOptions 同 ActivityParamOptions，并把引用公共可选值（options_ref）的参数换成 sets 里的列表。
+// sets 为公共可选值 key -> 可选值；引用的公共可选值不存在时不限制。
+func ResolveActivityParamOptions(arguments json.RawMessage, sets map[string][]string) map[string][]string {
 	var out map[string][]string
-	for _, it := range items {
+	for _, it := range parseActivityOptionItems(arguments) {
 		if it.Key == "" {
 			continue
 		}
-		seen := make(map[string]bool, len(it.Options))
-		opts := make([]string, 0, len(it.Options))
-		for _, o := range it.Options {
-			s := strings.TrimSpace(conv.String(o))
-			if s == "" || seen[s] {
-				continue
-			}
-			seen[s] = true
-			opts = append(opts, s)
+		opts := sets[strings.TrimSpace(it.OptionsRef)]
+		if strings.TrimSpace(it.OptionsRef) == "" {
+			opts = normalizeOptions(it.Options)
 		}
 		if len(opts) == 0 {
 			continue
@@ -56,6 +49,35 @@ func ActivityParamOptions(arguments json.RawMessage) map[string][]string {
 			out = make(map[string][]string)
 		}
 		out[it.Key] = opts
+	}
+	return out
+}
+
+type activityOptionItem struct {
+	Key        string `json:"key"`
+	Options    []any  `json:"options"`
+	OptionsRef string `json:"options_ref"`
+}
+
+func parseActivityOptionItems(arguments json.RawMessage) []activityOptionItem {
+	var items []activityOptionItem
+	if err := json.Unmarshal(unwrapJSONString(arguments), &items); err != nil {
+		return nil
+	}
+	return items
+}
+
+// normalizeOptions 去掉首尾空格、空白项与重复项
+func normalizeOptions[T any](list []T) []string {
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, o := range list {
+		s := strings.TrimSpace(conv.String(o))
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
 	}
 	return out
 }
