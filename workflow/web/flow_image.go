@@ -416,7 +416,7 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 				kind = def.Kind
 			}
 			expr := ""
-			if typ == "custom/Activity" || typ == "custom/CondSwitch" {
+			if typ == "custom/Activity" || typ == "custom/CondSwitch" || typ == "custom/RootChainCall" {
 				if v, ok := switchOv[id]; ok {
 					expr = flowAnyString(v)
 				} else if nc, ok := cfg["node_config"].(map[string]any); ok {

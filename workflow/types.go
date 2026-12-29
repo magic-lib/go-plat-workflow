@@ -58,6 +58,8 @@ var (
 	ErrSubChainReferencedByRootChain = fmt.Errorf("workflow: sub chain referenced by enabled root chain, cannot delete or disable")
 	// ErrSubChainPublishedNeedConfirm 子链被根链的当前发布版本引用（直接或经嵌套子链），修改后需重新保存并发布根链才生效，需调用方确认后再保存
 	ErrSubChainPublishedNeedConfirm = fmt.Errorf("workflow: sub chain referenced by published root chain, confirm required")
+	// ErrSubChainCallsRootChain 子链里有调用根链的节点，禁止保存（子链不能引用根链，避免循环调用）
+	ErrSubChainCallsRootChain = fmt.Errorf("子链不能调用根链")
 	// ErrActivityPublishedInRootChain activity 已被发布到根链（生产快照引用），禁止编辑/删除
 	ErrActivityPublishedInRootChain = fmt.Errorf("workflow: activity already published in root chain, cannot edit or delete")
 )
@@ -437,8 +439,8 @@ type RootChainCallSignature struct {
 	Name string `json:"name"`
 	// Version 当前发布版本号
 	Version string `json:"version"`
-	// Arguments 调用该根链需要传入的入参名（发布 DSL 及其子链中所有 {{arguments.xxx}}）
-	Arguments []string `json:"arguments"`
+	// Arguments 调用该根链需要传入的入参定义（发布 DSL 及其子链中所有 {{arguments.xxx}}），格式同返回值定义：key / label / type
+	Arguments []RootResponseItem `json:"arguments"`
 	// Responses 该根链的返回值定义（发布快照）
 	Responses []RootResponseItem `json:"responses"`
 }
@@ -449,10 +451,8 @@ type SubChainCallSignature struct {
 	ChainID string `json:"chain_id"`
 	// Name 子链名称
 	Name string `json:"name"`
-	// Arguments 子链需要的入参名（子链及与它共用入参的下级子链里所有 {{arguments.xxx}}）
-	Arguments []string `json:"arguments"`
-	// ArgumentTypes 入参类型（入参名 -> 类型），取子链节点参数上配置的类型；没有列出的入参按 string 处理
-	ArgumentTypes map[string]string `json:"argument_types"`
+	// Arguments 子链需要的入参定义（子链及与它共用入参的下级子链里所有 {{arguments.xxx}}），格式同返回值定义：key / label / type
+	Arguments []RootResponseItem `json:"arguments"`
 	// Responses 子链返回值定义（子链 DSL 的 additionalInfo.root_responses）
 	Responses []RootResponseItem `json:"responses"`
 }

@@ -987,7 +987,7 @@ func (ws *WebServer) handleCreateSubChain(w http.ResponseWriter, r *http.Request
 		def.Status = 1
 	}
 	if err := ws.svc.RegisterSubChain(r.Context(), &def); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeSubChainSaveError(w, err)
 		return
 	}
 	log.Info().Str("project", project).Str("chain_id", def.ChainID).Msg("sub chain created via web")
@@ -1380,7 +1380,7 @@ func writeSubChainSaveError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if errors.Is(err, workflow.ErrParamValueNotInOptions) {
+	if errors.Is(err, workflow.ErrParamValueNotInOptions) || errors.Is(err, workflow.ErrSubChainCallsRootChain) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -94,3 +94,31 @@ func TestCollectInputArgumentTypes(t *testing.T) {
 		t.Fatalf("got %s want %s", got, want)
 	}
 }
+
+// 入参定义与返回值定义同格式：显示名取第一个有值的节点参数显示名，类型不一致或只在文本里引用的按 string
+func TestCollectInputArgumentDefs(t *testing.T) {
+	rc := &types.RuleChain{}
+	dsl := `{"ruleChain":{"id":"R1"},"metadata":{"nodes":[
+	  {"id":"N1__a","type":"custom/Activity","configuration":{"arguments":[
+	      {"key":"member_id","type":"int64","value":"{{arguments.member_id}}"},
+	      {"key":"cash","type":"int64","value":"{{arguments.cash_in}}"}]}},
+	  {"id":"N2__b","type":"custom/Activity","additionalInfo":{"node_param_labels":"{\"uid\":\"用户ID\",\"cash_in\":\"门槛\",\"text\":\"文本\"}"},
+	    "configuration":{"arguments":[
+	      {"key":"uid","type":"int64","value":"{{arguments.member_id}}"},
+	      {"key":"cash_in","type":"string","value":"{{arguments.cash_in}}"},
+	      {"key":"text","type":"int64","value":"a-{{arguments.joined}}"}]}},
+	  {"id":"N3__c","type":"custom/Activity","additionalInfo":{"node_param_labels":"{\"m\":\"会员\"}"},
+	    "configuration":{"arguments":[{"key":"m","type":"int64","value":"{{arguments.member_id}}"}]}}
+	]}}`
+	if err := json.Unmarshal([]byte(dsl), rc); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(CollectInputArgumentDefs(rc.Metadata.Nodes))
+	want := `[{"key":"member_id","label":"用户ID","type":"int64"},{"key":"cash_in","label":"门槛","type":"string"},{"key":"joined","label":"joined","type":"string"}]`
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	if got, _ := json.Marshal(CollectInputArgumentDefs(nil)); string(got) != "[]" {
+		t.Fatalf("empty got %s", got)
+	}
+}

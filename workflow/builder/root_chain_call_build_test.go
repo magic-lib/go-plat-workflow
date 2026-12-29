@@ -19,13 +19,16 @@ func TestBuildRuleNodes_RootChainCallTarget(t *testing.T) {
 			"user_id":                     map[string]any{"src": "ref_node", "value": "{{arguments.uid}}", "type": "string"},
 		},
 	}
-	nodes := b.buildRuleNodes([]instanceRef{{baseId: "N000009", instanceId: "N000009__abc"}}, defs, overrides, nil, nil)
+	nodes := b.buildRuleNodes([]instanceRef{{baseId: "N000009", instanceId: "N000009__abc"}}, defs, overrides, map[string]string{"N000009__abc": " [responses.score] > 60 "}, nil)
 	if len(nodes) != 1 {
 		t.Fatalf("nodes=%d", len(nodes))
 	}
 	cfg := nodes[0].Configuration
 	if cfg[common.RootChainCallConfigKey] != "R000002" {
 		t.Fatalf("target_chain_id=%v", cfg[common.RootChainCallConfigKey])
+	}
+	if got := nodeSwitchCondition(cfg); got != "[responses.score] > 60" {
+		t.Fatalf("switch_condition=%q", got)
 	}
 	raw, _ := json.Marshal(cfg["arguments"])
 	var args []map[string]any

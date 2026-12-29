@@ -58,6 +58,10 @@ func (s *WorkflowService) UpdateSubChainWithConfirm(ctx context.Context, def *wo
 	if err != nil && !errors.Is(err, workflow.ErrSubChainNotFound) {
 		return fmt.Errorf("get sub chain %s: %w", def.ChainID, err)
 	}
+	// 先于「已发布引用需确认」检查，避免确认后才提示不能保存
+	if err := builder.CheckSubChainDSL(def.DSLJSON); err != nil {
+		return err
+	}
 	if existing != nil {
 		mergeSubChainOrchFields(def, existing)
 		normalizeSubChainDSL(def)
@@ -172,11 +176,10 @@ func (s *WorkflowService) GetSubChainCallSignature(ctx context.Context, project,
 	}
 	argNodes := append(append(make([]*types.RuleNode, 0, len(chain.Metadata.Nodes)+len(subArgNodes)), chain.Metadata.Nodes...), subArgNodes...)
 	return &workflow.SubChainCallSignature{
-		ChainID:       def.ChainID,
-		Name:          def.Name,
-		Arguments:     builder.CollectAllInputArguments(argNodes),
-		ArgumentTypes: builder.CollectInputArgumentTypes(argNodes),
-		Responses:     subChainResponses(chain),
+		ChainID:   def.ChainID,
+		Name:      def.Name,
+		Arguments: builder.CollectInputArgumentDefs(argNodes),
+		Responses: subChainResponses(chain),
 	}, nil
 }
 

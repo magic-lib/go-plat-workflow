@@ -104,7 +104,7 @@ func (s *WorkflowService) rootChainCallSignature(ctx context.Context, project, c
 		ChainKey:  def.ChainKey,
 		Name:      release.Name,
 		Version:   release.Version,
-		Arguments: builder.CollectAllInputArguments(argNodes),
+		Arguments: builder.CollectInputArgumentDefs(argNodes),
 		Responses: responses,
 	}, allNodes, nil
 }
@@ -136,11 +136,12 @@ func (s *WorkflowService) walkRootChainCalls(ctx context.Context, project string
 		if err != nil {
 			return fmt.Errorf("%s %s：%w", label, n.Id, err)
 		}
-		if label == "循环节点" && lo.Contains(sig.Arguments, common.LoopItemsKey) {
+		argKeys := lo.Map(sig.Arguments, func(a workflow.RootResponseItem, _ int) string { return a.Key })
+		if label == "循环节点" && lo.Contains(argKeys, common.LoopItemsKey) {
 			return fmt.Errorf("循环节点 %s 的目标根链 %s 有入参 %s，与循环数据参数同名，请修改目标根链的入参名", n.Id, target, common.LoopItemsKey)
 		}
 		if checkArgs {
-			if missing := missingRootChainCallArgs(n, sig.Arguments); len(missing) > 0 {
+			if missing := missingRootChainCallArgs(n, argKeys); len(missing) > 0 {
 				return fmt.Errorf("%s %s 缺少目标根链 %s 的入参：%s，请在编排页重新选择该根链后补齐", label, n.Id, target, strings.Join(missing, ","))
 			}
 		}

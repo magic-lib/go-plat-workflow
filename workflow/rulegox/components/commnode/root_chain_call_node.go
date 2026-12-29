@@ -91,6 +91,8 @@ type RootChainCallConfiguration struct {
 	TargetChainID string `json:"target_chain_id"`
 	// Arguments 传给目标根链的入参（key 为目标根链的入参名，value 为取值表达式）
 	Arguments []*param.BindConfig `json:"arguments"`
+	// NodeConfig 编排时按实例配置的路由条件（与 Activity/CondSwitch 节点同一位置：node_config.switch_condition）
+	NodeConfig *condSwitchCfg `json:"node_config,omitempty"`
 }
 
 // RootChainCallNode 调用根链节点（custom/RootChainCall）。
@@ -98,6 +100,7 @@ type RootChainCallConfiguration struct {
 // 执行时按本节点 arguments 解析出入参，同步调用目标根链的当前发布版本，
 // 把目标根链的返回值写入本节点的 steps.<实例ID>.responses，供下游节点引用。
 // 成功走 Success；失败（目标根链未发布、执行出错、循环调用等）走 Failure。
+// 配置了 node_config.switch_condition 时，成功后改为对本节点入参与返回值求值该表达式，按结果路由（规则同查询节点）。
 type RootChainCallNode struct {
 	Configuration *RootChainCallConfiguration
 	ruleObj       *templates.RuleExprEngine
@@ -151,7 +154,15 @@ func (x *RootChainCallNode) Init(_ types.Config, configuration types.Configurati
 	return nil
 }
 
-// OnMsg 解析入参 → 调用目标根链 → 写入本节点返回值。
+// switchCondition 返回本实例配置的路由条件（未配置为空）。
+func (x *RootChainCallNode) switchCondition() string {
+	if x.Configuration == nil || x.Configuration.NodeConfig == nil {
+		return ""
+	}
+	return strings.TrimSpace(x.Configuration.NodeConfig.SwitchCondition)
+}
+
+// OnMsg 解析入参 → 调用目标根链 → 写入本节点返回值 → 按路由条件（如有）分流。
 func (x *RootChainCallNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	startTime := time.Now()
 	actMetaData := getActionMeta(msg)
@@ -174,7 +185,7 @@ func (x *RootChainCallNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	}
 
 	// 草稿调试执行开启了节点 Mock：用 Mock 返回值代替真实调用
-	if tryNodeMock(ctx, msg, allParam, currNodeId, actMetaData, x.nodeName, &x.nodeLogCli, arguments, x.ruleObj, "") {
+	if tryNodeMock(ctx, msg, allParam, currNodeId, actMetaData, x.nodeName, &x.nodeLogCli, arguments, x.ruleObj, x.switchCondition()) {
 		return
 	}
 
@@ -193,12 +204,21 @@ func (x *RootChainCallNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 	allParam.SetStep(currNodeId, nodeStep)
 	msg.SetData(conv.String(allParam))
 
-	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, time.Since(startTime).Milliseconds(), string(currNodeId), x.nodeName, "success", "info", types.Success, allParam,
+	relationType := types.Success
+	if cond := x.switchCondition(); cond != "" {
+		stepMap, _ := allParam.StepMaps(currNodeId)
+		if relationType, _, err = routeByCondition(x.ruleObj, cond, stepMap); err != nil {
+			x.fail(ctx, msg, allParam, currNodeId, actMetaData, nodeSpanId, startTime, nodeStep, fmt.Errorf("路由条件 %s 求值失败: %w", cond, err))
+			return
+		}
+	}
+
+	nodeCli, cliErr := pushNodeLog(x.nodeLogCli, actMetaData, nodeSpanId, time.Since(startTime).Milliseconds(), string(currNodeId), x.nodeName, "success", "info", relationType, allParam,
 		arguments, responses, nil)
 	if cliErr == nil && x.nodeLogCli == nil {
 		x.nodeLogCli = nodeCli
 	}
-	ctx.TellSuccess(msg)
+	ctx.TellNext(msg, relationType)
 }
 
 // invoke 校验循环与深度后，通过注入的 RootChainInvoker 调用目标根链。
