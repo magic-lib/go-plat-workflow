@@ -696,6 +696,11 @@ body.is-project-viewer .edit-only { display: none !important; }
 .pm-crumb-sub { margin-left: 4px; color: var(--text-muted); font-size: .85rem; font-weight: 400; }
 .pm-toolbar { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .pm-toolbar-title { margin: 0; font-size: .95rem; }
+/* 弹窗底部版本号：显示 commit 前 7 位，悬停或键盘聚焦时在上方弹出完整 commit */
+#app-version { margin-top: 16px; text-align: center; font-size: .78rem; color: var(--text-muted); }
+#app-version > span { position: relative; color: var(--danger-hover); }
+.app-version-pop { display: none; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding: 6px 10px; white-space: nowrap; color: var(--text); background: var(--card-bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgba(15, 23, 42, .12); }
+#app-version > span:hover .app-version-pop, #app-version > span:focus .app-version-pop { display: block; }
 #projects-table tbody tr.pm-row { cursor: pointer; }
 #projects-table tbody tr.pm-row:hover td { background: #f5f7ff; }
 

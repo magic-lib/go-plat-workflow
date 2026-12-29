@@ -13460,7 +13460,7 @@ async function bootstrapAuth() {
   printVersion();
 }
 
-// printVersion 在浏览器控制台打印当前构建版本（git commit id），便于直观确认版本是否更新成功。
+// printVersion 在浏览器控制台和项目管理弹窗底部显示当前构建版本（git commit id），便于直观确认版本是否更新成功。
 async function printVersion() {
   try {
     const res = await fetch('/api/version');
@@ -13469,6 +13469,8 @@ async function printVersion() {
     const id = d && d.git_commit_id;
     if (id) {
       console.log('%c[app-version] git_commit_id: ' + id, 'color:#0e7490;font-weight:bold');
+      const el = document.getElementById('app-version'); // 项目管理弹窗底部
+      if (el) el.innerHTML = 'version: <span tabindex="0">' + esc(id.slice(0, 7)) + '<span class="app-version-pop">' + esc(id) + '</span></span>';
     }
   } catch (_) {}
 }
