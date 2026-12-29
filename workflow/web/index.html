@@ -76,6 +76,7 @@
       <div style="display:flex;gap:8px;align-items:center">
         <button class="btn btn-primary edit-only" onclick="openActivityModal()">新建 Activity</button>
         <button class="btn btn-outline edit-only" onclick="openCopyActivityModal()">复制 Activity</button>
+        <button class="btn btn-outline edit-only" onclick="openOptionSetModal()" title="多个 Activity 参数共用的可选值列表">公共可选值</button>
       </div>
     </div>
     <div class="table-wrap">
@@ -97,6 +98,48 @@
           <option value="50">50 条/页</option>
           <option value="100">100 条/页</option>
         </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- 公共可选值：列表和编辑表单在同一个弹窗里切换 -->
+  <div class="modal-overlay" id="option-set-overlay">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="option-set-title">
+      <h2><span id="option-set-title">公共可选值</span><button class="modal-close" onclick="closeOptionSetModal()" title="关闭" aria-label="关闭">&times;</button></h2>
+      <div id="option-set-list">
+        <p class="option-set-intro">多个 Activity 参数共用一份可选值：在 Activity 参数的「可选值」里引用，这里改一处，所有引用的地方一起变。</p>
+        <div id="option-set-rows"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" onclick="editOptionSet('')">新建</button>
+        </div>
+      </div>
+      <div id="option-set-form" hidden oninput="resetOptionSetConfirm()">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="option-set-name">显示名称 *</label>
+            <input id="option-set-name" maxlength="128" placeholder="例如：信审备注">
+          </div>
+          <div class="form-group">
+            <label for="option-set-key">key *</label>
+            <input id="option-set-key" maxlength="64" placeholder="例如：audit_remark" aria-describedby="option-set-key-hint">
+            <div class="param-options-hint" id="option-set-key-hint">引用时用的标识，字母开头，只能用字母、数字和下划线，新建后不能改。</div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="option-set-remark">备注</label>
+          <input id="option-set-remark" maxlength="512" placeholder="选填，例如用在哪里、由谁维护">
+        </div>
+        <div class="form-group">
+          <label for="option-set-options">可选值 *</label>
+          <textarea id="option-set-options" rows="12" placeholder="每行一个可选值，可整段粘贴" aria-describedby="option-set-count"></textarea>
+          <div class="param-options-hint" id="option-set-count"></div>
+        </div>
+        <div class="param-options-hint" id="option-set-refs"></div>
+        <div class="option-set-msg" id="option-set-msg" role="alert" hidden></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="backToOptionSetList()">返回</button>
+          <button type="button" class="btn btn-primary" id="option-set-save" onclick="saveOptionSet()">保存修改</button>
+        </div>
       </div>
     </div>
   </div>

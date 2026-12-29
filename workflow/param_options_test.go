@@ -54,7 +54,7 @@ func TestResolveParamOptions(t *testing.T) {
 }
 
 func TestFindParamOptionViolations(t *testing.T) {
-	options := map[string]map[string][]string{"N1": {"remark": {"A", "B"}}}
+	options := NodeParamOptions{Options: map[string]map[string][]string{"N1": {"remark": {"A", "B"}}}}
 	overrides := map[string]map[string]any{
 		"N1__ok":     {"remark": map[string]any{"src": "fixed", "value": "A"}, "id": map[string]any{"src": "fixed", "value": "9"}},
 		"N1__bad":    {"remark": map[string]any{"src": "fixed", "value": "a"}},
@@ -68,7 +68,7 @@ func TestFindParamOptionViolations(t *testing.T) {
 	}
 	ids := []string{"N1__ok", "N1__bad", "N1__old", "N1__plain", "N1__empty", "N1__ref", "N1__entry", "N2__x"}
 	got := FindParamOptionViolations(ids, overrides, options)
-	want := []ParamOptionViolation{{"N1__bad", "remark", "a"}, {"N1__old", "remark", "legacy"}, {"N1__plain", "remark", "C"}}
+	want := []ParamOptionViolation{{InstanceID: "N1__bad", Key: "remark", Value: "a"}, {InstanceID: "N1__old", Key: "remark", Value: "legacy"}, {InstanceID: "N1__plain", Key: "remark", Value: "C"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -88,5 +88,45 @@ func TestFindParamOptionViolations(t *testing.T) {
 	}
 	if err := ParamOptionViolationError(nil); err != nil {
 		t.Fatalf("err=%v, want nil", err)
+	}
+}
+
+// slice 参数可多选，值为 JSON 数组，逐个元素检查
+func TestFindParamOptionViolationsSlice(t *testing.T) {
+	options := NodeParamOptions{Options: map[string]map[string][]string{"N1": {"tags": {"A", "B", "1234567", "12345678901234"}}}}
+	fixed := func(typ string, value any) map[string]any {
+		return map[string]any{"src": "fixed", "type": typ, "value": value}
+	}
+	cases := []struct {
+		name  string
+		raw   any
+		saved string
+		want  []string
+	}{
+		{"都在列表", fixed("slice", `["A","B"]`), "", nil},
+		{"数字元素", fixed("slice", `[1234567,12345678901234]`), "", nil},
+		{"值本身是数组", fixed("slice", []any{"A", "X"}), "", []string{"X"}},
+		{"空数组", fixed("slice", `[]`), "", nil},
+		{"只报不合规的元素", fixed("slice", `["A","X","Y"]`), "", []string{"X", "Y"}},
+		{"上次保存过的元素放行", fixed("slice", `["A","X","Y"]`), `{"N1__a":{"tags":{"src":"fixed","type":"slice","value":"[\"X\"]"}}}`, []string{"Y"}},
+		{"没有类型的旧数据", []any{"A", "X"}, "", []string{"X"}},
+		{"不是数组", fixed("slice", "X"), "", []string{"X"}},
+		{"非 slice 不拆", fixed("string", `["A"]`), "", []string{`["A"]`}},
+	}
+	for _, c := range cases {
+		overrides := map[string]map[string]any{"N1__a": {"tags": c.raw}}
+		var got []string
+		for _, v := range ExcludeSavedViolations(FindParamOptionViolations([]string{"N1__a"}, overrides, options), c.saved) {
+			got = append(got, v.Value)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	// 公共可选值去掉 B：用到 B 的多选值要被找出来
+	overrides := map[string]map[string]any{"N1__a": {"tags": fixed("slice", `["A","B"]`)}}
+	got := FindNewlyInvalidValues([]string{"N1__a"}, overrides, options, NodeParamOptions{Options: map[string]map[string][]string{"N1": {"tags": {"A"}}}})
+	if len(got) != 1 || got[0].Value != "B" {
+		t.Errorf("去掉仍在使用的值: got %v", got)
 	}
 }

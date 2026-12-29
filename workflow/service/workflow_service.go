@@ -57,6 +57,7 @@ type WorkflowService struct {
 	envConfigRepo          *repo.EnvConfigRepo
 	nodeTestRecordRepo     *repo.NodeTestRecordRepo
 	activityRepo           *repo.ActivityRepo
+	optionSetRepo          *repo.OptionSetRepo
 	activityTestRecordRepo *repo.ActivityTestRecordRepo
 	activityLogRepo        *repo.ActivityLogRepo
 	nodeLogRepo            *repo.NodeLogRepo
@@ -123,6 +124,7 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		&models.UserSessionModel{},
 		&models.UserProjectModel{},
 		&models.ProjectSecretModel{},
+		&models.OptionSetModel{},
 	); err != nil {
 		return nil, err
 	}
@@ -170,6 +172,7 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		envConfigRepo:           envConfigRepo,
 		nodeTestRecordRepo:      nodeTestRecordRepo,
 		activityRepo:            activityRepo,
+		optionSetRepo:           repo.NewOptionSetRepo(db),
 		activityTestRecordRepo:  activityTestRecordRepo,
 		activityLogRepo:         activityLogRepo,
 		nodeLogRepo:             nodeLogRepo,
@@ -2900,6 +2903,9 @@ func (s *WorkflowService) CreateActivity(ctx context.Context, def *workflow.Acti
 	if def.Kind == "" {
 		def.Kind = workflow.ActivityKindRedis
 	}
+	if err := s.checkActivityOptionRefs(ctx, def); err != nil {
+		return err
+	}
 	// 先用临时占位 activity_id 插入，取回自增主键 id，再组合业务 activity_id 回写。
 	tmpID := fmt.Sprintf("__tmp_%d", time.Now().UnixNano())
 	if def.ActivityID != "" {
@@ -2940,6 +2946,14 @@ func (s *WorkflowService) ListActivities(ctx context.Context, project string, ta
 	}
 	if activities == nil {
 		activities = []*workflow.ActivityDef{}
+	}
+	sets, err := s.optionSetRepo.List(ctx, project)
+	if err != nil {
+		return nil, fmt.Errorf("list option sets: %w", err)
+	}
+	setValues := optionSetValues(sets)
+	for _, a := range activities {
+		a.ParamOptions = workflow.ResolveActivityParamOptions(a.Arguments, setValues)
 	}
 	if tag != "" {
 		filtered := make([]*workflow.ActivityDef, 0, len(activities))
@@ -3037,6 +3051,9 @@ func (s *WorkflowService) UpdateActivity(ctx context.Context, def *workflow.Acti
 	}
 	if exists {
 		return fmt.Errorf("activity 已存在：项目=%s, 命名空间=%s, 活动名称=%s 的组合已存在", def.Project, def.ActNamespace, def.ActName)
+	}
+	if err := s.checkActivityOptionRefs(ctx, def); err != nil {
+		return err
 	}
 	return s.activityRepo.Update(ctx, def)
 }

@@ -313,6 +313,11 @@ func (ws *WebServer) registerRoutes() {
 	// Activity 离线告警诊断（排查「为什么没告警」：监控集合 / 心跳数据是否为空）
 	ws.mux.HandleFunc("GET /api/offline-alert/status", ws.handleOfflineAlertStatus)
 
+	// 公共可选值（供多个 Activity 参数引用，project 通过 ?project= 传入）
+	ws.mux.HandleFunc("GET /api/option-sets", ws.handleListOptionSets)
+	ws.mux.HandleFunc("POST /api/option-sets", ws.handleCreateOptionSet)
+	ws.mux.HandleFunc("PUT /api/option-sets/{key}", ws.handleUpdateOptionSet)
+	ws.mux.HandleFunc("DELETE /api/option-sets/{key}", ws.handleDeleteOptionSet)
 	// Activity API（activity 模板管理，project 通过 ?project= 传入）
 	ws.mux.HandleFunc("GET /api/activities", ws.handleListActivities)
 	ws.mux.HandleFunc("POST /api/activities", ws.handleCreateActivity)
