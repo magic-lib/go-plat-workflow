@@ -21,9 +21,10 @@ import (
 // 流程执行路径图片（/api/flow-view/image）：凭 /flow-view 的只读分享 token 生成 PNG/SVG 图片，
 // 供业务后台调用后保存，日后查看。参数与分享链接一致：share、trace_id（chain_id/project 以 token 为准）。
 //
-// 画法与 /flow-view 页面保持一致：节点按种类配色，路由节点显示路由条件，执行过的节点与连线标红并显示耗时；
-// 同一 trace_id 下多次执行时与页面一样合并画在一张图里。图由 Graphviz 的 dot 命令生成，服务器需安装
-// graphviz 与中文字体（Dockerfile 运行镜像已安装 graphviz、font-wqy-zenhei）。
+// 配置了截图服务（环境变量 WF_FLOW_SHOT_URL，见 flow_shot.go）时，PNG 为 /flow-view 页面的截图。
+// SVG 以及未配置或截图失败时的 PNG 由 Graphviz 的 dot 命令生成：节点按种类配色，路由节点显示路由条件，
+// 执行过的节点与连线标红并显示耗时，与页面一致但布局不同；同一 trace_id 下多次执行时与页面一样合并画在一张图里。
+// 服务器需安装 graphviz 与中文字体（Dockerfile 运行镜像已安装 graphviz、font-wqy-zenhei）。
 const (
 	flowImageDotBin = "dot"
 	// flowImageFont 图片字体（运行镜像安装的文泉驿正黑）：找不到时 Pango 会自动回退到系统里可用的中文字体
@@ -538,6 +539,19 @@ func renderFlowDot(ctx context.Context, src, format string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// renderFlowImage 生成图片：配置了截图服务时 PNG 截取 /flow-view 页面，与页面看到的一致；未配置或截图失败时用 dot 画图，
+// 保证业务后台留存不中断。SVG 只用 dot 生成。
+func renderFlowImage(r *http.Request, data *flowShareData, format string) ([]byte, error) {
+	if base := flowShotBaseURL(); base != "" && format == "png" {
+		img, err := fetchFlowShot(r.Context(), base, r.URL.Query())
+		if err == nil {
+			return img, nil
+		}
+		log.Warn().Err(err).Str("project", data.Project).Str("chain_id", data.Chain.ChainID).Str("trace_id", data.TraceID).Msg("flow-view page capture failed, fallback to dot")
+	}
+	return renderFlowDot(r.Context(), buildFlowDot(data, time.Now()), format)
+}
+
 // handleFlowShareImage 免登录接口：凭分享 token 生成流程执行路径图片。
 // GET /api/flow-view/image?share=<token>&trace_id=<trace_id>&sub_chain_id=<子链ID，可选>&format=png|svg（format 默认 png）
 func (ws *WebServer) handleFlowShareImage(w http.ResponseWriter, r *http.Request) {
@@ -555,7 +569,6 @@ func (ws *WebServer) handleFlowShareImage(w http.ResponseWriter, r *http.Request
 		writeError(w, status, err.Error())
 		return
 	}
-	src := buildFlowDot(data, time.Now())
 
 	select {
 	case flowImageSem <- struct{}{}:
@@ -565,7 +578,7 @@ func (ws *WebServer) handleFlowShareImage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	start := time.Now()
-	img, err := renderFlowDot(r.Context(), src, format)
+	img, err := renderFlowImage(r, data, format)
 	if err != nil {
 		log.Error().Err(err).Str("project", data.Project).Str("chain_id", data.Chain.ChainID).Str("trace_id", data.TraceID).Msg("flow-view image render failed")
 		if errors.Is(err, errFlowImageDotMissing) {

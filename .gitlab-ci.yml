@@ -47,3 +47,23 @@ build:
     # .git 不再进构建上下文，commit id 由构建参数传入
     - docker build --pull --build-arg GIT_COMMIT_ID="$CI_COMMIT_SHA" -t "$DOCKER_IMAGE_NAME" .
     - docker push $DOCKER_IMAGE_NAME
+
+# 流程执行路径截图服务镜像：平时不变，改了 workflow/flowshot 或要升级 Chromium 时手动触发。
+# 用固定版本号，重新构建时先改 FLOWSHOT_VERSION，避免覆盖正在用的镜像
+build-flowshot:
+  stage: build
+  image: docker:29-cli
+  tags:
+    - ${GITLAB_RUNNER_TAG}
+  resource_group: build-flowshot
+  variables:
+    FLOWSHOT_VERSION: "v1"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "test" || $CI_COMMIT_BRANCH == "master"
+      when: manual
+      allow_failure: true
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
+  script:
+    - docker build -t "$CI_REGISTRY_IMAGE/flowshot:$FLOWSHOT_VERSION" -f workflow/flowshot/Dockerfile .
+    - docker push "$CI_REGISTRY_IMAGE/flowshot:$FLOWSHOT_VERSION"

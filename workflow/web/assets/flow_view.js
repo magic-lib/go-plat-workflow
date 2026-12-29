@@ -543,7 +543,48 @@
     return { chain: chain, nodeDefs: nodeDefs, subChains: subChains, logsPromise: null };
   }
 
-  // 「显示图片」：图片接口凭分享 token 鉴权，只在分享模式下显示；trace 以接口实际查询的为准
+  // ---------- 显示图片：把当前页面内容截成 PNG ----------
+  // 完整流程图（不受缩放和滚动影响）加顶部信息栏，克隆后放进 SVG 的 foreignObject，再画到 canvas 上
+  async function capturePNG() {
+    const pad = 32; // #fv-graph 左右内边距之和
+    const box = document.createElement('div');
+    box.style.cssText = 'position:absolute;left:-99999px;background:#fff;color:#1a1a2e;width:' + (Math.max(640, Math.ceil(baseSize.w)) + pad) + 'px';
+    box.style.fontFamily = getComputedStyle(document.body).fontFamily;
+    box.appendChild(document.querySelector('head style').cloneNode(true));
+    const info = $('fv-info').cloneNode(true);
+    info.style.cssText = 'white-space:normal;word-break:break-all;padding:12px 16px;font-size:14px;line-height:1.5;border-bottom:1px solid #f0f0f0';
+    box.appendChild(info);
+    const graph = $('fv-graph').cloneNode(true);
+    graph.style.display = 'block';
+    const svg = graph.querySelector('svg');
+    svg.style.width = baseSize.w + 'px';
+    svg.style.height = baseSize.h + 'px';
+    box.appendChild(graph);
+    document.body.appendChild(box);
+    const w = box.offsetWidth;
+    const h = box.offsetHeight;
+    box.remove();
+    box.style.position = 'static';
+
+    const img = new Image();
+    // 用 data 地址而不是 blob 地址：Chrome 会把 blob 里带 foreignObject 的 SVG 视为跨域，画布无法导出
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><foreignObject width="100%" height="100%">' +
+      new XMLSerializer().serializeToString(box) + '</foreignObject></svg>');
+    await img.decode();
+    // 默认 2 倍清晰度；浏览器画布单边上限约 16384px，特别大的图按上限缩小
+    const ratio = Math.min(2, 16000 / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('canvas toBlob failed');
+    return blob;
+  }
+
+  // 「显示图片」：点击时截当前页面；浏览器不支持截图时打开 href 指向的后端图片。
+  // 后端图片接口凭分享 token 鉴权，只在分享模式下显示；trace 以接口实际查询的为准
   function showImageLink() {
     const btn = $('fv-img-btn');
     if (!btn || !shareToken) return;
@@ -552,6 +593,21 @@
     if (subChainId) q.set('sub_chain_id', subChainId);
     btn.href = '/api/flow-view/image?' + q.toString();
     btn.style.display = '';
+    btn.addEventListener('click', async e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      // 截图是异步的，新窗口要在点击时就打开，否则会被浏览器拦截
+      const win = window.open('', '_blank');
+      if (!win) return;
+      e.preventDefault();
+      win.document.title = '流程图图片';
+      win.document.body.textContent = '图片生成中…';
+      try {
+        win.location.replace(URL.createObjectURL(await capturePNG()));
+      } catch (err) {
+        console.warn('页面截图失败，改用后端图片', err);
+        win.location.replace(btn.href);
+      }
+    });
   }
 
   async function main() {
@@ -597,5 +653,17 @@
     }
   }
 
-  main();
+  const ready = main();
+  // 供截图服务的无头浏览器调用（workflow/flowshot）：等流程图画完再截图，返回 PNG 的 data 地址
+  window.flowViewCapture = async () => {
+    await ready;
+    if (!baseSize) throw new Error($('fv-msg').textContent || '流程图未画出');
+    const blob = await capturePNG();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  };
 })();
