@@ -257,7 +257,7 @@ func (ws *WebServer) registerRoutes() {
 	ws.mux.HandleFunc("POST /api/nodes/{node_id}/test", ws.handleTestNode)
 	ws.mux.HandleFunc("GET /api/nodes/{node_id}/test-records", ws.handleListNodeTestRecords)
 	// node 运行日志（收集器落库 wf_node_logs，记录每个 node 执行时的入参与返回值）
-	ws.mux.HandleFunc("GET /api/nodes/{node_id}/logs", ws.handleListNodeLogs)
+	ws.mux.HandleFunc("GET /api/nodes/{node_id}/logs", limitLogQuery(ws.handleListNodeLogs))
 	ws.mux.HandleFunc("DELETE /api/node-test-records/{record_id}", ws.handleDeleteNodeTestRecord)
 	ws.mux.HandleFunc("DELETE /api/nodes/{node_id}/test-records", ws.handleClearNodeTestRecords)
 
@@ -324,18 +324,18 @@ func (ws *WebServer) registerRoutes() {
 	ws.mux.HandleFunc("GET /api/activities/{activity_id}/test-records", ws.handleListActivityTestRecords)
 	ws.mux.HandleFunc("DELETE /api/activity-test-records/{record_id}", ws.handleDeleteActivityTestRecord)
 	// Activity 执行日志（收集器落库，支持按字段搜索）
-	ws.mux.HandleFunc("GET /api/activities/{activity_id}/logs", ws.handleListActivityLogs)
+	ws.mux.HandleFunc("GET /api/activities/{activity_id}/logs", limitLogQuery(ws.handleListActivityLogs))
 	// 跨 Activity 日志查询（不限定单个 activity，按 trace_id 等字段查询全项目执行日志）
-	ws.mux.HandleFunc("GET /api/activity-logs", ws.handleListActivityLogsGlobal)
+	ws.mux.HandleFunc("GET /api/activity-logs", limitLogQuery(ws.handleListActivityLogsGlobal))
 	// 跨 Node 日志查询（按 trace_id 等字段全局查询 node 运行日志）
-	ws.mux.HandleFunc("GET /api/node-logs", ws.handleListNodeLogsGlobal)
+	ws.mux.HandleFunc("GET /api/node-logs", limitLogQuery(ws.handleListNodeLogsGlobal))
 	// 节点 Mock：随机函数列表、按配置预览样例（草稿调试执行用）
 	ws.mux.HandleFunc("GET /api/node-mock/funcs", ws.handleNodeMockFuncs)
 	ws.mux.HandleFunc("POST /api/node-mock/preview", ws.handleNodeMockPreview)
 	// Node 日志按天统计（每个 node 每日访问量与错误量），用于「统计」页柱状图
-	ws.mux.HandleFunc("GET /api/node-logs/stats", ws.handleNodeLogStats)
+	ws.mux.HandleFunc("GET /api/node-logs/stats", limitLogQuery(ws.handleNodeLogStats))
 	// 统计页概览：汇总卡片、根链执行统计、错误排行
-	ws.mux.HandleFunc("GET /api/stats/overview", ws.handleStatsOverview)
+	ws.mux.HandleFunc("GET /api/stats/overview", limitLogQuery(ws.handleStatsOverview))
 }
 
 // projectParam 从 URL query 中提取 project 参数，未传则返回空字符串。
@@ -2418,6 +2418,27 @@ func (ws *WebServer) handleListActivities(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, activities)
 }
 
+// logQueryTimeout 日志列表和统计查询的最长时间：日志表很大，不限时会一直占着数据库连接和浏览器请求。
+const logQueryTimeout = 30 * time.Second
+
+// limitLogQuery 给日志、统计接口加 logQueryTimeout 时限。
+func limitLogQuery(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), logQueryTimeout)
+		defer cancel()
+		next(w, r.WithContext(ctx))
+	}
+}
+
+// writeLogQueryError 日志、统计查询失败时返回错误，超时的提示缩小范围。
+func writeLogQueryError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+		writeError(w, http.StatusGatewayTimeout, fmt.Sprintf("查询超过 %d 秒已停止，请缩小时间范围或增加筛选条件后重试", int(logQueryTimeout.Seconds())))
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
+}
+
 // handleListActivityLogs 查询指定 activity 的执行日志，支持按字段过滤与关键词搜索。
 func (ws *WebServer) handleListActivityLogs(w http.ResponseWriter, r *http.Request) {
 	project := projectParam(r)
@@ -2476,7 +2497,7 @@ func (ws *WebServer) handleListActivityLogs(w http.ResponseWriter, r *http.Reque
 	}
 	logs, total, err := ws.svc.ListActivityLogs(r.Context(), project, actName, filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeLogQueryError(w, r, err)
 		return
 	}
 	if logs == nil {
@@ -2541,7 +2562,7 @@ func (ws *WebServer) handleListActivityLogsGlobal(w http.ResponseWriter, r *http
 	// actName 留空 → 查询该 project 下所有 activity 的日志（跨 activity）
 	logs, total, err := ws.svc.ListActivityLogs(r.Context(), project, "", filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeLogQueryError(w, r, err)
 		return
 	}
 	if logs == nil {
@@ -2736,7 +2757,7 @@ func (ws *WebServer) handleListNodeLogs(w http.ResponseWriter, r *http.Request) 
 	filter.Start, _ = strconv.ParseInt(r.URL.Query().Get("start"), 10, 64)
 	logs, total, err := ws.svc.ListNodeLogsGlobal(r.Context(), project, filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeLogQueryError(w, r, err)
 		return
 	}
 	if logs == nil {
@@ -2784,7 +2805,7 @@ func (ws *WebServer) handleListNodeLogsGlobal(w http.ResponseWriter, r *http.Req
 	filter.Start, _ = strconv.ParseInt(q.Get("start"), 10, 64)
 	logs, total, err := ws.svc.ListNodeLogsGlobal(r.Context(), project, filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeLogQueryError(w, r, err)
 		return
 	}
 	if logs == nil {
@@ -2818,7 +2839,7 @@ func (ws *WebServer) handleNodeLogStats(w http.ResponseWriter, r *http.Request) 
 	}
 	stats, err := ws.svc.NodeLogStats(r.Context(), project, env, nodeID, days)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeLogQueryError(w, r, err)
 		return
 	}
 	if stats == nil {
@@ -2852,7 +2873,7 @@ func (ws *WebServer) handleStatsOverview(w http.ResponseWriter, r *http.Request)
 	}
 	ov, err := ws.svc.StatsOverview(r.Context(), project, env, days, refresh, online)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeLogQueryError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, ov)

@@ -75,7 +75,7 @@ func (r *NodeLogRepo) StatsByDay(ctx context.Context, project, env, nodeID strin
 		Errors   int64  `gorm:"column:errors"`
 	}
 	var rows []row
-	query := r.db.WithContext(ctx).Model(&models.NodeLogModel{}).
+	query := withReadLimit(ctx, r.db).Model(&models.NodeLogModel{}).
 		// DATE_FORMAT 返回字符串：直接用 DATE() 会被驱动解析成 time，序列化后变成 2006-01-02T00:00:00+02:00
 		Select("node_id, node_name, DATE_FORMAT(created_at, '%Y-%m-%d') as date, COUNT(*) as total, "+
 			"SUM(CASE WHEN error_msg <> '' THEN 1 ELSE 0 END) as errors").
@@ -164,7 +164,7 @@ func (r *NodeLogRepo) ExecBuckets(ctx context.Context, project, env string, sinc
 	}
 	inner = inner.Group("root_chain_id, " + statsExecKey)
 	var rows []workflow.StatsExecBucketRow
-	err := r.db.WithContext(ctx).Table("(?) as t", inner).
+	err := withReadLimit(ctx, r.db).Table("(?) as t", inner).
 		Select("root_chain_id, release_id, FLOOR(LN(GREATEST(dur, 0) + 1) * 10) as bucket, COUNT(*) as count, " +
 			"SUM(CASE WHEN errors > 0 THEN 1 ELSE 0 END) as failed, SUM(GREATEST(dur, 0)) as sum_ms, MAX(end_ms) as last_ms").
 		Group("root_chain_id, release_id, bucket").
@@ -181,7 +181,7 @@ func (r *NodeLogRepo) NodeTotals(ctx context.Context, project, env string, since
 		Total  int64 `gorm:"column:total"`
 		Errors int64 `gorm:"column:errors"`
 	}
-	query := r.db.WithContext(ctx).Table(statsNodeLogTable).
+	query := withReadLimit(ctx, r.db).Table(statsNodeLogTable).
 		Select("COUNT(*) as total, COALESCE(SUM(CASE WHEN error_msg <> '' THEN 1 ELSE 0 END), 0) as errors").
 		Where("project = ? AND ts >= ?", project, since.Unix()).
 		Where(statsReleasedOnly)
@@ -201,7 +201,7 @@ func (r *NodeLogRepo) ErrorGroups(ctx context.Context, project, env string, sinc
 		limit = 500
 	}
 	var rows []workflow.StatsErrorRow
-	query := r.db.WithContext(ctx).Table(statsNodeLogTable).
+	query := withReadLimit(ctx, r.db).Table(statsNodeLogTable).
 		Select("SUBSTRING_INDEX(node_id, '__', 1) as node_id, node_name, LEFT(error_msg, 300) as error_msg, "+
 			"COUNT(*) as count, MAX(ts) as last_ts, MAX(trace_id) as trace_id").
 		Where("project = ? AND ts >= ? AND error_msg <> ''", project, since.Unix()).
@@ -222,7 +222,7 @@ func (r *NodeLogRepo) ListByFilter(ctx context.Context, project string, f *workf
 	if f == nil {
 		f = &workflow.NodeLogFilter{}
 	}
-	query := r.db.WithContext(ctx).Model(&models.NodeLogModel{})
+	query := withReadLimit(ctx, r.db).Model(&models.NodeLogModel{})
 	query = query.Where("project = ?", project)
 	if f.Level != "" {
 		query = query.Where("level = ?", f.Level)

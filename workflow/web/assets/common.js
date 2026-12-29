@@ -1147,6 +1147,15 @@ async function api(path, opts = {}) {
   return data;
 }
 
+// 同一处的慢查询只保留最新一次：再查时中断上一次未返回的请求（抛 AbortError，调用方忽略即可）。
+// 浏览器对同一站点最多同时 6 个请求，旧查询不中断会占满，页面其它操作都得排队。
+const _latestCtrl = {};
+function apiLatest(key, path) {
+  if (_latestCtrl[key]) _latestCtrl[key].abort();
+  _latestCtrl[key] = new AbortController();
+  return api(path, { signal: _latestCtrl[key].signal });
+}
+
 // 保存子链：子链被已发布根链引用且编排内容有变化时，后端返回 409 + code=sub_chain_published，
 // 提示这些根链需重新保存并发布才生效；确认后 doRequest(true) 带确认标记重新提交，取消返回 null。
 async function apiSubChainSaveWithConfirm(doRequest) {
@@ -4225,7 +4234,7 @@ async function loadNodeLogs() {
   params.set('page_size', String(_nodeLogPageSize));
   box.innerHTML = '<div class="log-empty">加载中…</div>';
   try {
-    const resp = await api('/api/nodes/' + encodeURIComponent(_nodeLogNodeId) + '/logs?' + params.toString());
+    const resp = await apiLatest('node-logs', '/api/nodes/' + encodeURIComponent(_nodeLogNodeId) + '/logs?' + params.toString());
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
@@ -4236,6 +4245,7 @@ async function loadNodeLogs() {
     box.innerHTML = data.map(renderNodeLogItemWithActs).join('');
     renderNodeLogPager(total);
   } catch (e) {
+    if (e.name === 'AbortError') return;
     box.innerHTML = '<div class="log-empty">加载日志失败: ' + esc(e.message) + '</div>';
   }
 }
@@ -4421,7 +4431,7 @@ async function loadActivityLogs() {
   params.set('page_size', String(_logPageSize));
   box.innerHTML = '<div class="log-empty">加载中…</div>';
   try {
-    const resp = await api('/api/activities/' + encodeURIComponent(_logActivityId) + '/logs?' + params.toString());
+    const resp = await apiLatest('activity-logs', '/api/activities/' + encodeURIComponent(_logActivityId) + '/logs?' + params.toString());
     const data = Array.isArray(resp) ? resp : (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
     if (data.length === 0) {
@@ -4432,6 +4442,7 @@ async function loadActivityLogs() {
     box.innerHTML = data.map(renderLogItem).join('');
     renderLogPager(total);
   } catch (e) {
+    if (e.name === 'AbortError') return;
     box.innerHTML = '<div class="log-empty">加载日志失败: ' + esc(e.message) + '</div>';
   }
 }
@@ -4590,7 +4601,7 @@ async function loadAllLogs() {
   setAllLogFlowTarget(null);
   try {
     const endpoint = _allLogType === 'activity' ? '/api/activity-logs' : '/api/node-logs';
-    const resp = await api(endpoint + '?' + params.toString());
+    const resp = await apiLatest('all-logs', endpoint + '?' + params.toString());
     if (seq !== _allLogReqSeq) return;
     const data = (resp && resp.list) || [];
     const total = (resp && typeof resp.total === 'number') ? resp.total : data.length;
@@ -4835,8 +4846,9 @@ async function loadStatOverview(force) {
   try {
     const params = statQueryParams();
     if (force) params.set('refresh', '1');
-    data = await api('/api/stats/overview?' + params.toString());
+    data = await apiLatest('stat-overview', '/api/stats/overview?' + params.toString());
   } catch (e) {
+    if (e.name === 'AbortError') return;
     cards.innerHTML = '<div class="log-empty">加载失败：' + escHtml(String((e && e.message) || e)) + '</div>';
     return;
   }
@@ -4983,8 +4995,9 @@ async function loadStatChart() {
   chart.innerHTML = '<div class="log-empty">加载中…</div>';
   let data;
   try {
-    data = await api('/api/node-logs/stats?' + params.toString());
+    data = await apiLatest('stat-chart', '/api/node-logs/stats?' + params.toString());
   } catch (e) {
+    if (e.name === 'AbortError') return;
     chart.innerHTML = '<div class="log-empty">加载失败：' + escHtml(String((e && e.message) || e)) + '</div>';
     return;
   }
