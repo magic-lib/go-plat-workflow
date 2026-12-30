@@ -1,7 +1,7 @@
 # 流程执行路径截图服务
 
 把流程服务的 `/flow-view` 页面截成 PNG，供 `/api/flow-view/image` 返回给业务后台留存。
-页面由流程服务提供，改页面不用重新构建本镜像；只有改了本目录或要升级 Chromium 时才需要。
+页面由流程服务提供，改页面不用更新本服务；只有改了本目录或要升级 Chromium 时，才需要用新镜像重新启动。
 
 ## 调用关系
 
@@ -14,12 +14,12 @@
 
 ## 部署
 
-1. 构建镜像：在 GitLab 流水线手动触发 `build-flowshot`，得到 `<镜像仓库>/flowshot:v1`。
+1. 镜像：test、master 和 tag 的 GitLab 流水线自动构建，标签与主镜像相同，即 `<镜像仓库>/flowshot:<test、master 或 tag>`。
 2. 启动，只放在内网，不要对外开放端口；内存至少留 1.5GB（同时截 2 张图时峰值约 1GB）：
 
    ```bash
    docker run -d --name flowshot --restart always -m 1500m --network <流程服务所在网络> \
-     -e FLOW_VIEW_BASE_URL=http://<流程服务内网地址>:8686 <镜像仓库>/flowshot:v1
+     -e FLOW_VIEW_BASE_URL=http://<流程服务内网地址>:8686 <镜像仓库>/flowshot:<标签>
    ```
 
 3. 流程服务增加环境变量 `WF_FLOW_SHOT_URL=http://flowshot:8687` 后重启。

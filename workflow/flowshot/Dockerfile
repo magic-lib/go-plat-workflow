@@ -1,6 +1,6 @@
-# 流程执行路径截图服务镜像。页面由流程服务提供，本镜像平时不用重新构建。
+# 流程执行路径截图服务镜像。页面由流程服务提供，改页面不用更新本镜像。
 # 构建上下文为 go-plat-workflow/：
-#   docker build -t go-plat-workflow-flowshot:v1 -f workflow/flowshot/Dockerfile .
+#   docker build -t go-plat-workflow-flowshot:latest -f workflow/flowshot/Dockerfile .
 ARG GOLANG_IMAGE=golang:1.24.6
 ARG ALPINE_IMAGE=alpine:3.21.3
 
