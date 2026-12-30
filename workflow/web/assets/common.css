@@ -22,7 +22,9 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 .brand-logo { width: 1.7em; height: 1.7em; margin-right: .4em; vertical-align: middle; }
 .header-left p { font-size: .8rem; opacity: .85; margin-top: 2px; }
 .header-right { display: flex; align-items: center; gap: 10px; }
-#project-select { height: 34px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius); background: #fff; color: var(--text); font-size: .82rem; }
+#project-select { height: 34px; padding: 0 8px; border: 1px solid rgba(255,255,255,.4); border-radius: var(--radius); background: transparent; color: #fff; font-size: .82rem; font-weight: 600; cursor: pointer; }
+#project-select:hover { background: rgba(255,255,255,.18); }
+#project-select option { background: #fff; color: var(--text); }
 #project-select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .header-right input { padding: 8px 14px; border: none; border-radius: var(--radius); font-size: .875rem; outline: none; width: 200px; }
 .header-right input:focus { box-shadow: 0 0 0 3px rgba(255,255,255,.3); }
