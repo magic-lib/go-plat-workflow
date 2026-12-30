@@ -14,6 +14,8 @@
 
 ## 部署
 
+推荐用 [deploy/](../../deploy/README.md) 里的 docker compose 与流程服务一起启动，不用下面的步骤。单独部署时：
+
 1. 镜像：test、master 和 tag 的 GitLab 流水线自动构建，标签与主镜像相同，即 `<镜像仓库>/flowshot:<test、master 或 tag>`。
 2. 启动，只放在内网，不要对外开放端口；内存至少留 1.5GB（同时截 2 张图时峰值约 1GB）：
 

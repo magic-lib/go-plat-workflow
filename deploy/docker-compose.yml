@@ -1,0 +1,36 @@
+# 流程服务 + 截图服务一起部署，截图服务不用单独维护。步骤见同目录 README.md
+name: go-plat-workflow
+
+services:
+  workflow:
+    image: ${WORKFLOW_IMAGE:?请在 .env 中设置 WORKFLOW_IMAGE}:${WORKFLOW_TAG:?请在 .env 中设置 WORKFLOW_TAG}
+    # .env 里的其它变量（如 CONFIG_SECRET_KEY、DB_DSN）也会传给流程服务
+    env_file: .env
+    environment:
+      WF_FLOW_SHOT_URL: http://flowshot:8687
+    volumes:
+      # 用完整写法：app.yaml 不存在时直接报错，而不是被 Docker 建成空目录
+      - type: bind
+        source: ./app.yaml
+        target: /app/config/app.yaml
+        read_only: true
+    ports:
+      - "${WORKFLOW_PORT:-8686}:8686"
+    # 流程服务退出前最多等 25 秒让执行中的流程结束，Docker 默认 10 秒就会强制杀掉
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # 只给流程服务调用，不对外开放端口；限制内存，截图占满时只影响自己
+  flowshot:
+    image: ${WORKFLOW_IMAGE}/flowshot:${WORKFLOW_TAG}
+    environment:
+      FLOW_VIEW_BASE_URL: http://workflow:8686
+      TZ: ${FLOWSHOT_TZ:-Africa/Lusaka}
+    mem_limit: 1500m
+    restart: unless-stopped
+    logging: *logging
