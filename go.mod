@@ -3,7 +3,7 @@ module github.com/magic-lib/go-plat-workflow
 go 1.24.3
 
 require (
-	github.com/brianvoe/gofakeit/v7 v7.20.3
+	github.com/brianvoe/gofakeit/v7 v7.20.7
 	github.com/chromedp/cdproto v0.0.0-20250724212937-08a3db8b4327
 	github.com/chromedp/chromedp v0.14.2
 	github.com/hibiken/asynq v0.26.0
@@ -17,10 +17,10 @@ require (
 	github.com/rs/zerolog v1.35.1
 	github.com/rulego/rulego v0.38.0
 	github.com/samber/lo v1.53.0
-	github.com/tidwall/gjson v1.22.1
+	github.com/tidwall/gjson v1.22.3
 	go.uber.org/multierr v1.11.0
 	golang.org/x/crypto v0.48.0
-	gorm.io/driver/mysql v1.6.0
+	gorm.io/driver/mysql v1.6.1
 	gorm.io/gorm v1.31.2
 )
 
@@ -151,7 +151,7 @@ require (
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
 	github.com/spf13/cast v1.11.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
-	github.com/tidwall/match v1.2.2 // indirect
+	github.com/tidwall/match v1.2.3 // indirect
 	github.com/tidwall/pretty v1.4.0 // indirect
 	github.com/tidwall/sjson v1.2.12 // indirect
 	github.com/timandy/routine v1.1.6 // indirect
