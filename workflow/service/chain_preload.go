@@ -48,7 +48,7 @@ func (s *WorkflowService) preloadChain(ctx context.Context, c *workflow.RootChai
 			err = fmt.Errorf("panic: %v", rec)
 		}
 	}()
-	version, err := s.releaseRepo.EnsureEffective(ctx, c.Project, c.ChainID)
+	version, err := s.releaseRepo.EnsureEffective(ctx, c.Project, c.ChainID, "")
 	if err != nil {
 		return fmt.Errorf("ensure effective release: %w", err)
 	}

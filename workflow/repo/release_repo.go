@@ -113,8 +113,8 @@ func (r *RootChainReleaseRepo) ListCurrentByProject(ctx context.Context, project
 }
 
 // EnsureEffective 指定根链没有生效版本时，把生效时间最新的版本设为生效并返回版本号；都没有生效时间的，取版本号最大的。
-// 编辑中的版本不参与；已有生效版本或没有可用版本时不改动，返回空串。
-func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, chainID string) (string, error) {
+// prefer 非空时优先选这个版本（发布时传刚发布的版本）。编辑中的版本不参与；已有生效版本或没有可用版本时不改动，返回空串。
+func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, chainID, prefer string) (string, error) {
 	version := ""
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rows []models.RootChainReleaseModel
@@ -134,7 +134,7 @@ func (r *RootChainReleaseRepo) EnsureEffective(ctx context.Context, project, cha
 			if m.IsEditing {
 				continue
 			}
-			if latest == nil || preferAsEffective(m, latest) {
+			if latest == nil || m.Version == prefer || (latest.Version != prefer && preferAsEffective(m, latest)) {
 				latest = m
 			}
 		}

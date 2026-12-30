@@ -47,6 +47,7 @@ const (
 	reasonRollback   = "rollback"
 	reasonSetCurrent = "set_current"
 	reasonDelete     = "delete"
+	reasonPublish    = "publish"
 	// reasonDeleteRelease 删除了仅剩的生效发布版本，链已下线
 	reasonDeleteRelease = "delete_release"
 )

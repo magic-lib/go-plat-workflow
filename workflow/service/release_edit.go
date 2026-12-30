@@ -107,7 +107,7 @@ func (s *WorkflowService) UpdateRelease(ctx context.Context, req *workflow.Build
 	return release, nil
 }
 
-// FinishReleaseEditing 把编辑中的版本重新发布，版本号不变，不切换当前生效版本。
+// FinishReleaseEditing 把编辑中的版本重新发布，版本号不变；该根链还没有生效版本时直接生效，已有的不切换。
 func (s *WorkflowService) FinishReleaseEditing(ctx context.Context, project, chainID, version string) (*workflow.RootChainReleaseDef, error) {
 	release, err := s.releaseRepo.GetByVersion(ctx, project, chainID, version)
 	if err != nil {
@@ -124,12 +124,17 @@ func (s *WorkflowService) FinishReleaseEditing(ctx context.Context, project, cha
 		Str("chain_id", chainID).
 		Str("version", version).
 		Msg("root chain release editing finished")
-	return s.releaseRepo.GetByVersion(ctx, project, chainID, version)
+	if release, err = s.releaseRepo.GetByVersion(ctx, project, chainID, version); err != nil {
+		return nil, err
+	}
+	s.activateIfNoneEffective(ctx, release)
+	return release, nil
 }
 
 // PublishEditedRelease 编辑发布版本 baseVersion 后发布为它的子版本。versionNo 为用户填写的版本号，空则自动取下一个。
 // editing=true 时新版本为编辑中，用于在生效和稳定版本上保存修改：改动存到子版本，来源版本不变。
-// 只新增一条发布记录：不改来源版本、不改草稿，也不切换当前生效版本（来源可能是很旧的版本，切换需用户另外确认）。
+// 只新增一条发布记录：不改来源版本、不改草稿，也不切换当前生效版本（来源可能是很旧的版本，切换需用户另外确认）；
+// 该根链还没有生效版本时，发布的版本直接生效（编辑中的除外）。
 func (s *WorkflowService) PublishEditedRelease(ctx context.Context, req *workflow.BuildRequest, baseVersion, versionNo string, editing bool, openedAt *time.Time) (*workflow.RootChainReleaseDef, error) {
 	used, err := s.releaseRepo.UsedVersions(ctx, req.Project, req.ChainID)
 	if err != nil {
@@ -153,6 +158,9 @@ func (s *WorkflowService) PublishEditedRelease(ctx context.Context, req *workflo
 	release.IsEditing = editing
 	if err := s.releaseRepo.Create(ctx, release); err != nil {
 		return nil, fmt.Errorf("create release v%s: %w", version, err)
+	}
+	if !editing {
+		s.activateIfNoneEffective(ctx, release)
 	}
 	log.Ctx(ctx).Info().
 		Str("project", req.Project).

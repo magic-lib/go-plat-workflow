@@ -83,7 +83,7 @@ func (ws *WebServer) handleUpdateRelease(w http.ResponseWriter, r *http.Request)
 }
 
 // handlePublishEditedRelease POST /api/root-chains/{chain_id}/releases/{version}/publish
-// 把编排页在 {version} 上的修改发布为它的子版本；save_as_editing=true 时子版本为编辑中。不切换当前生效版本，因此不需要清线上缓存。
+// 把编排页在 {version} 上的修改发布为它的子版本；save_as_editing=true 时子版本为编辑中。已有生效版本时不切换，不需要清线上缓存；没有生效版本而直接生效时由 service 清。
 func (ws *WebServer) handlePublishEditedRelease(w http.ResponseWriter, r *http.Request) {
 	req, version, ok := ws.decodeReleaseEdit(w, r)
 	if !ok {
@@ -98,7 +98,7 @@ func (ws *WebServer) handlePublishEditedRelease(w http.ResponseWriter, r *http.R
 }
 
 // handleFinishReleaseEditing POST /api/root-chains/{chain_id}/releases/{version}/finish-editing?project=xxx
-// 把编辑中的版本重新发布，版本号不变；不切换当前生效版本，因此不需要清线上缓存。
+// 把编辑中的版本重新发布，版本号不变；已有生效版本时不切换，不需要清线上缓存；没有生效版本而直接生效时由 service 清。
 func (ws *WebServer) handleFinishReleaseEditing(w http.ResponseWriter, r *http.Request) {
 	project := projectParam(r)
 	version, err := workflow.ParseReleaseVersion(r.PathValue("version"))

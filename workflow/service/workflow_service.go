@@ -1089,7 +1089,8 @@ func (s *WorkflowService) DeleteEnvConfig(ctx context.Context, project, envName 
 // RootChain 发布与回滚
 // ============================================================
 
-// PublishRootChain 发布根链：将当前草稿快照为新版本。新版本不会自动生效，需再调用 SetCurrentRelease 设为生效。
+// PublishRootChain 发布根链：将当前草稿快照为新版本。该根链还没有生效版本时新版本直接生效；
+// 已有生效版本时不自动切换，需再调用 SetCurrentRelease 设为生效。
 func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID string) (*workflow.RootChainReleaseDef, error) {
 	draft, err := s.rootChainRepo.GetByProjectID(ctx, project, chainID)
 	if err != nil {
@@ -1125,12 +1126,42 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 	if err := s.releaseRepo.Create(ctx, release); err != nil {
 		return nil, err
 	}
+	s.activateIfNoneEffective(ctx, release)
 	log.Ctx(ctx).Info().
 		Str("project", project).
 		Str("chain_id", chainID).
 		Str("version", release.Version).
 		Msg("root chain published")
 	return release, nil
+}
+
+// activateIfNoneEffective 发布成功后调用：该根链没有生效版本时，把刚发布的版本设为生效；已有生效版本时不改动。
+// 版本已经发布成功，设置失败只记日志，release.IsCurrent 保持 false，页面会提示还没有生效，可以手动设为生效。
+func (s *WorkflowService) activateIfNoneEffective(ctx context.Context, release *workflow.RootChainReleaseDef) {
+	picked, err := s.releaseRepo.EnsureEffective(ctx, release.Project, release.ChainID, release.Version)
+	if err != nil {
+		log.Ctx(ctx).Error().Err(err).
+			Str("project", release.Project).
+			Str("chain_id", release.ChainID).
+			Str("version", release.Version).
+			Msg("root chain published, but set as effective failed")
+		return
+	}
+	if picked == "" {
+		return
+	}
+	release.IsCurrent = picked == release.Version
+	if root, err := s.rootChainRepo.GetByProjectID(ctx, release.Project, release.ChainID); err != nil {
+		log.Ctx(ctx).Warn().Err(err).Str("project", release.Project).Str("chain_id", release.ChainID).
+			Msg("published version set as effective, but notify chain changed failed")
+	} else {
+		s.NotifyRootChainChanged(release.Project, root.ChainKey, reasonPublish)
+	}
+	log.Ctx(ctx).Info().
+		Str("project", release.Project).
+		Str("chain_id", release.ChainID).
+		Str("version", picked).
+		Msg("root chain has no effective release, published version set as effective")
 }
 
 // checkPublishDSL 发布前校验链内容，从草稿发布、编辑发布版本后发布、切换生效版本共用。
