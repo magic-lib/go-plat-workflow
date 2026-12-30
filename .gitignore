@@ -28,3 +28,7 @@ TestResults.xml
 .idea
 qodana.yaml
 workflow/etc/app.yaml
+
+# 部署用的本地配置，含密码
+/deploy/.env
+/deploy/app.yaml
