@@ -12539,7 +12539,7 @@ function renderOrchReleaseBanner() {
     el.textContent = _orchReleaseEdit
       ? (_orchReleaseEdit.locked
         ? 'v' + _orchReleaseEdit.version + ' 是当前生效或稳定版本，不会被改动。保存时会生成新版本 v' + _orchReleaseEdit.nextVersionNo + '（编辑中），之后都在新版本上编辑；也可以直接发布为新版本。'
-        : '正在编辑 v' + _orchReleaseEdit.version + '（' + (_orchReleaseEdit.editing ? '编辑中' : '已发布') + '）。可以直接保存到这个版本，也可以发布为新的子版本（默认 v' + _orchReleaseEdit.nextVersionNo + '）。直接保存后为编辑中，到发布记录里点"发布"后才能设为生效。') +
+        : '正在编辑 v' + _orchReleaseEdit.version + '（' + (_orchReleaseEdit.editing ? '编辑中' : '已发布') + '）。可以直接保存到这个版本，也可以发布为新的子版本（v' + _orchReleaseEdit.nextVersionNo + '）。直接保存后为编辑中，到发布记录里点"发布"后才能设为生效。') +
         '新版本不会自动生效，草稿也不会改动。没有保存或发布的修改，关闭页面后会丢失。'
       : '';
   }
@@ -12581,19 +12581,19 @@ async function submitOrchRelease(action, fn) {
   }
 }
 
-// 把对发布版本的修改发布为它的子版本；版本号默认取下一个，可以修改。
+// 把对发布版本的修改发布为它的子版本；版本号由后端自动取下一个。
 // editing=true（在生效或稳定版本上点保存）时子版本为编辑中，保存后本页切换到子版本继续编辑
 async function publishOrchRelease(chainId, body, editing) {
   const edit = _orchReleaseEdit;
-  const prefix = edit.nextVersionNo.replace(/\d+$/, '');
-  const input = prompt((editing ? 'v' + edit.version + ' 不会改动，修改将保存到新版本（编辑中）。' : '将修改发布为新版本。还没有生效版本时直接在线上生效，已有的不会自动切换。') + '\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
-  if (input === null) return;
+  if (!confirm(editing
+    ? '确定保存到新版本 v' + edit.nextVersionNo + ' 吗？\nv' + edit.version + ' 不会改动，新版本为编辑中。'
+    : '确定发布为新版本 v' + edit.nextVersionNo + ' 吗？\n还没有生效版本时直接在线上生效，已有的不会自动切换。')) return;
   await submitOrchRelease(editing ? '保存' : '发布', async () => {
     const base = '/api/root-chains/' + encodeURIComponent(chainId) + '/releases/' + edit.version;
     const rel = await api(base + '/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({}, body, { publish_version_no: input.trim(), save_as_editing: !!editing, base_published_at: edit.publishedAt })),
+      body: JSON.stringify(Object.assign({}, body, { save_as_editing: !!editing, base_published_at: edit.publishedAt })),
     });
     if (editing) {
       const url = new URL(location.href);
