@@ -929,7 +929,7 @@ type RootChainStore interface {
 	List(ctx context.Context, project string) ([]*RootChainDef, error)
 	// Update 更新根链
 	Update(ctx context.Context, def *RootChainDef) error
-	// Delete 物理删除根链（按 project + chainID，历史由发布快照保留）
+	// Delete 物理删除根链及其已逻辑删除的发布记录（按 project + chainID）
 	Delete(ctx context.Context, project, chainID string) error
 }
 

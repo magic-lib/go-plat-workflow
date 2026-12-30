@@ -1011,7 +1011,7 @@ func (s *WorkflowService) fillRootChainRefs(ctx context.Context, project string,
 	}
 }
 
-// DeleteRootChain 物理删除根链草稿；若存在发布记录则拒绝删除。
+// DeleteRootChain 物理删除根链草稿，连同它已逻辑删除的发布记录；若还有未删除的发布记录则拒绝删除。
 func (s *WorkflowService) DeleteRootChain(ctx context.Context, project, chainID string) error {
 	has, err := s.releaseRepo.HasReleases(ctx, project, chainID)
 	if err != nil {

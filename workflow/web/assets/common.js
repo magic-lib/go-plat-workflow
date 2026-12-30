@@ -6662,7 +6662,7 @@ async function copyRootChain(id) {
 }
 
 async function deleteRootChain(id) {
-  if (!confirm('确定删除根链 ' + id + ' 吗？')) return;
+  if (!confirm('确定删除根链 ' + id + ' 吗？\n它在数据库里保留的发布记录会一起彻底删除，无法恢复，历史执行记录也看不到当时的流程。')) return;
   try {
     await api('/api/root-chains/' + encodeURIComponent(id), { method: 'DELETE' });
     showToast('根链已删除', 'success');

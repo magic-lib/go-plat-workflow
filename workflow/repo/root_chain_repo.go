@@ -213,17 +213,24 @@ func (r *RootChainRepo) Update(ctx context.Context, def *workflow.RootChainDef) 
 // Delete 物理删除根链（按 project + chainID）。
 // 注意：必须使用 Unscoped 物理删除而非软删除——唯一索引 uk_project_chain_id 不包含
 // deleted_at，软删除的旧行仍占用唯一键，会导致同 ID 更新/重建时报 duplicate entry。
-// 历史追溯由 wf_root_chain_releases 发布快照表承担。
+// 该根链已逻辑删除的发布记录在同一事务里一起物理删除；未删除的不动，有未删除的发布记录时由 service 拒绝删除根链。
 func (r *RootChainRepo) Delete(ctx context.Context, project, chainID string) error {
-	result := r.db.WithContext(ctx).
-		Where("project = ? AND chain_id = ?", project, chainID).
-		Unscoped().
-		Delete(&models.RootChainModel{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return workflow.ErrRootChainNotFound
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.
+			Where("project = ? AND chain_id = ?", project, chainID).
+			Unscoped().
+			Delete(&models.RootChainModel{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return workflow.ErrRootChainNotFound
+		}
+		if err := tx.Unscoped().
+			Where("project = ? AND chain_id = ? AND deleted_at IS NOT NULL", project, chainID).
+			Delete(&models.RootChainReleaseModel{}).Error; err != nil {
+			return fmt.Errorf("delete releases of root chain %s: %w", chainID, err)
+		}
+		return nil
+	})
 }
