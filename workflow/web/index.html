@@ -41,12 +41,17 @@
     <select id="project-select" onchange="onProjectChange()">
       <option value="">-- 选择项目 --</option>
     </select>
-    <button class="btn btn-sm btn-outline" style="color:#fff; border-color:rgba(255,255,255,.4)" onclick="openProjectModal()">+ 项目管理</button>
-    <span id="project-badge">-</span>
-    <button class="btn btn-sm btn-outline user-only" style="color:#fff; border-color:rgba(255,255,255,.4)" onclick="openUserModal()">用户管理</button>
-    <span id="current-user" style="color:#fff; font-size:.82rem; font-weight:600; display:none"></span>
-    <button class="btn btn-sm btn-outline" style="color:#fff; border-color:rgba(255,255,255,.4)" onclick="openPwdModal()">修改密码</button>
-    <button class="btn btn-sm btn-outline" style="color:#fff; border-color:rgba(255,255,255,.4)" onclick="doLogout()">登出</button>
+    <details class="user-menu" id="user-menu">
+      <summary><span id="current-user" style="display:none"></span></summary>
+      <div class="user-menu-panel">
+        <div class="user-menu-title">管理</div>
+        <button type="button" onclick="openProjectModal()">项目管理</button>
+        <button type="button" class="user-only" onclick="openUserModal()">用户管理</button>
+        <div class="user-menu-title">账号</div>
+        <button type="button" onclick="openPwdModal()">修改密码</button>
+        <button type="button" onclick="doLogout()">登出</button>
+      </div>
+    </details>
   </div>
 </div>
 
