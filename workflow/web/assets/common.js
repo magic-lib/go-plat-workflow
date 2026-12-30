@@ -43,7 +43,6 @@ function onProjectChange() {
   // 直接从下拉框取当前选中的「新项目」。注意：不要调 getProject()，因为它优先读地址栏 URL，
   // 而下拉框刚改变时 URL 仍是旧项目（见下方 replaceState），会导致 p 取到旧值、切换失效。
   const p = document.getElementById('project-select').value;
-  document.getElementById('project-badge').textContent = p || '-';
   // 将当前项目同步到地址栏 URL（?project=），刷新/分享后保持一致
   try {
     const url = new URL(location.href);
@@ -13491,6 +13490,18 @@ async function onLoginSuccess(u) {
   // 支持从其它页面（如 orch.html）通过 ?tab= 跳转回指定 tab
   applyInitialTab();
 }
+
+// 右上角菜单：点菜单项、点菜单外或按 Esc 时收起
+document.addEventListener('click', e => {
+  const menu = document.getElementById('user-menu');
+  if (menu && menu.open && !e.target.closest('#user-menu summary, .user-menu-title')) menu.open = false;
+});
+document.addEventListener('keydown', e => {
+  const menu = document.getElementById('user-menu');
+  if (e.key !== 'Escape' || !menu || !menu.open) return;
+  menu.open = false;
+  menu.querySelector('summary').focus();
+});
 
 // 切换到指定 tab（仅 index 主页使用，依赖各 tab-content DOM）
 function switchTab(tab) {
