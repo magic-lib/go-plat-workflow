@@ -282,6 +282,7 @@ func (ws *WebServer) registerRoutes() {
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/copy", ws.handleCopyRootChain)
 
 	// RootChains 发布与回滚
+	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/import-dsl", ws.handleImportDraftDSL)
 	ws.mux.HandleFunc("POST /api/root-chains/{chain_id}/publish", ws.handlePublishRootChain)
 	ws.mux.HandleFunc("GET /api/root-chains/{chain_id}/releases", ws.handleListRootChainReleases)
 	ws.mux.HandleFunc("GET /api/root-chains/{chain_id}/call-signature", ws.handleGetRootChainCallSignature)

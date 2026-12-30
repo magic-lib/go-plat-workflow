@@ -220,7 +220,10 @@
               <button class="btn btn-sm btn-outline" onclick="toggleOrchDsl()" type="button" id="orch-dsl-toggle">展开</button>
             </span>
           </h3>
-          <div class="orch-dsl-preview" id="orch-dsl-preview"></div>
+          <textarea class="orch-dsl-preview" id="orch-dsl-preview" spellcheck="false" aria-label="DSL 内容" oninput="updateOrchDslSave()"></textarea>
+          <div class="orch-actions" id="orch-dsl-save-row" style="display:none">
+            <button class="btn btn-primary" onclick="saveOrchDslAsDraft()" type="button" id="orch-dsl-save-btn">保存为草稿</button>
+          </div>
         </div>
       </div>
     </div>

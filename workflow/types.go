@@ -36,6 +36,10 @@ var (
 	ErrProjectNotFound = fmt.Errorf("workflow: project not found")
 	// ErrDSLBuildFailed DSL 组装失败
 	ErrDSLBuildFailed = fmt.Errorf("workflow: dsl build failed")
+	// ErrInvalidDSL 粘贴的 DSL 格式不正确，或引用了本项目没有的节点、子链
+	ErrInvalidDSL = fmt.Errorf("workflow: invalid dsl")
+	// ErrDSLNeedConfirm 粘贴的 DSL 和本项目的定义有差异，需要用户确认后才保存
+	ErrDSLNeedConfirm = fmt.Errorf("workflow: dsl need confirm")
 	// ErrEngineNotLoaded 引擎未加载
 	ErrEngineNotLoaded = fmt.Errorf("workflow: engine not loaded")
 	// ErrExecutionFailed 流程执行失败
