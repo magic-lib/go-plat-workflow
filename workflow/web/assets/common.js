@@ -6872,12 +6872,12 @@ function updateReleaseBatchState(deletable) {
   }
 }
 
-// 删除前的说明，与后端 deleteReleases 的条件一致。最大版本号要算上已删除的版本，前端拿不到，只用文字说明
+// 删除前的说明：编辑中的版本只做逻辑删除，其余历史版本彻底删除（与后端 deleteReleases 的条件一致）
 function releaseDeleteNote(versions) {
   const editing = (window._releaseList || []).filter(r => r.is_editing && versions.includes(r.version)).map(r => r.version);
   const hard = versions.filter(v => !editing.includes(v));
   const names = list => list.map(v => 'v' + v).join('、');
-  return (hard.length ? '\n' + names(hard) + ' 将从数据库彻底删除，无法恢复，历史执行记录也看不到当时的流程（同级中用过的最大版本号除外：只做逻辑删除，避免版本号被重用）。' : '') +
+  return (hard.length ? '\n' + names(hard) + ' 将从数据库彻底删除，无法恢复，历史执行记录也看不到当时的流程。' : '') +
     (editing.length ? '\n' + names(editing) + ' 在编辑中，为逻辑删除：前端不再显示，数据仍保留在数据库中（可恢复）。' : '');
 }
 

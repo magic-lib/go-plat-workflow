@@ -88,11 +88,16 @@ func TestLastMainReleaseVersion(t *testing.T) {
 	}
 }
 
-func TestIsHighestReleaseVersion(t *testing.T) {
-	used := []string{"2", "9", "10", "10.1", "10.2", "10.2.1", "9.5"}
-	for v, want := range map[string]bool{"10": true, "9": false, "10.2": true, "10.1": false, "10.2.1": true, "9.5": true} {
-		if got := IsHighestReleaseVersion(v, used); got != want {
-			t.Errorf("IsHighestReleaseVersion(%s) = %v, want %v", v, got, want)
+func TestSplitReleaseVersion(t *testing.T) {
+	for v, want := range map[string]struct {
+		parent string
+		no     int
+	}{"31": {"", 31}, "20.3": {"20", 3}, "20.3.1": {"20.3", 1}} {
+		if parent, no, err := SplitReleaseVersion(v); err != nil || parent != want.parent || no != want.no {
+			t.Errorf("SplitReleaseVersion(%s) = %q, %d, %v", v, parent, no, err)
 		}
+	}
+	if _, _, err := SplitReleaseVersion("20.x"); err == nil {
+		t.Error("格式不对应返回错误")
 	}
 }

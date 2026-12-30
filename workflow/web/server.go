@@ -1672,7 +1672,7 @@ func (ws *WebServer) handleBatchDeleteRootChainReleases(w http.ResponseWriter, r
 		switch {
 		case errors.Is(err, workflow.ErrReleaseNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
-		case errors.Is(err, workflow.ErrReleaseStable), errors.Is(err, workflow.ErrReleaseInUse):
+		case errors.Is(err, workflow.ErrReleaseStable), errors.Is(err, workflow.ErrReleaseInUse), errors.Is(err, workflow.ErrReleaseHasChildren):
 			writeError(w, http.StatusConflict, err.Error())
 		default:
 			writeError(w, http.StatusInternalServerError, err.Error())

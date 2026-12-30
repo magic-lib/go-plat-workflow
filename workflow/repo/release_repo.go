@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -238,21 +239,41 @@ func (r *RootChainReleaseRepo) EffectiveVersionMap(ctx context.Context, project 
 	return out, nil
 }
 
-// UsedVersions 列出指定根链用过的全部版本号，用来计算新版本号。
-// 必须用 Unscoped 包含软删除的行，否则会与 uk_project_chain_version 唯一索引冲突；最大的版本号不会被彻底删除（见 deleteReleases）。
+// UsedVersions 列出指定根链用过的版本号，用来计算新版本号：库里的全部记录（含软删除的），
+// 加上计数列记下的、已彻底删除的最大版本号（见 rememberVersions）。
 func (r *RootChainReleaseRepo) UsedVersions(ctx context.Context, project, chainID string) ([]string, error) {
-	var versions []string
-	err := r.db.WithContext(ctx).
-		Unscoped().
-		Model(&models.RootChainReleaseModel{}).
+	db := r.db.WithContext(ctx)
+	// 先查发布记录再查根链计数：反过来的话，两次查询之间删掉的版本两边都看不到
+	var rows []models.RootChainReleaseModel
+	if err := db.Unscoped().Select("version", "last_sub_no").
 		Where("project = ? AND chain_id = ?", project, chainID).
-		Pluck("version", &versions).Error
-	return versions, err
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	var chainNos []int
+	if err := db.Model(&models.RootChainModel{}).
+		Where("project = ? AND chain_id = ?", project, chainID).
+		Pluck("last_release_no", &chainNos).Error; err != nil {
+		return nil, fmt.Errorf("query last_release_no: %w", err)
+	}
+	var versions []string
+	for _, m := range rows {
+		versions = append(versions, m.Version)
+		if m.LastSubNo > 0 {
+			versions = append(versions, m.Version+"."+strconv.Itoa(m.LastSubNo))
+		}
+	}
+	for _, no := range chainNos {
+		if no > 0 {
+			versions = append(versions, strconv.Itoa(no))
+		}
+	}
+	return versions, nil
 }
 
 // DeleteByVersion 删除指定发布版本。
 // 当前生效版本要等该链其他版本（不含它的上级版本）都删完才允许删除（删除后该链线上不再有生效版本）；
-// 还有其他发布记录时返回 ErrReleaseInUse。稳定版本需先取消稳定标记。
+// 还有其他发布记录时返回 ErrReleaseInUse。稳定版本需先取消稳定标记，还有子版本时返回 ErrReleaseHasChildren。
 func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, chainID, version string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var m models.RootChainReleaseModel
@@ -283,19 +304,17 @@ func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, cha
 }
 
 // deleteReleases 删除发布版本：未生效、未标记稳定、不在编辑中的彻底删除（不可恢复），其余只置 deleted_at。
-// 同一上级下用过的最大版本号也只置 deleted_at，避免新版本重用它的版本号。
 // 状态写在删除条件里而不是先查后删，避免并发改了状态的版本被彻底删掉。
 func deleteReleases(tx *gorm.DB, project, chainID string, versions []string) error {
-	used, err := (&RootChainReleaseRepo{db: tx}).UsedVersions(tx.Statement.Context, project, chainID)
-	if err != nil {
-		return fmt.Errorf("list used versions: %w", err)
+	if err := checkNoSubReleases(tx, project, chainID, versions); err != nil {
+		return err
 	}
-	removable := slices.DeleteFunc(slices.Clone(versions), func(v string) bool {
-		return workflow.IsHighestReleaseVersion(v, used)
-	})
+	if err := rememberVersions(tx, project, chainID, versions); err != nil {
+		return err
+	}
 	if err := tx.Unscoped().
 		Where("project = ? AND chain_id = ? AND version IN ? AND is_current = ? AND is_stable = ? AND is_editing = ?",
-			project, chainID, removable, false, false, false).
+			project, chainID, versions, false, false, false).
 		Delete(&models.RootChainReleaseModel{}).Error; err != nil {
 		return err
 	}
@@ -303,9 +322,57 @@ func deleteReleases(tx *gorm.DB, project, chainID string, versions []string) err
 		Delete(&models.RootChainReleaseModel{}).Error
 }
 
+// checkNoSubReleases 还有子版本的版本不能删除（子版本也在本次删除列表里的除外）：子版本序号记在上级这一行，先删上级会丢。
+func checkNoSubReleases(tx *gorm.DB, project, chainID string, versions []string) error {
+	var remaining []string
+	if err := tx.Model(&models.RootChainReleaseModel{}).
+		Where("project = ? AND chain_id = ? AND version NOT IN ?", project, chainID, versions).
+		Pluck("version", &remaining).Error; err != nil {
+		return fmt.Errorf("list remaining releases: %w", err)
+	}
+	var parents []string
+	for _, v := range versions {
+		if slices.ContainsFunc(remaining, func(r string) bool { return strings.HasPrefix(r, v+".") }) {
+			parents = append(parents, "v"+v)
+		}
+	}
+	if len(parents) > 0 {
+		return fmt.Errorf("%w: %s", workflow.ErrReleaseHasChildren, strings.Join(parents, ", "))
+	}
+	return nil
+}
+
+// rememberVersions 删除前把版本号记到上级的计数列（主版本记在根链，子版本记在上级版本，只增不减），彻底删除后不会被重用。
+func rememberVersions(tx *gorm.DB, project, chainID string, versions []string) error {
+	last := make(map[string]int, len(versions)) // 上级版本 -> 本次删除的最大序号
+	for _, v := range versions {
+		parent, no, err := workflow.SplitReleaseVersion(v)
+		if err != nil {
+			return fmt.Errorf("parse release version %s: %w", v, err)
+		}
+		last[parent] = max(last[parent], no)
+	}
+	for parent, no := range last {
+		var err error
+		if parent == "" {
+			err = tx.Model(&models.RootChainModel{}).
+				Where("project = ? AND chain_id = ?", project, chainID).
+				UpdateColumn("last_release_no", gorm.Expr("GREATEST(last_release_no, ?)", no)).Error
+		} else {
+			err = tx.Unscoped().Model(&models.RootChainReleaseModel{}).
+				Where("project = ? AND chain_id = ? AND version = ?", project, chainID, parent).
+				UpdateColumn("last_sub_no", gorm.Expr("GREATEST(last_sub_no, ?)", no)).Error
+		}
+		if err != nil {
+			return fmt.Errorf("remember last version under %q: %w", parent, err)
+		}
+	}
+	return nil
+}
+
 // DeleteByVersions 在一个事务里批量删除指定发布版本，全部成功或全部不删：
 // 任一版本不存在返回 ErrReleaseNotFound，含稳定版本返回 ErrReleaseStable，含当前生效版本返回 ErrReleaseInUse
-// （批量删除不处理生效版本，仅剩一条生效版本时走单条删除）。错误信息里带上违规的版本号。
+// （批量删除不处理生效版本，仅剩一条生效版本时走单条删除），还有子版本没选中返回 ErrReleaseHasChildren。错误信息里带上违规的版本号。
 func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, chainID string, versions []string) error {
 	if len(versions) == 0 {
 		return nil

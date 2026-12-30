@@ -67,11 +67,6 @@ func TestDeleteReleasesSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Callback().Query().After("gorm:query").Register("used", func(tx *gorm.DB) {
-		*tx.Statement.Dest.(*[]string) = []string{"2", "3", "30", "30.1", "30.2", "31"}
-	}); err != nil {
-		t.Fatal(err)
-	}
 	var sqls []string
 	if err := db.Callback().Delete().After("gorm:delete").Register("capture", func(tx *gorm.DB) {
 		sqls = append(sqls, tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
@@ -85,7 +80,7 @@ func TestDeleteReleasesSQL(t *testing.T) {
 		t.Fatalf("应先物理删除再逻辑删除: %q", sqls)
 	}
 	for i, wants := range [][]string{
-		{"project = 'p'", "chain_id = 'R1'", "version IN ('2','30.1')", "is_current = false", "is_stable = false", "is_editing = false"},
+		{"project = 'p'", "chain_id = 'R1'", "version IN ('2','30.1','31')", "is_current = false", "is_stable = false", "is_editing = false"},
 		{"SET `deleted_at`=", "project = 'p'", "chain_id = 'R1'", "version IN ('2','30.1','31')", "`deleted_at` IS NULL"},
 	} {
 		for _, want := range wants {

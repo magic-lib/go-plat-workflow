@@ -33,10 +33,12 @@ type RootChainReleaseModel struct {
 	// IsEditing 编辑中：直接保存后为 true，重新发布后为 false
 	IsEditing   bool      `gorm:"column:is_editing;not null;default:false" json:"is_editing"`
 	PublishedAt time.Time `gorm:"column:published_at;not null" json:"published_at"`
+	// LastSubNo 已删除的直接子版本的最大序号（20 下删过 20.3 则为 3），只增不减，作用同 RootChainModel.LastReleaseNo
+	LastSubNo int `gorm:"column:last_sub_no;not null;default:0" json:"last_sub_no"`
 	// EffectiveAt 最近一次设为生效的时间；从未生效或加这一列之前生效的为 NULL
 	EffectiveAt *time.Time `gorm:"column:effective_at" json:"effective_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
-	// DeletedAt GORM 软删除字段：删除生效、稳定、编辑中或版本号最大的版本时只置该时间戳；其余版本直接物理删除（见 repo.deleteReleases）。
+	// DeletedAt GORM 软删除字段：删除生效、稳定或编辑中的版本时只置该时间戳；其余版本直接物理删除（见 repo.deleteReleases）。
 	// 前端/业务查询（ListByChain/GetByVersion/GetCurrent/ListCurrentByProject 等）自动过滤，
 	// 软删除的记录“前端永远查不出来”，但仍在库中、可直接查库查看/恢复。
 	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;index" json:"deleted_at,omitempty"`
