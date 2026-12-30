@@ -22,11 +22,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 .brand-logo { width: 1.7em; height: 1.7em; margin-right: .4em; vertical-align: middle; }
 .header-left p { font-size: .8rem; opacity: .85; margin-top: 2px; }
 .header-right { display: flex; align-items: center; gap: 10px; }
-.header-right label { font-size: .85rem; font-weight: 600; }
+#project-select { height: 34px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius); background: #fff; color: var(--text); font-size: .82rem; }
+#project-select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .header-right input { padding: 8px 14px; border: none; border-radius: var(--radius); font-size: .875rem; outline: none; width: 200px; }
 .header-right input:focus { box-shadow: 0 0 0 3px rgba(255,255,255,.3); }
 .user-menu { position: relative; }
-.user-menu summary { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 1px solid rgba(255,255,255,.4); border-radius: var(--radius); font-size: .82rem; font-weight: 600; white-space: nowrap; cursor: pointer; list-style: none; }
+.user-menu summary { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid rgba(255,255,255,.4); border-radius: var(--radius); font-size: .82rem; font-weight: 600; white-space: nowrap; cursor: pointer; list-style: none; }
 .user-menu summary::-webkit-details-marker { display: none; }
 .user-menu summary::after { content: '▾'; }
 .user-menu summary:hover, .user-menu[open] summary { background: rgba(255,255,255,.18); }
