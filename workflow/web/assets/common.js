@@ -6641,7 +6641,7 @@ function rootChainRowHtml(c, i) {
     <td>${paramsHtml}</td>
     <td><div class="actions">
       <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs('编辑')} onclick="orchOpenInPageRoot('${esc(c.chain_id)}')">${actionIconSvg('edit')}</button>
-      <button class="btn btn-sm btn-primary btn-icon edit-only" ${actionIconAttrs('发布')} onclick="publishRootChain('${esc(c.chain_id)}')">${actionIconSvg('publish')}</button>
+      <button class="btn btn-sm badge-off btn-icon edit-only" ${actionIconAttrs('发布')} onclick="publishRootChain('${esc(c.chain_id)}')">${actionIconSvg('publish')}</button>
       <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('记录')} onclick="openReleaseModal('${esc(c.chain_id)}')">${actionIconSvg('history')}</button>
       <button class="btn btn-sm btn-outline btn-icon" ${actionIconAttrs('流程图')} onclick="showFlowchartByIndex(${i})">${actionIconSvg('flow')}</button>
       <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="loadToExecuteByIndex(${i})">${actionIconSvg('test')}</button>
@@ -6709,11 +6709,18 @@ async function createRootChain() {
 // ============================================================
 // Root Chain 发布与回滚
 // ============================================================
+// publishedMsg 发布成功的提示：没有生效版本时后端会让新发布的版本直接生效
+function publishedMsg(name, rel) {
+  return '已发布 ' + name + 'v' + rel.version + (rel.is_current
+    ? '，之前没有生效版本，已自动生效'
+    : '，还没有生效。请到发布记录里测试，确认后点"设为生效"');
+}
+
 async function publishRootChain(chainId) {
-  if (!confirm('确定发布根链 ' + chainId + ' 吗？\n当前草稿将快照为新版本，不会自动生效，线上仍使用原来的版本。\n发布后请到发布记录里测试，确认后点"设为生效"。')) return;
+  if (!confirm('确定发布根链 ' + chainId + ' 吗？\n当前草稿将快照为新版本。\n还没有生效版本时，发布后直接在线上生效；\n已有生效版本时，线上仍使用原来的版本，请到发布记录里测试，确认后点"设为生效"。')) return;
   try {
     const rel = await api('/api/root-chains/' + encodeURIComponent(chainId) + '/publish', { method: 'POST' });
-    showToast('已发布 ' + chainId + ' v' + rel.version + '，还没有生效。请到发布记录里测试，确认后点"设为生效"', 'success');
+    showToast(publishedMsg(chainId + ' ', rel), 'success');
     loadRootChains();
   } catch (e) { showToast('发布失败: ' + e.message, 'error'); }
 }
@@ -6822,7 +6829,7 @@ function renderReleaseRows() {
           <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs(r.is_current || r.is_stable ? '编辑（保存时生成子版本，不改动此版本）' : '编辑')} onclick="editRelease('${r.version}')">${actionIconSvg('edit')}</button>
           ${stableBtn}
           ${r.is_editing ? `<button class="btn btn-sm btn-primary btn-icon edit-only" ${actionIconAttrs('发布')} onclick="finishReleaseEditing('${r.version}')">${actionIconSvg('publish')}</button>`
-            : r.is_current ? '' : `<button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('设为生效')} onclick="setCurrentRelease('${r.version}')">${actionIconSvg('publish')}</button>`}
+            : r.is_current ? '' : `<button class="btn btn-sm badge-on btn-icon" ${actionIconAttrs('设为生效')} onclick="setCurrentRelease('${r.version}')">${actionIconSvg('publish')}</button>`}
           ${canDelete ? `<button class="btn btn-sm btn-danger btn-icon" ${actionIconAttrs('删除')} onclick="deleteReleaseVersion('${r.version}', ${r.is_current ? 'true' : 'false'})">${actionIconSvg('delete')}</button>` : ''}
         </div></td>
       </tr>`;
@@ -7431,13 +7438,14 @@ function editRelease(version) {
   window.open('/orch?target=root&chain_id=' + encodeURIComponent(_releaseChainId) + '&release=' + version + (p ? '&project=' + encodeURIComponent(p) : ''), '_blank');
 }
 
-// 把编辑中的版本重新发布，版本号不变，不会自动生效
+// 把编辑中的版本重新发布，版本号不变
 async function finishReleaseEditing(version) {
-  if (!confirm('确定发布 v' + version + ' 吗？\n版本号不变，也不会自动生效。发布后可以设为生效或标记稳定。')) return;
+  if (!confirm('确定发布 v' + version + ' 吗？\n版本号不变。还没有生效版本时，发布后直接在线上生效；已有生效版本时不会自动切换，发布后可以设为生效或标记稳定。')) return;
   try {
-    await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/' + version + '/finish-editing', { method: 'POST' });
-    showToast('已发布 v' + version + '，还没有生效', 'success');
+    const rel = await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/' + version + '/finish-editing', { method: 'POST' });
+    showToast(publishedMsg('', rel), 'success');
     loadReleaseTable();
+    if (rel.is_current) loadRootChains();
   } catch (e) { showToast('发布失败: ' + e.message, 'error'); }
 }
 
@@ -12570,7 +12578,7 @@ async function submitOrchRelease(action, fn) {
 async function publishOrchRelease(chainId, body, editing) {
   const edit = _orchReleaseEdit;
   const prefix = edit.nextVersionNo.replace(/\d+$/, '');
-  const input = prompt((editing ? 'v' + edit.version + ' 不会改动，修改将保存到新版本（编辑中）。' : '将修改发布为新版本，不会自动生效。') + '\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
+  const input = prompt((editing ? 'v' + edit.version + ' 不会改动，修改将保存到新版本（编辑中）。' : '将修改发布为新版本。还没有生效版本时直接在线上生效，已有的不会自动切换。') + '\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
   if (input === null) return;
   await submitOrchRelease(editing ? '保存' : '发布', async () => {
     const base = '/api/root-chains/' + encodeURIComponent(chainId) + '/releases/' + edit.version;
@@ -12586,7 +12594,7 @@ async function publishOrchRelease(chainId, body, editing) {
       await orchLoadRootChainById(chainId, rel.version);
       return;
     }
-    showToast('已发布 v' + rel.version + '，还没有生效。请到发布记录里测试，确认后点"设为生效"', 'success');
+    showToast(publishedMsg('', rel), 'success');
     // 留在本页可以继续改、再发布下一个子版本
     const next = await api(base + '/edit');
     edit.nextVersionNo = next.next_version_no;

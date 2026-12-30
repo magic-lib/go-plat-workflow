@@ -120,6 +120,8 @@ tr:hover td { background: #f9fafb; }
 .badge-on { background: #d1fae5; color: #065f46; }
 input[readonly] { background: #f3f4f6; color: #6b7280; cursor: not-allowed; }
 .badge-off { background: #fee2e2; color: #991b1b; }
+/* 发布、设为生效按钮与「历史」「当前生效」标签同色 */
+.btn.badge-on:hover, .btn.badge-off:hover { filter: brightness(.94); }
 .badge-warning { background: #fef3c7; color: #92400e; }
 .badge-info { background: #dbeafe; color: #1e40af; }
 .badge-return { background: #fef9c3; color: #713f12; }

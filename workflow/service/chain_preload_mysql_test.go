@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestPublishAndPreloadMySQL 在真实 MySQL 上验证：草稿发布后不自动生效；重启时没有生效版本的根链按生效时间、再按版本号选一个设为生效，
+// TestPublishAndPreloadMySQL 在真实 MySQL 上验证：没有生效版本时发布的版本直接生效，已有的不切换；重启时没有生效版本的根链按生效时间、再按版本号选一个设为生效，
 // 设为生效和回滚前重新做发布检查，
 // 有多条生效记录时用生效时间最新的，并加载到引擎池。
 // 默认跳过；设置 WF_IDSEQ_TEST_DSN（只能指向 test 库）后运行，测试数据用独立项目名，结束后按项目物理删除。
@@ -55,7 +55,7 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publish := func(name string) {
+	publish := func(name string, wantCurrent bool) {
 		if err := db.Model(&models.RootChainModel{}).Where("project = ? AND chain_id = ?", project, def.ChainID).
 			Updates(map[string]any{"name": name, "dsl_json": dsl(name)}).Error; err != nil {
 			t.Fatal(err)
@@ -64,8 +64,8 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rel.IsCurrent {
-			t.Errorf("v%s 发布后不应自动生效", rel.Version)
+		if rel.IsCurrent != wantCurrent {
+			t.Errorf("v%s 发布后 is_current = %v，应为 %v", rel.Version, rel.IsCurrent, wantCurrent)
 		}
 		time.Sleep(5 * time.Millisecond) // 保证发布时间有先后
 	}
@@ -95,14 +95,22 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 		return strings.Join(vs, ",")
 	}
 
-	publish("v1")
-	publish("v2")
+	clearCurrent := func(set map[string]any) {
+		set["is_current"] = false
+		if err := db.Model(&models.RootChainReleaseModel{}).Where("project = ?", project).Updates(set).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	publish("v1", true)
+	publish("v2", false)
 	if _, err := s.PublishRootChain(ctx, project, def.ChainID); err == nil {
 		t.Error("草稿没改时重复发布应拒绝")
 	}
-	if got := currents(); got != "" {
-		t.Fatalf("发布后生效版本 = %q，应为空", got)
+	if got := currents(); got != "1" {
+		t.Fatalf("首次发布直接生效、再次发布不切换，生效版本 = %q，应为 1", got)
 	}
+	clearCurrent(map[string]any{"effective_at": nil})
 	if got := restart(); got != "2" || currents() != "2" {
 		t.Errorf("没有生效版本时重启：加载 v%s，生效 %q，应都是版本号最大的 2", got, currents())
 	}
@@ -117,7 +125,7 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 	if currents() != "1" || eff[0] == nil || eff[1] == nil || !eff[0].After(*eff[1]) {
 		t.Errorf("设为生效后应只有 v1 生效且生效时间更新，实际生效 %q，生效时间 %v", currents(), eff)
 	}
-	publish("v3")
+	publish("v3", false)
 	if got := restart(); got != "1" || currents() != "1" {
 		t.Errorf("已有生效版本时重启：加载 v%s，生效 %q，应保持 1", got, currents())
 	}
@@ -140,9 +148,7 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 	}
 
 	// 数据库里误改成全部不生效：取生效时间最新的 1，而不是版本号最大的 3
-	if err := db.Model(&models.RootChainReleaseModel{}).Where("project = ?", project).Update("is_current", false).Error; err != nil {
-		t.Fatal(err)
-	}
+	clearCurrent(map[string]any{})
 	if got := restart(); got != "1" || currents() != "1" {
 		t.Errorf("全部不生效时重启：加载 v%s，生效 %q，应为生效时间最新的 1", got, currents())
 	}
@@ -166,5 +172,14 @@ func TestPublishAndPreloadMySQL(t *testing.T) {
 	}
 	if _, err := s.RollbackRootChain(ctx, project, def.ChainID, "2"); err != nil || currents() != "2" {
 		t.Errorf("回滚到正常版本：%v，生效 %q，应为 2", err, currents())
+	}
+
+	// 没有生效版本时，发布的是哪个版本就让哪个生效，不管其他版本以前生效过、版本号更大；编辑中的版本不生效
+	clearCurrent(map[string]any{})
+	if err := db.Model(&models.RootChainReleaseModel{}).Where("project = ? AND version = ?", project, "3").Update("is_editing", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rel, err := s.FinishReleaseEditing(ctx, project, def.ChainID, "3"); err != nil || !rel.IsCurrent || currents() != "3" {
+		t.Errorf("没有生效版本时重新发布 v3：%+v, %v，生效 %q，应为 3", rel, err, currents())
 	}
 }
