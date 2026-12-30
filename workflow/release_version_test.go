@@ -87,3 +87,12 @@ func TestLastMainReleaseVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestIsHighestReleaseVersion(t *testing.T) {
+	used := []string{"2", "9", "10", "10.1", "10.2", "10.2.1", "9.5"}
+	for v, want := range map[string]bool{"10": true, "9": false, "10.2": true, "10.1": false, "10.2.1": true, "9.5": true} {
+		if got := IsHighestReleaseVersion(v, used); got != want {
+			t.Errorf("IsHighestReleaseVersion(%s) = %v, want %v", v, got, want)
+		}
+	}
+}

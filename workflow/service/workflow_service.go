@@ -1371,7 +1371,7 @@ func (s *WorkflowService) DeleteRootChainRelease(ctx context.Context, project, c
 	return nil
 }
 
-// BatchDeleteRootChainReleases 批量删除根链的发布版本（逻辑删除，全部成功或全部不删）。
+// BatchDeleteRootChainReleases 批量删除根链的发布版本（编辑中的和版本号最大的逻辑删除，其余彻底删除；全部成功或全部不删）。
 // 稳定版本、当前生效版本不允许批量删除，校验在仓储层事务内完成；版本号去重，格式不对直接拒绝。
 func (s *WorkflowService) BatchDeleteRootChainReleases(ctx context.Context, project, chainID string, versions []string) (int, error) {
 	seen := make(map[string]struct{}, len(versions))

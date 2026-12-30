@@ -36,7 +36,7 @@ type RootChainReleaseModel struct {
 	// EffectiveAt 最近一次设为生效的时间；从未生效或加这一列之前生效的为 NULL
 	EffectiveAt *time.Time `gorm:"column:effective_at" json:"effective_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
-	// DeletedAt GORM 软删除字段：删除发布版本时只置该时间戳，不做物理删除。
+	// DeletedAt GORM 软删除字段：删除生效、稳定、编辑中或版本号最大的版本时只置该时间戳；其余版本直接物理删除（见 repo.deleteReleases）。
 	// 前端/业务查询（ListByChain/GetByVersion/GetCurrent/ListCurrentByProject 等）自动过滤，
 	// 软删除的记录“前端永远查不出来”，但仍在库中、可直接查库查看/恢复。
 	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;index" json:"deleted_at,omitempty"`

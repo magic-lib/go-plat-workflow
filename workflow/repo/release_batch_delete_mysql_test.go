@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -49,6 +51,7 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 	}
 	for i := range rows {
 		rows[i].DSLJSON = "{}"
+		rows[i].PublishedAt = time.Now()
 		if err := db.Create(&rows[i]).Error; err != nil {
 			t.Fatalf("seed v%s: %v", rows[i].Version, err)
 		}
@@ -81,5 +84,54 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 	}
 	if n := count(); n != 2 {
 		t.Fatalf("after delete left %d, want 2", n)
+	}
+
+	// 历史版本彻底删除；编辑中、生效的版本只置 deleted_at。先取消 v1 的稳定标记，它也变成普通历史版本
+	if err := db.Create(&models.RootChainReleaseModel{Project: project, ChainID: chainID, Name: "t", Version: "5", IsEditing: true, DSLJSON: "{}", PublishedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetStable(ctx, project, chainID, "1", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"1", "5"}); err != nil {
+		t.Fatalf("DeleteByVersions(1,5): %v", err)
+	}
+	if err := r.DeleteByVersion(ctx, project, chainID, "4"); err != nil {
+		t.Fatalf("DeleteByVersion(4): %v", err)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("全部删除后还能查到 %d 条", n)
+	}
+	used, err := r.UsedVersions(ctx, project, chainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(used)
+	// v4 生效、v5 编辑中且版本号最大
+	if !slices.Equal(used, []string{"4", "5"}) {
+		t.Fatalf("库里还保留的版本 = %v, want [4 5]", used)
+	}
+
+	// 普通历史版本里版本号最大的只做逻辑删除，删完后新版本号不重用；批量和单条都一样
+	for _, v := range []string{"6", "7", "8"} {
+		if err := db.Create(&models.RootChainReleaseModel{Project: project, ChainID: chainID, Name: "t", Version: v, DSLJSON: "{}", PublishedAt: time.Now()}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.DeleteByVersion(ctx, project, chainID, "8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"6", "7"}); err != nil {
+		t.Fatal(err)
+	}
+	if used, err = r.UsedVersions(ctx, project, chainID); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(used)
+	if !slices.Equal(used, []string{"4", "5", "8"}) {
+		t.Fatalf("库里还保留的版本 = %v, want [4 5 8]", used)
+	}
+	if next := workflow.NextMainReleaseVersion(used); next != "9" {
+		t.Fatalf("新版本号 = %s, want 9", next)
 	}
 }

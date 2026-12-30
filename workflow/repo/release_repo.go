@@ -239,7 +239,7 @@ func (r *RootChainReleaseRepo) EffectiveVersionMap(ctx context.Context, project 
 }
 
 // UsedVersions 列出指定根链用过的全部版本号，用来计算新版本号。
-// 必须用 Unscoped 包含软删除的行：版本号不复用，否则会与 uk_project_chain_version 唯一索引冲突。
+// 必须用 Unscoped 包含软删除的行，否则会与 uk_project_chain_version 唯一索引冲突；最大的版本号不会被彻底删除（见 deleteReleases）。
 func (r *RootChainReleaseRepo) UsedVersions(ctx context.Context, project, chainID string) ([]string, error) {
 	var versions []string
 	err := r.db.WithContext(ctx).
@@ -278,9 +278,29 @@ func (r *RootChainReleaseRepo) DeleteByVersion(ctx context.Context, project, cha
 		if m.IsStable {
 			return workflow.ErrReleaseStable
 		}
-		return tx.Where("project = ? AND chain_id = ? AND version = ?", project, chainID, version).
-			Delete(&models.RootChainReleaseModel{}).Error
+		return deleteReleases(tx, project, chainID, []string{version})
 	})
+}
+
+// deleteReleases 删除发布版本：未生效、未标记稳定、不在编辑中的彻底删除（不可恢复），其余只置 deleted_at。
+// 同一上级下用过的最大版本号也只置 deleted_at，避免新版本重用它的版本号。
+// 状态写在删除条件里而不是先查后删，避免并发改了状态的版本被彻底删掉。
+func deleteReleases(tx *gorm.DB, project, chainID string, versions []string) error {
+	used, err := (&RootChainReleaseRepo{db: tx}).UsedVersions(tx.Statement.Context, project, chainID)
+	if err != nil {
+		return fmt.Errorf("list used versions: %w", err)
+	}
+	removable := slices.DeleteFunc(slices.Clone(versions), func(v string) bool {
+		return workflow.IsHighestReleaseVersion(v, used)
+	})
+	if err := tx.Unscoped().
+		Where("project = ? AND chain_id = ? AND version IN ? AND is_current = ? AND is_stable = ? AND is_editing = ?",
+			project, chainID, removable, false, false, false).
+		Delete(&models.RootChainReleaseModel{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("project = ? AND chain_id = ? AND version IN ?", project, chainID, versions).
+		Delete(&models.RootChainReleaseModel{}).Error
 }
 
 // DeleteByVersions 在一个事务里批量删除指定发布版本，全部成功或全部不删：
@@ -321,8 +341,7 @@ func (r *RootChainReleaseRepo) DeleteByVersions(ctx context.Context, project, ch
 		if len(current) > 0 {
 			return fmt.Errorf("%w: %s", workflow.ErrReleaseInUse, strings.Join(current, ", "))
 		}
-		return tx.Where("project = ? AND chain_id = ? AND version IN ?", project, chainID, versions).
-			Delete(&models.RootChainReleaseModel{}).Error
+		return deleteReleases(tx, project, chainID, versions)
 	})
 }
 

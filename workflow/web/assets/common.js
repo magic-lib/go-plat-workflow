@@ -6872,11 +6872,20 @@ function updateReleaseBatchState(deletable) {
   }
 }
 
+// 删除前的说明，与后端 deleteReleases 的条件一致。最大版本号要算上已删除的版本，前端拿不到，只用文字说明
+function releaseDeleteNote(versions) {
+  const editing = (window._releaseList || []).filter(r => r.is_editing && versions.includes(r.version)).map(r => r.version);
+  const hard = versions.filter(v => !editing.includes(v));
+  const names = list => list.map(v => 'v' + v).join('、');
+  return (hard.length ? '\n' + names(hard) + ' 将从数据库彻底删除，无法恢复，历史执行记录也看不到当时的流程（同级中用过的最大版本号除外：只做逻辑删除，避免版本号被重用）。' : '') +
+    (editing.length ? '\n' + names(editing) + ' 在编辑中，为逻辑删除：前端不再显示，数据仍保留在数据库中（可恢复）。' : '');
+}
+
 async function batchDeleteReleases() {
   const versions = Array.from(window._releaseSelected || []).sort((a, b) => relVerKey(a) - relVerKey(b));
   if (!versions.length) return;
   const list = versions.map(v => 'v' + v).join('、');
-  if (!confirm('确定删除以下 ' + versions.length + ' 个发布版本吗？\n' + list + '\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。')) return;
+  if (!confirm('确定删除以下 ' + versions.length + ' 个发布版本吗？' + releaseDeleteNote(versions))) return;
   try {
     await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/batch-delete', {
       method: 'POST',
@@ -7470,7 +7479,7 @@ async function applyCurrentRelease(version) {
 async function deleteReleaseVersion(version, isCurrent) {
   const msg = isCurrent
     ? '确定删除当前生效版本 v' + version + ' 吗？\n该链其他版本（不含上级版本）都已删除，删除后该链线上不再有生效版本、外部调用将失败，服务端会同时清空该链的缓存。\n删除后可在根链列表里删除整条链。'
-    : '确定删除发布版本 v' + version + ' 吗？\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。';
+    : '确定删除发布版本 v' + version + ' 吗？' + releaseDeleteNote([version]);
   if (!confirm(msg)) return;
   try {
     await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/' + version, {

@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,15 @@ func lastMainRelease(used []string) int {
 		}
 	}
 	return last
+}
+
+// IsHighestReleaseVersion version 是否为同一上级下用过的最大版本号（used 含已删除的版本）。
+// 新版本号取用过的最大值加 1，这一条必须留在库里，否则彻底删除后版本号会被重用。
+func IsHighestReleaseVersion(version string, used []string) bool {
+	parent := func(v string) string { return v[:strings.LastIndex(v, ".")+1] }
+	return !slices.ContainsFunc(used, func(v string) bool {
+		return parent(v) == parent(version) && CompareReleaseVersion(v, version) > 0
+	})
 }
 
 // ReleaseID 发布版本标识，写入节点日志 root_chain_release_id，形如 R000005@3、R000005@30.1。
