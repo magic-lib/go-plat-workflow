@@ -6,7 +6,6 @@ import (
 	"github.com/magic-lib/go-plat-utils/conv"
 	"github.com/magic-lib/go-plat-utils/plugins/action"
 	"github.com/magic-lib/go-plat-utils/plugins/activity"
-	"github.com/magic-lib/go-plat-utils/plugins/paramx"
 	"github.com/magic-lib/go-plat-utils/utils/httputil/param"
 	"github.com/rs/zerolog/log"
 	"testing"
@@ -268,37 +267,27 @@ func (n *HandleAgeDefaultNode) OnMsg(ctx types.RuleContext, msg types.RuleMsg) {
 }
 func (n *HandleAgeDefaultNode) Destroy() {}
 
-// TestRuleGoSubChain 测试子规则链：主链通过 flow 节点（targetId）调用子链。
+// TestRuleGoSubChain 测试子规则链：主链通过 flow 节点（targetId）调用子链，子链能拿到主链的数据，结果带回主链。
 // 关键点：子链与主链必须共用同一个 rulego.Config（即同一个引擎池），flow 节点才能按 targetId 解析到子链。
 func TestRuleGoSubChain(t *testing.T) {
-	registerTestActions()
-
-	// 1) 子规则链：复用已注册的 test/add、test/logger 节点
 	subChainDef := `{
-  "ruleChain": { "id": "sub_test_01", "name": "子规则链-加法与日志" },
+  "ruleChain": { "id": "sub_test_01", "name": "子规则链-加法" },
   "metadata": {
     "nodes": [
-      { "id": "sub_add", "type": "test/add", "name": "子链加法" },
-      { "id": "sub_logger", "type": "test/logger", "name": "子链日志" }
+      { "id": "sub_add", "type": "jsTransform", "name": "子链加法",
+        "configuration": { "jsScript": "msg.sum = msg.sum + 10; return {'msg':msg,'metadata':metadata,'msgType':msgType};" } }
     ],
-    "connections": [
-      { "fromId": "sub_add", "toId": "sub_logger", "type": "Success" }
-    ]
+    "connections": []
   }
 }`
-
-	// 2) 主规则链：通过 flow 节点（targetId）调用子链
 	rootDef := `{
   "ruleChain": { "id": "root_sub_test", "name": "主链-调用子链" },
   "metadata": {
     "nodes": [
-      { "id": "root_add", "type": "test/add", "name": "主链加法" },
-      {
-        "id": "root_flow",
-        "type": "flow",
-        "name": "调用子规则链",
-        "configuration": { "targetId": "sub_test_01" }
-      }
+      { "id": "root_add", "type": "jsTransform", "name": "主链加法",
+        "configuration": { "jsScript": "msg.sum = msg.a + msg.b; return {'msg':msg,'metadata':metadata,'msgType':msgType};" } },
+      { "id": "root_flow", "type": "flow", "name": "调用子规则链",
+        "configuration": { "targetId": "sub_test_01", "extend": true } }
     ],
     "connections": [
       { "fromId": "root_add", "toId": "root_flow", "type": "Success" }
@@ -307,29 +296,31 @@ func TestRuleGoSubChain(t *testing.T) {
 }`
 
 	config := rulego.NewConfig()
-	// 关键：子链与主链共用同一个 config（同一个引擎池），flow 才能解析 targetId
 	if _, err := rulego.New("sub_test_01", []byte(subChainDef), rulego.WithConfig(config)); err != nil {
 		t.Fatalf("register sub chain failed: %v", err)
 	}
+	defer rulego.Del("sub_test_01")
 	engine, err := rulego.New("root_sub_test", []byte(rootDef), rulego.WithConfig(config))
 	if err != nil {
 		t.Fatalf("create main engine failed: %v", err)
 	}
+	defer rulego.Del("root_sub_test")
 
-	paramInput := paramx.NewFlowContext("", "", map[string]any{"age": 20})
-	msg := types.NewMsg(0, "ACTIVITY_EVENT", types.JSON, types.NewMetadata(), conv.String(paramInput))
-
-	done := make(chan error, 1)
-	engine.OnMsgAndWait(msg, types.WithOnEnd(func(ctx types.RuleContext, msg types.RuleMsg, err error, relationType string) {
-		if err != nil {
-			fmt.Printf("子链流程执行失败: %v\n", err)
-			done <- err
-			return
-		}
-		fmt.Println("子链流程执行成功:", msg.GetData())
-		done <- nil
+	var (
+		data   string
+		endErr error
+	)
+	msg := types.NewMsg(0, "ACTIVITY_EVENT", types.JSON, types.NewMetadata(), `{"a":3,"b":5}`)
+	engine.OnMsgAndWait(msg, types.WithOnEnd(func(_ types.RuleContext, msg types.RuleMsg, err error, _ string) {
+		data, endErr = msg.GetData(), err
 	}))
-	if err := <-done; err != nil {
-		t.Fatalf("sub chain test failed: %v", err)
+	if endErr != nil {
+		t.Fatalf("sub chain test failed: %v", endErr)
+	}
+	var out struct {
+		Sum int `json:"sum"`
+	}
+	if err := conv.Unmarshal(data, &out); err != nil || out.Sum != 18 {
+		t.Fatalf("result = %s, err = %v, want sum=18 (3+5 in root, +10 in sub chain)", data, err)
 	}
 }
