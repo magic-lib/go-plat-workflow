@@ -2,8 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -40,34 +38,9 @@ const (
 
 var errFlowShareInvalid = errors.New("分享链接无效")
 
-// flowSharePayload 分享 token 的载荷。字段名缩写以缩短 URL。
-type flowSharePayload struct {
-	Project string `json:"p"`
-	ChainID string `json:"c"`
-	TraceID string `json:"t,omitempty"`
-	// ExpiresAt 过期时间（Unix 秒）
-	ExpiresAt int64 `json:"e"`
-}
-
-func flowShareSign(secret, body string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
-// signFlowShareToken 用 secret 签发分享 token。
-func signFlowShareToken(p flowSharePayload, secret string) (string, error) {
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", fmt.Errorf("marshal share payload: %w", err)
-	}
-	body := base64.RawURLEncoding.EncodeToString(raw)
-	return body + "." + flowShareSign(secret, body), nil
-}
-
 // parseFlowShareToken 解析 token 载荷（不校验签名），用于先取出 project 再查该项目的密钥。
-func parseFlowShareToken(token string) (flowSharePayload, string, string, error) {
-	var p flowSharePayload
+func parseFlowShareToken(token string) (workflow.FlowSharePayload, string, string, error) {
+	var p workflow.FlowSharePayload
 	body, sig, ok := strings.Cut(strings.TrimSpace(token), ".")
 	if !ok || body == "" || sig == "" {
 		return p, "", "", errFlowShareInvalid
@@ -83,7 +56,7 @@ func parseFlowShareToken(token string) (flowSharePayload, string, string, error)
 }
 
 // verifyFlowShareToken 校验 token：签名需与 secrets 中任一密钥匹配，且未过期。
-func verifyFlowShareToken(token string, secrets []string, now time.Time) (flowSharePayload, error) {
+func verifyFlowShareToken(token string, secrets []string, now time.Time) (workflow.FlowSharePayload, error) {
 	p, body, sig, err := parseFlowShareToken(token)
 	if err != nil {
 		return p, err
@@ -93,7 +66,7 @@ func verifyFlowShareToken(token string, secrets []string, now time.Time) (flowSh
 		if s == "" {
 			continue
 		}
-		if subtle.ConstantTimeCompare([]byte(flowShareSign(s, body)), []byte(sig)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(workflow.FlowShareSign(s, body)), []byte(sig)) == 1 {
 			matched = true
 			break
 		}
@@ -201,11 +174,11 @@ func (ws *WebServer) handleCreateFlowShare(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	expiresAt := time.Now().Add(ttl)
-	payload := flowSharePayload{Project: project, ChainID: req.ChainID, ExpiresAt: expiresAt.Unix()}
+	payload := workflow.FlowSharePayload{Project: project, ChainID: req.ChainID, ExpiresAt: expiresAt.Unix()}
 	if req.BindTrace {
 		payload.TraceID = req.TraceID
 	}
-	token, err := signFlowShareToken(payload, secrets[0])
+	token, err := workflow.SignFlowShareToken(payload, secrets[0])
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -324,7 +297,7 @@ const flowShareMaxTraceIDLen = 128
 
 // resolveFlowShareTraceID 确定本次查看的 trace：token 绑定了 trace 时只认 token 里的；
 // 未绑定（按根链分享）时取地址参数 trace_id，可为空（只看流程图）。
-func resolveFlowShareTraceID(p flowSharePayload, queryTraceID string) (string, error) {
+func resolveFlowShareTraceID(p workflow.FlowSharePayload, queryTraceID string) (string, error) {
 	if p.TraceID != "" {
 		return p.TraceID, nil
 	}

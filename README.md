@@ -141,6 +141,18 @@ if err != nil {
 // result 即流程根节点返回值（RootResponse），类型 any，按需断言
 ```
 
+#### 获取执行截图地址
+
+执行后可用同一个 `wfLogic` 生成该次执行的流程截图地址，免登录直接 GET，返回 PNG：
+
+```go
+// 参数：根链 ID（不是 ChainKey）、执行时的 TraceID、地址有效期
+imgURL, err := wfLogic.FlowImageURL("R000007", traceID, 24*time.Hour)
+```
+
+- 截图较慢，下载超时建议 90 秒以上；状态码为 200 且 `Content-Type` 为 `image/png` 才是图片。
+- 拿到地址的人能看到该根链每次执行的入参和返回值，不要写进日志或公开。
+
 ### 5. 关键类型
 
 ```go

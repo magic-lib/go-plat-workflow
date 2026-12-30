@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +15,8 @@ import (
 
 func TestFlowShareTokenRoundTrip(t *testing.T) {
 	now := time.Now()
-	p := flowSharePayload{Project: "yangloan", ChainID: "R000012", TraceID: "trace-1", ExpiresAt: now.Add(time.Hour).Unix()}
-	token, err := signFlowShareToken(p, "secret-b")
+	p := workflow.FlowSharePayload{Project: "yangloan", ChainID: "R000012", TraceID: "trace-1", ExpiresAt: now.Add(time.Hour).Unix()}
+	token, err := workflow.SignFlowShareToken(p, "secret-b")
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -31,12 +32,12 @@ func TestFlowShareTokenRoundTrip(t *testing.T) {
 
 func TestFlowShareTokenRejects(t *testing.T) {
 	now := time.Now()
-	valid, _ := signFlowShareToken(flowSharePayload{Project: "p", ChainID: "R1", TraceID: "t1", ExpiresAt: now.Add(time.Hour).Unix()}, "s1")
-	expired, _ := signFlowShareToken(flowSharePayload{Project: "p", ChainID: "R1", ExpiresAt: now.Add(-time.Second).Unix()}, "s1")
+	valid, _ := workflow.SignFlowShareToken(workflow.FlowSharePayload{Project: "p", ChainID: "R1", TraceID: "t1", ExpiresAt: now.Add(time.Hour).Unix()}, "s1")
+	expired, _ := workflow.SignFlowShareToken(workflow.FlowSharePayload{Project: "p", ChainID: "R1", ExpiresAt: now.Add(-time.Second).Unix()}, "s1")
 
 	// 篡改载荷（换成另一个 trace）但沿用原签名
 	_, _, sig, _ := parseFlowShareToken(valid)
-	forgedBody, _ := signFlowShareToken(flowSharePayload{Project: "p", ChainID: "R1", TraceID: "other", ExpiresAt: now.Add(time.Hour).Unix()}, "x")
+	forgedBody, _ := workflow.SignFlowShareToken(workflow.FlowSharePayload{Project: "p", ChainID: "R1", TraceID: "other", ExpiresAt: now.Add(time.Hour).Unix()}, "x")
 	body, _, _ := strings.Cut(forgedBody, ".")
 	tampered := body + "." + sig
 
@@ -115,8 +116,8 @@ func TestFlowShareRoutesAuth(t *testing.T) {
 }
 
 func TestResolveFlowShareTraceID(t *testing.T) {
-	chainLevel := flowSharePayload{Project: "p", ChainID: "R1", ExpiresAt: 1}
-	bound := flowSharePayload{Project: "p", ChainID: "R1", TraceID: "bound-trace", ExpiresAt: 1}
+	chainLevel := workflow.FlowSharePayload{Project: "p", ChainID: "R1", ExpiresAt: 1}
+	bound := workflow.FlowSharePayload{Project: "p", ChainID: "R1", TraceID: "bound-trace", ExpiresAt: 1}
 
 	// 按根链分享：用地址里的 trace_id，可任意替换，也可为空
 	if got, err := resolveFlowShareTraceID(chainLevel, " trace-a "); err != nil || got != "trace-a" {
@@ -182,5 +183,38 @@ func TestFindFlowShareSubChain(t *testing.T) {
 	_, err := findFlowShareSubChain(ctx, "S1", "S1", func(context.Context, string) (*workflow.SubChainDef, error) { return nil, boom })
 	if !errors.Is(err, boom) {
 		t.Fatalf("want wrapped db error, got %v", err)
+	}
+}
+
+// TestWfLogicFlowImageURL 业务后台生成的截图地址须能通过服务端校验。
+func TestWfLogicFlowImageURL(t *testing.T) {
+	l := &workflow.WfLogic{DomainName: "http://wf:8686/", Project: "p", ApiToken: "s1"}
+	got, err := l.FlowImageURL("R000007", "trace-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if !strings.HasPrefix(got, "http://wf:8686/api/flow-view/image?") || q.Get("trace_id") != "trace-1" {
+		t.Fatalf("unexpected url: %s", got)
+	}
+	p, err := verifyFlowShareToken(q.Get("share"), []string{"s1"}, time.Now())
+	if err != nil || p.Project != "p" || p.ChainID != "R000007" || p.TraceID != "" {
+		t.Fatalf("verify: %+v, %v", p, err)
+	}
+	if _, err := verifyFlowShareToken(q.Get("share"), []string{"s1"}, time.Now().Add(2*time.Hour)); err == nil {
+		t.Fatal("过期后应校验失败")
+	}
+	if _, err := l.FlowImageURL("", "", time.Hour); err == nil {
+		t.Fatal("chainID 为空应报错")
+	}
+	if _, err := l.FlowImageURL("R1", "", 0); err == nil {
+		t.Fatal("ttl 不为正应报错")
+	}
+	if _, err := (&workflow.WfLogic{}).FlowImageURL("R1", "", time.Hour); err == nil {
+		t.Fatal("配置为空应报错")
 	}
 }
