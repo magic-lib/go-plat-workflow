@@ -9667,7 +9667,6 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   let lines = ['flowchart TD'];
   // 按节点 kind 分组收集 safe id，动态生成配色 classDef
   const kindSafeIds = {};
-  const subKindSafeIds = {};
   nodeSet.forEach(id => {
     const safe = idMap[id];
     const inst = (window._orchNodeInstances || []).find(i => i.instanceId === id);
@@ -9712,14 +9711,15 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     // 子链实例 ID（F000001__ab12c）按子链 ID 取定义；不带后缀的旧数据实例 ID 即子链 ID
     const baseId = String(id).split('__')[0];
     const s = subChains.find(x => x.chain_id === baseId);
-    const label = s && s.name ? s.name : id;
-    const subLabel = s && s.name ? id : '';
+    // 标签与普通节点一致：名称、SubChainId、实例 ID（同一子链多次添加时区分）
+    const idLines = `<small>SubChainId: ${esc(baseId)}</small>` + (id !== baseId ? `<br/><small>Id: ${esc(id)}</small>` : '');
     // 子链实例配置了路由条件时与路由节点一样在节点内显示条件（样式见 .orch-sw-cond）
     const subExpr = String((_orchSwitchOverrides || {})[id] || '').replace(/\s+/g, ' ').trim();
     const subSwLine = subExpr ? `<span class='orch-sw-cond'>⑂ ${escMermaidText(subExpr)}</span>` : '';
-    lines.push(`    ${safe}["<b>🔗 ${esc(label)}</b>${subLabel ? '<br/><small>'+esc(subLabel)+'</small>' : ''}${subSwLine}"]`);
-    const subKind = subChainKind(s);
-    (subKindSafeIds[subKind] = subKindSafeIds[subKind] || []).push(safe);
+    lines.push(`    ${safe}["<b>🔗 ${esc((s && s.name) || baseId)}</b><br/>${idLines}${subSwLine}"]`);
+    // 按大类与普通节点同配色、同边框，用名称前的 🔗 区分
+    const clsName = 'nodeKind_' + subChainKind(s);
+    (kindSafeIds[clsName] = kindSafeIds[clsName] || []).push(safe);
   });
   allIds.forEach(id => {
     if (!nodeSet.has(id) && !subSet.has(id)) {
@@ -9774,12 +9774,6 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     const c = condSwitch ? condSwitchFill : (kindPalette[baseKey] || kindFallback);
     lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
     lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
-  });
-  // 子链与普通节点同为长方形、按大类同配色，只用加粗边框区分
-  Object.keys(subKindSafeIds).forEach(kind => {
-    const c = kindPalette[kind];
-    lines.push(`    classDef subKind_${kind} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:4px,text-align:left`);
-    lines.push(`    class ${subKindSafeIds[kind].join(',')} subKind_${kind}`);
   });
   // 暴露 id 映射供预览图叠加删除叉时反向查询原始实例 ID
   window._orchIdMap = idMap;
