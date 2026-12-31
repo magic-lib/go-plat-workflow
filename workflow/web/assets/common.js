@@ -6963,7 +6963,7 @@ function openComparePage() {
 }
 
 // initComparePage 地址栏带 ?compare=链ID 时进入版本对比整页模式：隐藏主页 tab，加载该链发布记录，
-// 按 ?left= / ?right= 选中版本（缺省或不存在时右=当前生效、左=上一个稳定版本，见 releaseCompareDefaults）并渲染对比。
+// 当前草稿以 draft 为版本号加进左右下拉的第一项，可以和发布版本对比；按 ?left= / ?right= 选中版本（缺省或不存在时右=当前生效、左=上一个稳定版本，见 releaseCompareDefaults）并渲染对比。
 async function initComparePage() {
   const params = new URLSearchParams(location.search);
   const chainId = params.get('compare');
@@ -6989,6 +6989,11 @@ async function initComparePage() {
   const versions = Object.keys(cache).sort((x, y) => relVerKey(y) - relVerKey(x));
   if (!versions.length) { box.innerHTML = '<div class="compare-diff-empty">该链没有发布记录可对比</div>'; return true; }
   const def = releaseCompareDefaults(cache);
+  // 取好默认版本后再加入草稿，默认仍对比两个发布版本；草稿取不到时不影响发布版本之间对比
+  try {
+    cache.draft = await api('/api/root-chains/' + encodeURIComponent(chainId));
+    versions.unshift('draft');
+  } catch (e) { showToast('加载草稿失败，暂时只能对比发布版本：' + e.message, 'error'); }
   const fill = (sel, want, defVer) => {
     sel.innerHTML = versions.map(v => {
       const r = cache[v];
@@ -7003,6 +7008,18 @@ async function initComparePage() {
   if (params.get('mode') === 'flow') setCompareMode('flow');
   else renderCompareDiff();
   return true;
+}
+
+// reloadCompareDraft 点「对比」时重新读取草稿再对比：在编排页保存草稿后，回到对比页不用刷新就能看到最新内容
+async function reloadCompareDraft() {
+  const opts = ['compare-left', 'compare-right'].map(id => document.querySelector('#' + id + ' option[value="draft"]'));
+  if (opts.some(o => o && o.selected)) {
+    try {
+      const draft = window._releasesCache.draft = await api('/api/root-chains/' + encodeURIComponent(_releaseChainId));
+      opts.forEach(o => { o.textContent = releaseCompareLabel('draft', draft); });
+    } catch (e) { showToast('读取最新草稿失败：' + e.message, 'error'); return; }
+  }
+  renderCompareDiff();
 }
 
 // syncCompareUrl 把对比页当前的左右版本和对比方式写回地址栏，刷新或复制链接后保持同一对比。
@@ -7030,8 +7047,9 @@ function sortJsonKeys(v) {
   return v;
 }
 
-// releaseCompareLabel 对比下拉和对比视图文件头里显示的版本名：v版本号 · 名称 ★ 稳定 (当前生效)
+// releaseCompareLabel 对比下拉和对比视图文件头里显示的版本名：v版本号 · 名称 ★ 稳定 (当前生效)；草稿显示 草稿 · 名称 (保存于 时间)
 function releaseCompareLabel(version, rel) {
+  if (version === 'draft') return '草稿 · ' + rel.name + ' (保存于 ' + fmtTime(rel.updated_at) + ')';
   let label = 'v' + version;
   if (rel && rel.name) label += ' · ' + rel.name;
   if (rel && rel.is_editing) label += ' (编辑中)';

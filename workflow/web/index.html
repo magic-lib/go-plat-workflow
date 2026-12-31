@@ -1129,7 +1129,7 @@
       <select id="compare-left" onchange="renderCompareDiff()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.8rem"></select>
       <label style="font-size:.8rem;color:var(--text-muted)">右（对比）：</label>
       <select id="compare-right" onchange="renderCompareDiff()" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.8rem"></select>
-      <button class="btn btn-sm btn-primary" onclick="renderCompareDiff()">对比</button>
+      <button class="btn btn-sm btn-primary" onclick="reloadCompareDraft()" title="选了草稿时，会重新读取最近保存的草稿">对比</button>
       <div class="compare-mode" role="group" aria-label="对比方式">
         <button type="button" id="compare-mode-text" class="compare-mode-btn active" aria-pressed="true" onclick="setCompareMode('text')">文本对比</button>
         <button type="button" id="compare-mode-flow" class="compare-mode-btn" aria-pressed="false" onclick="setCompareMode('flow')">流程图对比</button>
@@ -1157,7 +1157,7 @@
         <span class="cf-legend cf-del">－ 删除：只在左图出现，红色虚线粗边框</span>
         <span class="cf-legend cf-mod">✎ 修改：两边都有但配置不同，橙色实线粗边框</span>
         <span class="cf-legend cf-ref">↪ 引用变更：只是参数引用的来源节点换了，蓝色实线粗边框</span>
-        <span class="cf-legend-note">节点名称、结构、连线与配置对比取自两个版本的发布快照；节点颜色、路由条件和子链名称取自当前定义。</span>
+        <span class="cf-legend-note">节点名称、结构、连线与配置对比取自两个版本的发布快照，选草稿时取最近保存的草稿（没保存的修改不参与对比）；节点颜色、路由条件和子链名称取自当前定义。</span>
       </div>
       <div id="compare-flow-summary" class="compare-flow-summary" aria-live="polite"></div>
       <div class="compare-flow-panes">
