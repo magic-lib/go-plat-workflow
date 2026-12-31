@@ -204,17 +204,13 @@ func (w *MQWorker) SubscribeActivity(actNamespace, actName string, handler utils
 	methodTopic := getActivityTopic(actNamespace, actName)
 	mqHandler := func(ctx context.Context, event *mq.Event) (any, error) {
 		start := time.Now()
-
 		resp, herr := handler(ctx, event.Payload)
-
 		durationMs := time.Since(start).Milliseconds()
-
 		attributes := map[string]any{
 			"activity_namespace": actNamespace,
 			"activity_name":      actName,
 			"topic":              methodTopic,
 			"event":              event,
-			"desc":               "原子方法，payload和result为原子方法的参数，查看是否正确",
 		}
 
 		if herr != nil {
