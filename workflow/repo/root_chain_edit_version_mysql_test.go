@@ -11,12 +11,12 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/magic-lib/go-plat-workflow/workflow"
+	"github.com/magic-lib/go-plat-workflow/workflow/models"
 )
 
 // TestRootChainUpdateEditVersionMySQL 在真实 MySQL 上验证根链草稿的乐观锁：
 // 带正确版本号保存成功并加 1，带旧版本号保存返回 ErrRootChainEditConflict，不带版本号照常保存。
-// 默认跳过；设置 WF_IDSEQ_TEST_DSN（只能指向 test 库）后运行。
-// 测试在同名临时表上进行（MySQL 临时表在本连接内遮蔽同名正式表），不改动 wf_root_chains 的表结构和数据。
+// 默认跳过；设置 WF_IDSEQ_TEST_DSN（只能指向 test 库）后运行，测试数据用独立项目名，结束后按项目物理删除。
 func TestRootChainUpdateEditVersionMySQL(t *testing.T) {
 	dsn := os.Getenv("WF_IDSEQ_TEST_DSN")
 	if dsn == "" {
@@ -26,30 +26,18 @@ func TestRootChainUpdateEditVersionMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sqlDB.Close()
-	// 临时表只对创建它的连接可见，固定为单连接
-	sqlDB.SetMaxOpenConns(1)
-	if err := db.Exec("CREATE TEMPORARY TABLE wf_root_chains LIKE wf_root_chains").Error; err != nil {
-		t.Fatal(err)
-	}
-	defer db.Exec("DROP TEMPORARY TABLE IF EXISTS wf_root_chains")
-	var n int64
-	if err := db.Raw("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'wf_root_chains' AND column_name = 'edit_version'").Scan(&n).Error; err != nil {
-		t.Fatal(err)
-	}
-	if n == 0 {
-		if err := db.Exec("ALTER TABLE wf_root_chains ADD COLUMN edit_version int NOT NULL DEFAULT 0").Error; err != nil {
-			t.Fatal(err)
+	const project = "__edit_version_test__"
+	cleanup := func() {
+		if err := db.Unscoped().Where("project = ?", project).Delete(&models.RootChainModel{}).Error; err != nil {
+			t.Errorf("cleanup: %v", err)
 		}
 	}
+	cleanup()
+	defer cleanup()
 
 	ctx := context.Background()
 	r := NewRootChainRepo(db)
-	def := &workflow.RootChainDef{Project: "__edit_version_test__", Name: "t", DSLJSON: "{}", Status: 1}
+	def := &workflow.RootChainDef{Project: project, Name: "t", DSLJSON: "{}", Status: 1}
 	if err := r.Create(ctx, def); err != nil {
 		t.Fatal(err)
 	}
