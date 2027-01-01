@@ -12,9 +12,16 @@ import (
 	"github.com/magic-lib/go-plat-workflow/workflow/repo"
 )
 
-// CleanupExpiredLogs 清理过期的 node / activity 运行日志，并维护已分区表的周分区。
+// CleanupExpiredLogs 清理过期的 node / activity 运行日志，维护已分区表的周分区，并开启日志表和 binlog 压缩。
 // 项目单独配置了保留天数的按项目，其余用 defaultDays。
 func (s *WorkflowService) CleanupExpiredLogs(ctx context.Context, defaultDays int) {
+	// 需要管理员权限，账号没有权限时只告警，由 DBA 手工开启
+	if enabled, err := repo.EnableBinlogCompression(ctx, s.db); err != nil {
+		log.Warn().Err(err).Msg("enable binlog compression failed")
+	} else if enabled {
+		log.Info().Msg("binlog compression enabled")
+	}
+
 	custom, err := s.projectRepo.LogRetentionDays(ctx)
 	if err != nil {
 		// 读不到各项目的天数就不清理，避免按全局天数误删保留更久的项目
