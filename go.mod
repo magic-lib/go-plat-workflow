@@ -7,10 +7,10 @@ require (
 	github.com/chromedp/cdproto v0.0.0-20250724212937-08a3db8b4327
 	github.com/chromedp/chromedp v0.14.2
 	github.com/hibiken/asynq v0.26.0
-	github.com/magic-lib/go-plat-curl v1.0.2026122402
-	github.com/magic-lib/go-plat-mq v1.0.2026122402
-	github.com/magic-lib/go-plat-retry v1.0.2026122401
-	github.com/magic-lib/go-plat-startupcfg v1.0.2026122401
+	github.com/magic-lib/go-plat-curl v1.0.2027010101
+	github.com/magic-lib/go-plat-mq v1.0.2027010101
+	github.com/magic-lib/go-plat-retry v1.0.2027010101
+	github.com/magic-lib/go-plat-startupcfg v1.0.2027010101
 	github.com/magic-lib/go-plat-utils v1.0.2027010101
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/redis/go-redis/v9 v9.22.0
@@ -117,7 +117,7 @@ require (
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/lithammer/shortuuid/v3 v3.0.7 // indirect
 	github.com/lqiz/expr v1.1.4 // indirect
-	github.com/magic-lib/go-plat-cache v1.0.2026122401 // indirect
+	github.com/magic-lib/go-plat-cache v1.0.2027010101 // indirect
 	github.com/marspere/goencrypt v1.0.7 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
