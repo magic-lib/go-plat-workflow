@@ -1,23 +1,23 @@
 module github.com/magic-lib/go-plat-workflow
 
-go 1.24.3
+go 1.24.4
 
 require (
-	github.com/brianvoe/gofakeit/v7 v7.20.7
+	github.com/brianvoe/gofakeit/v7 v7.20.10
 	github.com/chromedp/cdproto v0.0.0-20250724212937-08a3db8b4327
 	github.com/chromedp/chromedp v0.14.2
 	github.com/hibiken/asynq v0.26.0
-	github.com/magic-lib/go-plat-curl v1.0.2026122402
-	github.com/magic-lib/go-plat-mq v1.0.2026122402
-	github.com/magic-lib/go-plat-retry v1.0.2026122401
-	github.com/magic-lib/go-plat-startupcfg v1.0.2026122401
-	github.com/magic-lib/go-plat-utils v1.0.2026122402
+	github.com/magic-lib/go-plat-curl v1.0.2027010101
+	github.com/magic-lib/go-plat-mq v1.0.2027010101
+	github.com/magic-lib/go-plat-retry v1.0.2027010101
+	github.com/magic-lib/go-plat-startupcfg v1.0.2027010101
+	github.com/magic-lib/go-plat-utils v1.0.2027010101
 	github.com/orcaman/concurrent-map/v2 v2.0.1
 	github.com/redis/go-redis/v9 v9.22.0
 	github.com/rs/zerolog v1.35.1
 	github.com/rulego/rulego v0.38.0
 	github.com/samber/lo v1.53.0
-	github.com/tidwall/gjson v1.22.3
+	github.com/tidwall/gjson v1.22.4
 	go.uber.org/multierr v1.11.0
 	golang.org/x/crypto v0.48.0
 	gorm.io/driver/mysql v1.6.1
@@ -25,7 +25,7 @@ require (
 )
 
 require (
-	dario.cat/mergo v1.0.1 // indirect
+	dario.cat/mergo v1.0.2 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/ChengjinWu/gojson v0.0.0-20181113073026-04749cc2d015 // indirect
 	github.com/IBM/sarama v1.46.3 // indirect
@@ -36,7 +36,6 @@ require (
 	github.com/PaesslerAG/gval v1.2.4 // indirect
 	github.com/PaesslerAG/jsonpath v0.1.1 // indirect
 	github.com/VictoriaMetrics/fastcache v1.13.3 // indirect
-	github.com/alicebob/miniredis/v2 v2.41.0 // indirect
 	github.com/allegro/bigcache v1.2.1 // indirect
 	github.com/andeya/ameda v1.5.3 // indirect
 	github.com/andeya/goutil v1.1.2 // indirect
@@ -118,11 +117,10 @@ require (
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/lithammer/shortuuid/v3 v3.0.7 // indirect
 	github.com/lqiz/expr v1.1.4 // indirect
-	github.com/magic-lib/go-plat-cache v1.0.2026122401 // indirect
+	github.com/magic-lib/go-plat-cache v1.0.2027010101 // indirect
 	github.com/marspere/goencrypt v1.0.7 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mattn/go-sqlite3 v1.14.53 // indirect
 	github.com/mgtv-tech/jetcache-go v1.2.6 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
@@ -136,7 +134,7 @@ require (
 	github.com/patrickmn/go-cache v2.1.0+incompatible // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/peterbourgon/diskv v2.0.1+incompatible // indirect
-	github.com/petermattis/goid v0.0.0-20260820044319-269ab09b5261 // indirect
+	github.com/petermattis/goid v0.0.0-20261228125931-fce0e5ba4d8e // indirect
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pkoukk/tiktoken-go v0.1.8 // indirect
@@ -153,10 +151,9 @@ require (
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/tidwall/match v1.2.3 // indirect
 	github.com/tidwall/pretty v1.4.0 // indirect
-	github.com/tidwall/sjson v1.2.12 // indirect
+	github.com/tidwall/sjson v1.2.14 // indirect
 	github.com/timandy/routine v1.1.6 // indirect
 	github.com/titanous/json5 v1.0.0 // indirect
-	github.com/traefik/yaegi v0.16.3 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ucarion/jcs v0.1.2 // indirect
 	github.com/vcaesar/cedar v0.50.1 // indirect
