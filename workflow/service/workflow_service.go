@@ -62,6 +62,8 @@ type WorkflowService struct {
 	activityLogRepo        *repo.ActivityLogRepo
 	nodeLogRepo            *repo.NodeLogRepo
 	userRepo               *repo.UserRepo
+	systemSettingRepo      *repo.SystemSettingRepo
+	loginSettings          loginSettingsCache
 	mqExecutor             *workflow.MQExecutor
 	dslBuilder             *builder.DSLBuilder
 	engine                 *engine.WorkflowEngine
@@ -125,6 +127,7 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		&models.UserProjectModel{},
 		&models.ProjectSecretModel{},
 		&models.OptionSetModel{},
+		&models.SystemSettingModel{},
 	); err != nil {
 		return nil, err
 	}
@@ -177,6 +180,7 @@ func NewWorkflowService(db *gorm.DB) (*WorkflowService, error) {
 		activityLogRepo:         activityLogRepo,
 		nodeLogRepo:             nodeLogRepo,
 		userRepo:                userRepo,
+		systemSettingRepo:       repo.NewSystemSettingRepo(db),
 		mqExecutor:              workflow.NewMQExecutorWithLogAndEnv(activityLogRepo, envConfigRepo),
 		dslBuilder:              builder.NewDSLBuilder(nodeRepo, subChainRepo, rootChainRepo),
 		engine:                  engine.NewWorkflowEngine(workflow.NewEngineRootChainStore(rootChainRepo), workflow.NewEngineSubChainStore(subChainRepo)),

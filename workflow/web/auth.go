@@ -138,6 +138,9 @@ var publicAPIMux = func() *http.ServeMux {
 	noop := func(http.ResponseWriter, *http.Request) {}
 	for _, pattern := range []string{
 		"POST /api/login",
+		"GET /api/login/options",
+		"GET /api/login/feishu",
+		"GET " + feishuCallbackPath,
 		"POST /api/logout",
 		"GET /api/health",
 		"GET /api/version",
@@ -225,6 +228,7 @@ func (ws *WebServer) authMiddleware(next http.Handler) http.Handler {
 func isProjectAgnosticPath(p string) bool {
 	return strings.HasPrefix(p, "/api/users") ||
 		p == "/api/projects" ||
+		p == "/api/system-settings" ||
 		p == "/api/me" || strings.HasPrefix(p, "/api/me/")
 }
 
@@ -370,18 +374,40 @@ func (ws *WebServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "account disabled")
 		return
 	}
-	token, err := genToken()
+	// 只用飞书登录时，密码登录只留给管理员
+	settings, err := ws.svc.GetLoginSettings(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if !settings.PasswordEnabled() && u.Role != "admin" {
+		writeError(w, http.StatusForbidden, "现在只能用飞书登录")
+		return
+	}
+	resp, err := ws.userInfo(r.Context(), u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := ws.startSession(w, r, u); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// startSession 为用户建立登录会话并写入 Cookie。
+func (ws *WebServer) startSession(w http.ResponseWriter, r *http.Request, u *models.UserModel) error {
+	token, err := genToken()
+	if err != nil {
+		return err
 	}
 	if err := ws.svc.UserRepo().CreateSession(r.Context(), &models.UserSessionModel{
 		UserID:    u.ID,
 		Token:     token,
 		ExpiresAt: time.Now().Add(sessionDuration),
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return err
 	}
 	// 顺带清理过期会话，避免 wf_user_sessions 只增不减（登录频率低，放这里足够）
 	if err := ws.svc.UserRepo().DeleteExpiredSessions(r.Context()); err != nil {
@@ -397,11 +423,7 @@ func (ws *WebServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Expires:  time.Now().Add(sessionDuration),
 		MaxAge:   int(sessionDuration.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"username": u.Username,
-		"nickname": u.Nickname,
-		"role":     u.Role,
-	})
+	return nil
 }
 
 func (ws *WebServer) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -420,29 +442,43 @@ func (ws *WebServer) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "未登录：缺少有效会话，请重新登录")
 		return
 	}
+	resp, err := ws.userInfo(r.Context(), u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// userInfo 当前登录用户返回给页面的信息，登录接口和 /api/me 共用。
+func (ws *WebServer) userInfo(ctx context.Context, u *models.UserModel) (map[string]any, error) {
+	settings, err := ws.svc.GetLoginSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	resp := map[string]any{
-		"username": u.Username,
-		"nickname": u.Nickname,
-		"role":     u.Role,
+		"username":        u.Username,
+		"nickname":        u.Nickname,
+		"role":            u.Role,
+		"has_password":    u.PasswordHash != "",
+		"can_bind_feishu": settings.FeishuEnabled() && u.FeishuID == nil,
 	}
 	if u.Role == "admin" {
 		resp["projects"] = "all"
-	} else {
-		projects, err := ws.svc.UserRepo().ListProjectsByUser(r.Context(), u.ID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		// 项目 -> 项目级角色（viewer=只读 / editor=管理），前端据此控制编辑入口
-		roles, err := ws.svc.UserRepo().ListProjectRolesByUser(r.Context(), u.ID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		resp["projects"] = projects
-		resp["project_roles"] = roles
+		return resp, nil
 	}
-	writeJSON(w, http.StatusOK, resp)
+	projects, err := ws.svc.UserRepo().ListProjectsByUser(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	// 项目 -> 项目级角色（viewer=只读 / editor=管理），前端据此控制编辑入口
+	roles, err := ws.svc.UserRepo().ListProjectRolesByUser(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	resp["projects"] = projects
+	resp["project_roles"] = roles
+	return resp, nil
 }
 
 // handleChangeMyPassword 当前登录用户修改自己的密码（需提供旧密码）。
@@ -531,6 +567,7 @@ func (ws *WebServer) handleListUsers(w http.ResponseWriter, r *http.Request) {
 			"nickname": u.Nickname,
 			"role":     u.Role,
 			"status":   u.Status,
+			"feishu":   u.FeishuID != nil,
 		}
 		if u.Role != "admin" {
 			projects, _ := ws.svc.UserRepo().ListProjectsByUser(r.Context(), u.ID)
@@ -552,7 +589,7 @@ type userUpsertReq struct {
 	Password string            `json:"password"`
 	Nickname string            `json:"nickname"`
 	Role     string            `json:"role"`
-	Status   int8              `json:"status"`
+	Status   *int8             `json:"status"` // 1=启用 0=禁用；不传表示启用（新建）或不修改（更新）
 	Projects map[string]string `json:"projects"`
 }
 
@@ -583,20 +620,25 @@ func (ws *WebServer) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	status := req.Status
-	if status == 0 {
-		status = 1
-	}
-	id, err := ws.svc.UserRepo().CreateUser(r.Context(), &models.UserModel{
+	user := &models.UserModel{
 		Username:     req.Username,
 		PasswordHash: string(hash),
 		Nickname:     req.Nickname,
 		Role:         role,
-		Status:       status,
-	})
+		Status:       1,
+	}
+	id, err := ws.svc.UserRepo().CreateUser(r.Context(), user)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// 新建即禁用：status 列默认值为 1，gorm 新建时会忽略 0，要单独更新
+	if req.Status != nil && *req.Status != 1 {
+		user.Status = 0
+		if err := ws.svc.UserRepo().UpdateUser(r.Context(), user); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	// 授权项目绑定（project -> role）
 	for project, role := range req.Projects {
@@ -640,8 +682,15 @@ func (ws *WebServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if req.Role == "admin" || req.Role == "viewer" {
 		existing.Role = req.Role
 	}
-	if req.Status != 0 {
-		existing.Status = req.Status
+	if req.Status != nil {
+		if *req.Status != 1 && uid == admin.ID {
+			writeError(w, http.StatusBadRequest, "不能禁用自己的账号")
+			return
+		}
+		existing.Status = 0
+		if *req.Status == 1 {
+			existing.Status = 1
+		}
 	}
 	if err := ws.svc.UserRepo().UpdateUser(r.Context(), existing); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

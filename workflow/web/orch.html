@@ -27,6 +27,7 @@
   <div class="login-card">
     <h2><img class="brand-logo" src="/assets/logo.svg" alt="">流程管理中心</h2>
     <p class="sub">请登录后继续</p>
+    <div id="login-pwd-form">
     <div class="form-group">
       <label for="login-username">用户名</label>
       <input id="login-username" placeholder="请输入用户名" autocomplete="username" onkeydown="if(event.key==='Enter')doLogin()">
@@ -36,7 +37,10 @@
       <input id="login-password" type="password" placeholder="请输入密码" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
     </div>
     <button class="btn btn-primary" onclick="doLogin()">登 录</button>
-    <div class="login-err" id="login-err"></div>
+    </div>
+    <button class="btn btn-outline" id="login-feishu" onclick="feishuLogin()" hidden>飞书登录</button>
+    <div class="login-err" id="login-err" role="alert"></div>
+    <button type="button" class="login-admin-link" id="login-admin-link" onclick="showPasswordLogin()" hidden>管理员密码登录</button>
   </div>
 </div>
 
@@ -55,8 +59,10 @@
         <div class="user-menu-title">管理</div>
         <button type="button" onclick="openProjectModal()">项目管理</button>
         <button type="button" class="user-only" onclick="openUserModal()">用户管理</button>
+        <button type="button" class="user-only" onclick="openSystemSettings()">系统设置</button>
         <div class="user-menu-title">账号</div>
-        <button type="button" onclick="openPwdModal()">修改密码</button>
+        <button type="button" id="menu-bind-feishu" onclick="bindFeishu()" hidden>绑定飞书</button>
+        <button type="button" id="menu-change-pwd" onclick="openPwdModal()">修改密码</button>
         <button type="button" onclick="doLogout()">登出</button>
       </div>
     </details>
@@ -72,6 +78,7 @@
   <!-- 日志：带上当前项目跳回首页日志 tab，便于编排时直接查执行日志 -->
   <button class="tab-btn" data-tab="logs" onclick="location.href='/?tab=logs&project='+encodeURIComponent(getProject())">日志</button>
 </div>
+<div class="no-project-tip" id="no-project-tip" role="status" hidden>你还没有任何项目的权限，请联系管理员在「用户管理」里为你开通。</div>
   <div id="tab-orchestrate" class="tab-content active">
     <div class="orch-layout">
       <!-- Left: Configuration Panel -->
@@ -1044,11 +1051,52 @@
     </div>
   </div>
 </div>
+<!-- 系统设置弹窗（仅 admin） -->
+<div class="modal-overlay" id="sys-settings-overlay" onclick="if(event.target===this)closeSystemSettings()">
+  <div class="modal" style="width:600px" role="dialog" aria-labelledby="sys-settings-title">
+    <h2><span id="sys-settings-title">系统设置</span><button class="modal-close" onclick="closeSystemSettings()" title="关闭" aria-label="关闭">&times;</button></h2>
+    <fieldset class="login-modes">
+      <legend>登录方式</legend>
+      <label><input type="radio" name="sys-login-mode" value="password"> 仅账号密码</label>
+      <label><input type="radio" name="sys-login-mode" value="feishu"> 仅飞书（管理员仍可用密码登录）</label>
+      <label><input type="radio" name="sys-login-mode" value="both"> 账号密码和飞书都可以</label>
+    </fieldset>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="sys-feishu-app-id">飞书 App ID</label>
+        <input id="sys-feishu-app-id" placeholder="cli_xxx" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label for="sys-feishu-app-secret">飞书 App Secret</label>
+        <input id="sys-feishu-app-secret" type="password" autocomplete="new-password">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="sys-base-url">站点访问地址</label>
+      <input id="sys-base-url" placeholder="例如：https://flow.example.com" autocomplete="off" oninput="renderFeishuCallback()">
+    </div>
+    <div class="form-group">
+      <label for="sys-feishu-callback">飞书回调地址（添加到飞书应用「安全设置」的「重定向 URL」里）</label>
+      <div style="display:flex;gap:8px">
+        <input id="sys-feishu-callback" readonly style="flex:1">
+        <button type="button" class="btn btn-outline" onclick="copyFeishuCallback()">复制</button>
+      </div>
+    </div>
+    <p class="sys-settings-note">飞书用户第一次登录时自动注册为普通用户，没有项目权限，需要在「用户管理」里授权。</p>
+    <div class="login-err" id="sys-settings-err" role="alert"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeSystemSettings()">取消</button>
+      <button class="btn btn-primary" id="sys-settings-save" onclick="saveSystemSettings()">保存设置</button>
+    </div>
+  </div>
+</div>
+
 <!-- 用户管理弹窗（仅 admin） -->
 <div class="modal-overlay" id="user-modal-overlay" onclick="if(event.target===this)closeUserModal()">
   <div class="modal" style="width:680px">
     <h2>用户管理<button class="modal-close" onclick="closeUserModal()" title="关闭">&times;</button></h2>
-    <div style="margin-bottom:12px">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+      <input class="search-box" id="user-search" placeholder="搜索姓名或用户名" aria-label="搜索姓名或用户名" oninput="renderUserTable()">
       <button class="btn btn-primary btn-sm" onclick="openUserEdit('')">+ 新建用户</button>
     </div>
     <div id="user-list" style="max-height:55vh;overflow-y:auto"></div>

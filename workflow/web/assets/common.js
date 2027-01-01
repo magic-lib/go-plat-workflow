@@ -105,6 +105,7 @@ async function loadProjects() {
     }
     // 确保权限标记与当前项目一致（含未触发 onProjectChange 的分支）
     updateProjectPermission();
+    document.getElementById('no-project-tip').hidden = list.length > 0 || isAdmin();
   } catch (e) { showToast('加载项目列表失败: ' + e.message, 'error'); }
 }
 
@@ -13551,8 +13552,50 @@ async function bootstrapAuth() {
     }
   } catch (_) {}
   // 未登录：显示遮罩；仍打印版本（供发布后直观确认）
-  document.getElementById('login-overlay').classList.remove('hidden');
+  await showLoginOverlay();
+  document.getElementById('login-err').textContent = takeLoginMsg().text;
   printVersion();
+}
+
+// 显示登录页，按系统设置决定显示账号密码、飞书或两者都有
+async function showLoginOverlay() {
+  let opts = { password: true, feishu: false };
+  try {
+    const res = await fetch('/api/login/options');
+    if (res.ok) opts = await res.json();
+  } catch (_) {}
+  document.getElementById('login-pwd-form').hidden = !opts.password;
+  const fb = document.getElementById('login-feishu');
+  fb.hidden = !opts.feishu;
+  fb.classList.toggle('btn-primary', !opts.password);
+  fb.classList.toggle('btn-outline', opts.password);
+  document.getElementById('login-admin-link').hidden = opts.password;
+  document.getElementById('login-overlay').classList.remove('hidden');
+}
+
+// 只用飞书登录时，管理员从这里展开账号密码
+function showPasswordLogin() {
+  document.getElementById('login-pwd-form').hidden = false;
+  document.getElementById('login-admin-link').hidden = true;
+  document.getElementById('login-username').focus();
+}
+
+function feishuLogin() {
+  location.href = '/api/login/feishu?to=' + encodeURIComponent(location.pathname + location.search);
+}
+
+function bindFeishu() {
+  location.href = '/api/me/feishu/bind?to=' + encodeURIComponent(location.pathname + location.search);
+}
+
+// 取出飞书登录、绑定的结果提示（后端写在 Cookie 里），读后即删
+function takeLoginMsg() {
+  const m = document.cookie.match(/(?:^|; )wf_login_msg=([^;]*)/);
+  if (!m) return { ok: true, text: '' };
+  document.cookie = 'wf_login_msg=; path=/; max-age=0';
+  let v = '';
+  try { v = decodeURIComponent(m[1]); } catch (_) {}
+  return { ok: v.startsWith('ok:'), text: v.replace(/^(ok|err):/, '') };
 }
 
 // printVersion 在浏览器控制台和项目管理弹窗底部显示当前构建版本（git commit id），便于直观确认版本是否更新成功。
@@ -13579,6 +13622,10 @@ async function onLoginSuccess(u) {
   cu.textContent = (u.nickname || u.username) + (u.role === 'admin' ? ' (管理员)' : '');
   if (u.role === 'admin') document.body.classList.add('is-admin');
   else document.body.classList.remove('is-admin');
+  document.getElementById('menu-change-pwd').hidden = !u.has_password;
+  document.getElementById('menu-bind-feishu').hidden = !u.can_bind_feishu;
+  const msg = takeLoginMsg();
+  if (msg.text) showToast(msg.text, msg.ok ? 'success' : 'error');
   // 登录后加载主界面数据
   await loadProjects();
   // 带 ?compare= 时是发布记录版本对比页（新标签页打开），不切主页 tab
@@ -13664,7 +13711,7 @@ async function doLogout() {
   document.getElementById('current-user').style.display = 'none';
   document.getElementById('login-username').value = '';
   document.getElementById('login-password').value = '';
-  document.getElementById('login-overlay').classList.remove('hidden');
+  await showLoginOverlay();
 }
 
 // 修改密码（当前登录用户自助）
@@ -13709,6 +13756,7 @@ async function doChangePwd() {
 // 用户管理（仅 admin）
 // ============================================================
 async function openUserModal() {
+  document.getElementById('user-search').value = '';
   await loadUserTable();
   document.getElementById('user-modal-overlay').classList.add('show');
 }
@@ -13716,32 +13764,107 @@ function closeUserModal() {
   document.getElementById('user-modal-overlay').classList.remove('show');
 }
 
+let _users = [];
+
 async function loadUserTable() {
   const box = document.getElementById('user-list');
   box.innerHTML = '<div style="color:var(--text-muted);padding:12px">加载中...</div>';
   try {
     const res = await fetch('/api/users');
     if (!res.ok) { box.innerHTML = '<div class="login-err">加载失败</div>'; return; }
-    const users = await res.json();
-    if (!users.length) { box.innerHTML = '<div style="color:var(--text-muted);padding:12px">暂无用户</div>'; return; }
-    box.innerHTML = users.map(u => {
-      const roleTag = u.role === 'admin'
-        ? '<span class="tag tag-admin">管理员</span>'
-        : '<span class="tag tag-viewer">普通用户</span>';
-      const statusTag = u.status === 1 ? '' : '<span class="tag tag-disabled">已禁用</span>';
-      const projText = u.projects === 'all' ? '全部项目'
-        : (u.projects && u.projects.length ? u.projects.join(', ') : '无授权项目');
-      return '<div class="user-row">' +
-        '<div class="u-main">' +
-          '<div class="u-name">' + escHtml(u.username) + roleTag + statusTag + '</div>' +
-          '<div class="u-meta">昵称: ' + escHtml(u.nickname || '-') + ' &middot; 授权项目: ' + escHtml(projText) + '</div>' +
-        '</div>' +
-        '<button class="btn btn-sm btn-outline" onclick="openUserEdit(' + u.id + ')">编辑</button>' +
-        (u.username !== currentUser.username ? '<button class="btn btn-sm btn-danger" onclick="deleteUser(' + u.id + ')">删除</button>' : '') +
-      '</div>';
-    }).join('');
+    _users = await res.json();
+    renderUserTable();
   } catch (e) {
     box.innerHTML = '<div class="login-err">加载失败: ' + escHtml(e.message) + '</div>';
+  }
+}
+
+function renderUserTable() {
+  const kw = document.getElementById('user-search').value.trim().toLowerCase();
+  const users = _users.filter(u => (u.username + '\n' + (u.nickname || '')).toLowerCase().includes(kw));
+  document.getElementById('user-list').innerHTML = users.map(u => {
+    const roleTag = u.role === 'admin'
+      ? '<span class="tag tag-admin">管理员</span>'
+      : '<span class="tag tag-viewer">普通用户</span>';
+    const feishuTag = u.feishu ? '<span class="tag tag-feishu">飞书</span>' : '';
+    const statusTag = u.status === 1 ? '' : '<span class="tag tag-disabled">已禁用</span>';
+    const projText = u.projects === 'all' ? '全部项目'
+      : (u.projects && u.projects.length ? u.projects.join(', ') : '无授权项目');
+    return '<div class="user-row">' +
+      '<div class="u-main">' +
+        '<div class="u-name">' + escHtml(u.username) + roleTag + feishuTag + statusTag + '</div>' +
+        '<div class="u-meta">昵称: ' + escHtml(u.nickname || '-') + ' &middot; 授权项目: ' + escHtml(projText) + '</div>' +
+      '</div>' +
+      '<button class="btn btn-sm btn-outline" onclick="openUserEdit(' + u.id + ')">编辑</button>' +
+      (u.username !== currentUser.username ? '<button class="btn btn-sm btn-danger" onclick="deleteUser(' + u.id + ')">删除</button>' : '') +
+    '</div>';
+  }).join('') || '<div style="color:var(--text-muted);padding:12px">' + (kw ? '没有匹配的用户' : '暂无用户') + '</div>';
+}
+
+// ============================================================
+// 系统设置（仅 admin）
+// ============================================================
+let _feishuCallbackPath = '';
+
+async function openSystemSettings() {
+  let s;
+  try {
+    const res = await fetch('/api/system-settings');
+    s = await res.json();
+    if (!res.ok) throw new Error(s.error || res.status);
+  } catch (e) { showToast('加载系统设置失败: ' + e.message, 'error'); return; }
+  s = s.login;
+  _feishuCallbackPath = s.feishu_callback_path;
+  document.querySelector('input[name="sys-login-mode"][value="' + s.mode + '"]').checked = true;
+  document.getElementById('sys-feishu-app-id').value = s.feishu_app_id;
+  const secret = document.getElementById('sys-feishu-app-secret');
+  secret.value = '';
+  secret.placeholder = s.feishu_app_secret_set ? '已保存，留空表示不修改' : '请输入 App Secret';
+  document.getElementById('sys-base-url').value = s.base_url || location.origin;
+  document.getElementById('sys-settings-err').textContent = '';
+  renderFeishuCallback();
+  document.getElementById('sys-settings-overlay').classList.add('show');
+}
+
+function closeSystemSettings() {
+  document.getElementById('sys-settings-overlay').classList.remove('show');
+}
+
+function renderFeishuCallback() {
+  const base = document.getElementById('sys-base-url').value.trim().replace(/\/+$/, '');
+  document.getElementById('sys-feishu-callback').value = base ? base + _feishuCallbackPath : '';
+}
+
+function copyFeishuCallback() {
+  const el = document.getElementById('sys-feishu-callback');
+  // http 站点没有 navigator.clipboard，用选中后复制
+  el.select();
+  showToast(document.execCommand('copy') ? '已复制' : '复制失败，请手动复制', 'success');
+}
+
+async function saveSystemSettings() {
+  const errEl = document.getElementById('sys-settings-err');
+  const btn = document.getElementById('sys-settings-save');
+  errEl.textContent = '';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/system-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: {
+        mode: document.querySelector('input[name="sys-login-mode"]:checked').value,
+        base_url: document.getElementById('sys-base-url').value,
+        feishu_app_id: document.getElementById('sys-feishu-app-id').value,
+        feishu_app_secret: document.getElementById('sys-feishu-app-secret').value
+      } })
+    });
+    if (!res.ok) { const t = await res.json().catch(() => ({})); throw new Error(t.error || res.status); }
+    showToast('系统设置已保存', 'success');
+    closeSystemSettings();
+  } catch (e) {
+    errEl.textContent = '保存失败: ' + e.message;
+  } finally {
+    btn.disabled = false;
   }
 }
 

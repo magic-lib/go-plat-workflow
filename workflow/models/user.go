@@ -9,15 +9,17 @@ import (
 // UserModel 后台用户表，对应 wf_users。
 // role 字段区分 admin（全项目权限，可管理用户）与 viewer（仅拥有被授权项目的访问）。
 type UserModel struct {
-	ID           uint           `gorm:"primaryKey;autoIncrement" json:"id"`
-	Username     string         `gorm:"column:username;type:varchar(128);uniqueIndex;not null" json:"username"`
-	PasswordHash string         `gorm:"column:password_hash;type:varchar(255);not null" json:"-"`
-	Nickname     string         `gorm:"column:nickname;type:varchar(255)" json:"nickname"`
-	Role         string         `gorm:"column:role;type:varchar(32);default:viewer;index" json:"role"`
-	Status       int8           `gorm:"column:status;default:1;index" json:"status"` // 1=启用 0=禁用
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	ID           uint   `gorm:"primaryKey;autoIncrement" json:"id"`
+	Username     string `gorm:"column:username;type:varchar(128);uniqueIndex;not null" json:"username"`
+	PasswordHash string `gorm:"column:password_hash;type:varchar(255);not null" json:"-"`
+	Nickname     string `gorm:"column:nickname;type:varchar(255)" json:"nickname"`
+	Role         string `gorm:"column:role;type:varchar(32);default:viewer;index" json:"role"`
+	Status       int8   `gorm:"column:status;default:1;index" json:"status"` // 1=启用 0=禁用
+	// FeishuID 绑定的飞书用户（union_id），未绑定为 NULL。飞书首次登录自动注册的用户没有密码，PasswordHash 为空
+	FeishuID  *string        `gorm:"column:feishu_id;type:varchar(128);uniqueIndex" json:"-"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // TableName 返回表名。

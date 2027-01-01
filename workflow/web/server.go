@@ -224,9 +224,17 @@ func (ws *WebServer) registerRoutes() {
 
 	// 登录 / 登出 / 当前用户
 	ws.mux.HandleFunc("POST /api/login", ws.handleLogin)
+	ws.mux.HandleFunc("GET /api/login/options", ws.handleLoginOptions)
+	ws.mux.HandleFunc("GET /api/login/feishu", ws.handleFeishuLogin)
+	ws.mux.HandleFunc("GET "+feishuCallbackPath, ws.handleFeishuCallback)
 	ws.mux.HandleFunc("POST /api/logout", ws.handleLogout)
 	ws.mux.HandleFunc("GET /api/me", ws.handleMe)
 	ws.mux.HandleFunc("POST /api/me/password", ws.handleChangeMyPassword)
+	ws.mux.HandleFunc("GET /api/me/feishu/bind", ws.handleBindFeishu)
+
+	// 系统设置（仅 admin）
+	ws.mux.HandleFunc("GET /api/system-settings", ws.handleGetSystemSettings)
+	ws.mux.HandleFunc("PUT /api/system-settings", ws.handleSaveSystemSettings)
 
 	// 用户管理（仅 admin）
 	ws.mux.HandleFunc("GET /api/users", ws.handleListUsers)
