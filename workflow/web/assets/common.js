@@ -6827,7 +6827,7 @@ function renderReleaseRows() {
           <button class="btn btn-sm btn-primary btn-icon" ${actionIconAttrs('测试')} onclick="executeRelease('${r.version}')">${actionIconSvg('test')}</button>
           <button class="btn btn-sm btn-outline btn-icon edit-only" ${actionIconAttrs(r.is_current || r.is_stable ? '编辑（保存时生成子版本，不改动此版本）' : '编辑')} onclick="editRelease('${r.version}')">${actionIconSvg('edit')}</button>
           ${stableBtn}
-          ${r.is_editing ? `<button class="btn btn-sm btn-primary btn-icon edit-only" ${actionIconAttrs('发布')} onclick="finishReleaseEditing('${r.version}')">${actionIconSvg('publish')}</button>`
+          ${r.is_editing ? `<button class="btn btn-sm badge-off btn-icon edit-only" ${actionIconAttrs('发布')} onclick="finishReleaseEditing('${r.version}')">${actionIconSvg('publish')}</button>`
             : r.is_current ? '' : `<button class="btn btn-sm badge-on btn-icon" ${actionIconAttrs('设为生效')} onclick="setCurrentRelease('${r.version}')">${actionIconSvg('publish')}</button>`}
           ${canDelete ? `<button class="btn btn-sm btn-danger btn-icon" ${actionIconAttrs('删除')} onclick="deleteReleaseVersion('${r.version}', ${r.is_current ? 'true' : 'false'})">${actionIconSvg('delete')}</button>` : ''}
         </div></td>
