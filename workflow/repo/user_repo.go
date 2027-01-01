@@ -4,6 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/magic-lib/go-plat-workflow/workflow/models"
@@ -79,9 +83,89 @@ func (r *UserRepo) UpdateUser(ctx context.Context, m *models.UserModel) error {
 	}).Error
 }
 
-// DeleteUser 软删用户（同时清理其项目授权）。
+// ErrFeishuBound 飞书账号或当前账号已经绑定过。
+var ErrFeishuBound = errors.New("飞书绑定冲突")
+
+// getFeishuUser 按飞书用户标识查询；没有时返回 nil。
+func (r *UserRepo) getFeishuUser(ctx context.Context, feishuID string) (*models.UserModel, error) {
+	var m models.UserModel
+	err := r.db.WithContext(ctx).Where("feishu_id = ?", feishuID).First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// FindOrCreateFeishuUser 按飞书用户标识取用户，没有则注册一个普通用户（无密码、无项目权限），第二个返回值表示是否新注册。
+// 用户名用飞书姓名，重名时加数字后缀；已删除的用户名也算占用，避免新用户顶着别人的名字。
+func (r *UserRepo) FindOrCreateFeishuUser(ctx context.Context, feishuID, name string) (*models.UserModel, bool, error) {
+	if u, err := r.getFeishuUser(ctx, feishuID); err != nil || u != nil {
+		return u, false, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "飞书用户"
+	}
+	if rs := []rune(name); len(rs) > 100 {
+		name = string(rs[:100])
+	}
+	var createErr error
+	for i := 1; i <= 100; i++ {
+		username := name
+		if i > 1 {
+			username += strconv.Itoa(i)
+		}
+		var used int64
+		if err := r.db.WithContext(ctx).Unscoped().Model(&models.UserModel{}).Where("username = ?", username).Count(&used).Error; err != nil {
+			return nil, false, err
+		}
+		if used > 0 {
+			continue
+		}
+		m := &models.UserModel{Username: username, Nickname: name, Role: "viewer", Status: 1, FeishuID: &feishuID}
+		if createErr = r.db.WithContext(ctx).Create(m).Error; createErr == nil {
+			return m, true, nil
+		}
+		// 同一个人同时登录两次，另一个请求已经注册好
+		if u, err := r.getFeishuUser(ctx, feishuID); err != nil || u != nil {
+			return u, false, err
+		}
+	}
+	if createErr == nil {
+		createErr = errors.New("重名用户过多: " + name)
+	}
+	return nil, false, createErr
+}
+
+// BindFeishu 把飞书用户绑定到已有账号。
+func (r *UserRepo) BindFeishu(ctx context.Context, id uint, feishuID string) error {
+	owner, err := r.getFeishuUser(ctx, feishuID)
+	if err != nil {
+		return err
+	}
+	if owner != nil {
+		if owner.ID == id {
+			return nil
+		}
+		return fmt.Errorf("%w：该飞书账号已经在用用户「%s」，请联系管理员删除那个用户后再绑定", ErrFeishuBound, owner.Username)
+	}
+	res := r.db.WithContext(ctx).Model(&models.UserModel{}).Where("id = ? AND feishu_id IS NULL", id).Update("feishu_id", feishuID)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("%w：当前账号已经绑定了其它飞书账号", ErrFeishuBound)
+	}
+	return nil
+}
+
+// DeleteUser 软删用户（同时清理其项目授权）。解除飞书绑定，这个飞书账号以后可以重新注册或绑定到别的用户。
 func (r *UserRepo) DeleteUser(ctx context.Context, id uint) error {
-	if err := r.db.WithContext(ctx).Where("id = ?", id).Delete(&models.UserModel{}).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.UserModel{}).Where("id = ?", id).
+		Updates(map[string]any{"feishu_id": nil, "deleted_at": time.Now()}).Error; err != nil {
 		return err
 	}
 	return r.db.WithContext(ctx).Where("user_id = ?", id).Delete(&models.UserProjectModel{}).Error
