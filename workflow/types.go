@@ -50,6 +50,8 @@ var (
 	ErrReleaseInUse = fmt.Errorf("workflow: current release in use, cannot delete while other releases exist")
 	// ErrReleaseStable 稳定版本不允许删除（需先取消稳定标记）
 	ErrReleaseStable = fmt.Errorf("workflow: stable release cannot be deleted, unmark stable first")
+	// ErrReleaseHasChildren 还有子版本的版本不允许删除（需先删除全部子版本）
+	ErrReleaseHasChildren = fmt.Errorf("workflow: release has sub versions, delete them first")
 	// ErrRootChainHasReleases 根链存在发布记录，不允许删除
 	ErrRootChainHasReleases = fmt.Errorf("workflow: root chain has releases, cannot delete")
 	// ErrActivityNotFound activity 未找到
@@ -933,7 +935,7 @@ type RootChainStore interface {
 	List(ctx context.Context, project string) ([]*RootChainDef, error)
 	// Update 更新根链
 	Update(ctx context.Context, def *RootChainDef) error
-	// Delete 物理删除根链（按 project + chainID，历史由发布快照保留）
+	// Delete 物理删除根链及其已逻辑删除的发布记录（按 project + chainID）
 	Delete(ctx context.Context, project, chainID string) error
 }
 

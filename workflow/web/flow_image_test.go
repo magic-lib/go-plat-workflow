@@ -217,7 +217,7 @@ func TestBuildFlowDot_CondSwitchOnlyBlue(t *testing.T) {
 	}
 }
 
-// 子链按大类与普通节点同配色（没有大类按查询），边框加粗到 4
+// 子链按大类与普通节点同配色（没有大类按查询）、同边框，并显示 SubChainId 和实例 Id
 func TestBuildFlowDot_SubChainKind(t *testing.T) {
 	d := flowImageTestData()
 	d.Chain.NodeIDs = ""
@@ -229,8 +229,11 @@ func TestBuildFlowDot_SubChainKind(t *testing.T) {
 	for id, kind := range map[string]string{"F1__a": "condition", "F2__b": "action", "F3__c": "condition"} {
 		l := dotLine(dot, `"`+id+`" [`)
 		pal := flowImageKindPalette[kind]
-		if !strings.Contains(l, pal.fill) || !strings.Contains(l, pal.stroke) || !strings.Contains(l, "penwidth=4") {
-			t.Errorf("%s 应为 %s 配色加粗边框: %s", id, kind, l)
+		if !strings.Contains(l, pal.fill) || !strings.Contains(l, pal.stroke) || strings.Contains(l, "penwidth") {
+			t.Errorf("%s 应为 %s 配色、不单独加粗边框: %s", id, kind, l)
+		}
+		if !strings.Contains(l, "SubChainId: "+flowBaseID(id)+"<") || !strings.Contains(l, ">Id: "+id+"<") {
+			t.Errorf("%s 应显示 SubChainId 和 Id: %s", id, l)
 		}
 	}
 }

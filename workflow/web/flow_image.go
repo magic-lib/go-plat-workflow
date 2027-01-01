@@ -385,7 +385,6 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 	for _, id := range allIDs {
 		var label string
 		pal := flowImageKindFallback
-		penWidth := ""
 		switch {
 		case nodeSet[id]:
 			baseID := id
@@ -449,22 +448,24 @@ func buildFlowDot(d *flowShareData, now time.Time) string {
 				label += `<BR ALIGN="LEFT"/><FONT POINT-SIZE="10" COLOR="#1d4ed8">条件: ` + dotHTMLEscape(expr) + "</FONT>"
 			}
 		case subSet[id]:
-			// 子链按大类与普通节点同配色，只用加粗边框区分（与页面一致）
+			// 子链按大类与普通节点同配色、同边框，用名称前的「[子链]」区分（与页面一致）
+			baseID := flowBaseID(id)
 			pal = flowImageKindPalette[models.NodeKindCondition]
-			if subKinds[flowBaseID(id)] == models.NodeKindAction {
+			if subKinds[baseID] == models.NodeKindAction {
 				pal = flowImageKindPalette[models.NodeKindAction]
 			}
-			penWidth = ", penwidth=4"
 			name := flowAnyString(dslByID[id]["name"])
 			if name == "" {
-				label = "<B>[子链] " + dotHTMLEscape(id) + "</B>"
-			} else {
-				label = "<B>[子链] " + dotHTMLEscape(name) + "</B>" + small(dotHTMLEscape(id))
+				name = baseID
+			}
+			label = "<B>[子链] " + dotHTMLEscape(name) + "</B>" + small("SubChainId: "+dotHTMLEscape(baseID))
+			if id != baseID {
+				label += small("Id: " + dotHTMLEscape(id))
 			}
 		default:
 			label = "<B>? " + dotHTMLEscape(id) + "</B>"
 		}
-		attrs := fmt.Sprintf("fillcolor=%s, color=%s, fontcolor=%s%s", dotQuote(pal.fill), dotQuote(pal.stroke), dotQuote(pal.color), penWidth)
+		attrs := fmt.Sprintf("fillcolor=%s, color=%s, fontcolor=%s", dotQuote(pal.fill), dotQuote(pal.stroke), dotQuote(pal.color))
 		if tr != nil {
 			if n := tr.nodes[id]; n != nil {
 				if dur := flowImageDurText(n); dur != "" {

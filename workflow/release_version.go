@@ -79,6 +79,16 @@ func lastMainRelease(used []string) int {
 	return last
 }
 
+// SplitReleaseVersion 把版本号拆成上级版本和本级序号：31 → ("", 31)，20.3.1 → ("20.3", 1)。
+func SplitReleaseVersion(version string) (parent string, no int, err error) {
+	if i := strings.LastIndex(version, "."); i >= 0 {
+		parent = version[:i]
+		version = version[i+1:]
+	}
+	no, err = strconv.Atoi(version)
+	return parent, no, err
+}
+
 // ReleaseID 发布版本标识，写入节点日志 root_chain_release_id，形如 R000005@3、R000005@30.1。
 func ReleaseID(chainID, version string) string {
 	return chainID + "@" + version

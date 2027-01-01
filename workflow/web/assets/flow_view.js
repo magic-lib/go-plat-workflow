@@ -104,7 +104,6 @@
 
     const lines = ['flowchart TD'];
     const kindSafeIds = {};
-    const subKindSafeIds = {};
     nodeSet.forEach(id => {
       const safe = idMap[id];
       const baseId = id.indexOf('__') >= 0 ? id.split('__')[0] : id;
@@ -136,10 +135,12 @@
     });
     subSet.forEach(id => {
       const dn = dslById[id];
-      const name = (dn && dn.name) || '';
-      lines.push(`    ${idMap[id]}["<b>🔗 ${esc(name || id)}</b>${name ? '<br/><small>' + esc(id) + '</small>' : ''}"]`);
-      const subKind = subKindById[id.split('__')[0]] === 'action' ? 'action' : 'condition';
-      (subKindSafeIds[subKind] = subKindSafeIds[subKind] || []).push(idMap[id]);
+      const baseId = id.split('__')[0];
+      const instLine = id !== baseId ? `<br/><small>Id: ${esc(id)}</small>` : '';
+      lines.push(`    ${idMap[id]}["<b>🔗 ${esc((dn && dn.name) || baseId)}</b><br/><small>SubChainId: ${esc(baseId)}</small>${instLine}"]`);
+      // 按大类与普通节点同配色、同边框，用名称前的 🔗 区分
+      const clsName = 'nodeKind_' + (subKindById[baseId] === 'action' ? 'action' : 'condition');
+      (kindSafeIds[clsName] = kindSafeIds[clsName] || []).push(idMap[id]);
     });
     allIds.forEach(id => {
       if (!nodeSet.has(id) && !subSet.has(id)) lines.push(`    ${idMap[id]}["<b>? ${esc(id)}</b>"]`);
@@ -167,12 +168,6 @@
       const c = condSwitch ? CONDSWITCH_FILL : (KIND_PALETTE[baseKey] || KIND_FALLBACK);
       lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
       lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
-    });
-    // 子链与普通节点同为长方形、按大类同配色，只用加粗边框区分
-    Object.keys(subKindSafeIds).forEach(kind => {
-      const c = KIND_PALETTE[kind];
-      lines.push(`    classDef subKind_${kind} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:4px,text-align:left`);
-      lines.push(`    class ${subKindSafeIds[kind].join(',')} subKind_${kind}`);
     });
     return { syntax: lines.join('\n'), graphIds: new Set([...nodeIds, ...subIds]), conns: conns };
   }

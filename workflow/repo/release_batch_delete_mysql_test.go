@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -49,6 +51,7 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 	}
 	for i := range rows {
 		rows[i].DSLJSON = "{}"
+		rows[i].PublishedAt = time.Now()
 		if err := db.Create(&rows[i]).Error; err != nil {
 			t.Fatalf("seed v%s: %v", rows[i].Version, err)
 		}
@@ -81,5 +84,108 @@ func TestDeleteByVersionsMySQL(t *testing.T) {
 	}
 	if n := count(); n != 2 {
 		t.Fatalf("after delete left %d, want 2", n)
+	}
+
+	// 历史版本彻底删除；编辑中、生效的版本只置 deleted_at。先取消 v1 的稳定标记，它也变成普通历史版本
+	if err := db.Create(&models.RootChainReleaseModel{Project: project, ChainID: chainID, Name: "t", Version: "5", IsEditing: true, DSLJSON: "{}", PublishedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetStable(ctx, project, chainID, "1", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"1", "5"}); err != nil {
+		t.Fatalf("DeleteByVersions(1,5): %v", err)
+	}
+	if err := r.DeleteByVersion(ctx, project, chainID, "4"); err != nil {
+		t.Fatalf("DeleteByVersion(4): %v", err)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("全部删除后还能查到 %d 条", n)
+	}
+	var kept []string
+	if err := db.Unscoped().Model(&models.RootChainReleaseModel{}).Where("project = ?", project).Order("version").Pluck("version", &kept).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{"4", "5"}) { // v4 生效、v5 编辑中
+		t.Fatalf("库里还保留的版本 = %v, want [4 5]", kept)
+	}
+}
+
+// TestReleaseVersionNotReusedMySQL 在真实 MySQL 上验证：各级版本彻底删除后版本号都不重用；还有子版本时不能删上级。
+// 默认跳过，运行方式同 TestDeleteByVersionsMySQL。
+func TestReleaseVersionNotReusedMySQL(t *testing.T) {
+	dsn := os.Getenv("WF_IDSEQ_TEST_DSN")
+	if dsn == "" {
+		t.Skip("未设置 WF_IDSEQ_TEST_DSN，跳过 MySQL 版本号不重用测试")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project, chainID = "__release_no_reuse_test__", "R_REUSE_TEST"
+	cleanup := func() {
+		for _, m := range []any{&models.RootChainReleaseModel{}, &models.RootChainModel{}} {
+			if err := db.Unscoped().Where("project = ?", project).Delete(m).Error; err != nil {
+				t.Errorf("cleanup: %v", err)
+			}
+		}
+	}
+	cleanup()
+	defer cleanup()
+
+	r, ctx := NewRootChainReleaseRepo(db), context.Background()
+	if err := db.Create(&models.RootChainModel{Project: project, ChainID: chainID, ChainKey: chainID, Name: "t", DSLJSON: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"19", "20", "20.1", "20.3", "20.3.1", "20.3.2", "21"} {
+		if err := r.Create(ctx, &workflow.RootChainReleaseDef{Project: project, ChainID: chainID, Version: v, Name: "t", DSLJSON: "{}", PublishedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 期望的下一个版本号：主版本、编辑 v20、编辑 v20.3
+	check := func(step, main, sub, subSub string) {
+		t.Helper()
+		used, err := r.UsedVersions(ctx, project, chainID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotSub, err1 := workflow.NextSubReleaseVersion("20", used)
+		gotSubSub, err2 := workflow.NextSubReleaseVersion("20.3", used)
+		if got := workflow.NextMainReleaseVersion(used); got != main || gotSub != sub || gotSubSub != subSub || err1 != nil || err2 != nil {
+			t.Fatalf("%s: 下一个版本号 = %s, %s, %s (%v, %v), want %s, %s, %s", step, got, gotSub, gotSubSub, err1, err2, main, sub, subSub)
+		}
+	}
+	check("删除前", "22", "20.4", "20.3.3")
+
+	if err := r.DeleteByVersion(ctx, project, chainID, "20.3"); !errors.Is(err, workflow.ErrReleaseHasChildren) {
+		t.Fatalf("还有子版本时单条删除上级 err = %v", err)
+	}
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"20.3", "20.3.1"}); !errors.Is(err, workflow.ErrReleaseHasChildren) {
+		t.Fatalf("子版本没选全时批量删除上级 err = %v", err)
+	}
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"20.3.2", "21"}); err != nil {
+		t.Fatal(err)
+	}
+	check("删除最大的主版本和三级版本", "22", "20.4", "20.3.3")
+	// 再删更小的版本号，计数不能变小
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"20.3.1", "19"}); err != nil {
+		t.Fatal(err)
+	}
+	check("再删更小的版本", "22", "20.4", "20.3.3")
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"20.1", "20.3"}); err != nil {
+		t.Fatal(err)
+	}
+	check("删除上级 v20.3 后", "22", "20.4", "20.3.1")
+
+	// 子版本和上级可以一起删；主版本号仍不重用，库里不留任何记录
+	if err := r.Create(ctx, &workflow.RootChainReleaseDef{Project: project, ChainID: chainID, Version: "20.4", Name: "t", DSLJSON: "{}", PublishedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DeleteByVersions(ctx, project, chainID, []string{"20", "20.4"}); err != nil {
+		t.Fatal(err)
+	}
+	used, err := r.UsedVersions(ctx, project, chainID)
+	if err != nil || !slices.Equal(used, []string{"21"}) {
+		t.Fatalf("全部删除后 used = %v, %v, want [21]", used, err)
 	}
 }

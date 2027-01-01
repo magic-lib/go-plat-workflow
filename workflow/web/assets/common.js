@@ -6662,7 +6662,7 @@ async function copyRootChain(id) {
 }
 
 async function deleteRootChain(id) {
-  if (!confirm('确定删除根链 ' + id + ' 吗？')) return;
+  if (!confirm('确定删除根链 ' + id + ' 吗？\n它在数据库里保留的发布记录会一起彻底删除，无法恢复，历史执行记录也看不到当时的流程。')) return;
   try {
     await api('/api/root-chains/' + encodeURIComponent(id), { method: 'DELETE' });
     showToast('根链已删除', 'success');
@@ -6872,11 +6872,20 @@ function updateReleaseBatchState(deletable) {
   }
 }
 
+// 删除前的说明：编辑中的版本只做逻辑删除，其余历史版本彻底删除（与后端 deleteReleases 的条件一致）
+function releaseDeleteNote(versions) {
+  const editing = (window._releaseList || []).filter(r => r.is_editing && versions.includes(r.version)).map(r => r.version);
+  const hard = versions.filter(v => !editing.includes(v));
+  const names = list => list.map(v => 'v' + v).join('、');
+  return (hard.length ? '\n' + names(hard) + ' 将从数据库彻底删除，无法恢复，历史执行记录也看不到当时的流程。' : '') +
+    (editing.length ? '\n' + names(editing) + ' 在编辑中，为逻辑删除：前端不再显示，数据仍保留在数据库中（可恢复）。' : '');
+}
+
 async function batchDeleteReleases() {
   const versions = Array.from(window._releaseSelected || []).sort((a, b) => relVerKey(a) - relVerKey(b));
   if (!versions.length) return;
   const list = versions.map(v => 'v' + v).join('、');
-  if (!confirm('确定删除以下 ' + versions.length + ' 个发布版本吗？\n' + list + '\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。')) return;
+  if (!confirm('确定删除以下 ' + versions.length + ' 个发布版本吗？' + releaseDeleteNote(versions))) return;
   try {
     await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/batch-delete', {
       method: 'POST',
@@ -6954,7 +6963,7 @@ function openComparePage() {
 }
 
 // initComparePage 地址栏带 ?compare=链ID 时进入版本对比整页模式：隐藏主页 tab，加载该链发布记录，
-// 按 ?left= / ?right= 选中版本（缺省或不存在时右=当前生效、左=上一个稳定版本，见 releaseCompareDefaults）并渲染对比。
+// 当前草稿以 draft 为版本号加进左右下拉的第一项，可以和发布版本对比；按 ?left= / ?right= 选中版本（缺省或不存在时右=当前生效、左=上一个稳定版本，见 releaseCompareDefaults）并渲染对比。
 async function initComparePage() {
   const params = new URLSearchParams(location.search);
   const chainId = params.get('compare');
@@ -6980,6 +6989,11 @@ async function initComparePage() {
   const versions = Object.keys(cache).sort((x, y) => relVerKey(y) - relVerKey(x));
   if (!versions.length) { box.innerHTML = '<div class="compare-diff-empty">该链没有发布记录可对比</div>'; return true; }
   const def = releaseCompareDefaults(cache);
+  // 取好默认版本后再加入草稿，默认仍对比两个发布版本；草稿取不到时不影响发布版本之间对比
+  try {
+    cache.draft = await api('/api/root-chains/' + encodeURIComponent(chainId));
+    versions.unshift('draft');
+  } catch (e) { showToast('加载草稿失败，暂时只能对比发布版本：' + e.message, 'error'); }
   const fill = (sel, want, defVer) => {
     sel.innerHTML = versions.map(v => {
       const r = cache[v];
@@ -6994,6 +7008,18 @@ async function initComparePage() {
   if (params.get('mode') === 'flow') setCompareMode('flow');
   else renderCompareDiff();
   return true;
+}
+
+// reloadCompareDraft 点「对比」时重新读取草稿再对比：在编排页保存草稿后，回到对比页不用刷新就能看到最新内容
+async function reloadCompareDraft() {
+  const opts = ['compare-left', 'compare-right'].map(id => document.querySelector('#' + id + ' option[value="draft"]'));
+  if (opts.some(o => o && o.selected)) {
+    try {
+      const draft = window._releasesCache.draft = await api('/api/root-chains/' + encodeURIComponent(_releaseChainId));
+      opts.forEach(o => { o.textContent = releaseCompareLabel('draft', draft); });
+    } catch (e) { showToast('读取最新草稿失败：' + e.message, 'error'); return; }
+  }
+  renderCompareDiff();
 }
 
 // syncCompareUrl 把对比页当前的左右版本和对比方式写回地址栏，刷新或复制链接后保持同一对比。
@@ -7021,8 +7047,9 @@ function sortJsonKeys(v) {
   return v;
 }
 
-// releaseCompareLabel 对比下拉和对比视图文件头里显示的版本名：v版本号 · 名称 ★ 稳定 (当前生效)
+// releaseCompareLabel 对比下拉和对比视图文件头里显示的版本名：v版本号 · 名称 ★ 稳定 (当前生效)；草稿显示 草稿 · 名称 (保存于 时间)
 function releaseCompareLabel(version, rel) {
+  if (version === 'draft') return '草稿 · ' + rel.name + ' (保存于 ' + fmtTime(rel.updated_at) + ')';
   let label = 'v' + version;
   if (rel && rel.name) label += ' · ' + rel.name;
   if (rel && rel.is_editing) label += ' (编辑中)';
@@ -7470,7 +7497,7 @@ async function applyCurrentRelease(version) {
 async function deleteReleaseVersion(version, isCurrent) {
   const msg = isCurrent
     ? '确定删除当前生效版本 v' + version + ' 吗？\n该链其他版本（不含上级版本）都已删除，删除后该链线上不再有生效版本、外部调用将失败，服务端会同时清空该链的缓存。\n删除后可在根链列表里删除整条链。'
-    : '确定删除发布版本 v' + version + ' 吗？\n该操作为逻辑删除：前端不再显示，但数据仍保留在数据库中（可恢复）。';
+    : '确定删除发布版本 v' + version + ' 吗？' + releaseDeleteNote([version]);
   if (!confirm(msg)) return;
   try {
     await api('/api/root-chains/' + encodeURIComponent(_releaseChainId) + '/releases/' + version, {
@@ -9640,7 +9667,6 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
   let lines = ['flowchart TD'];
   // 按节点 kind 分组收集 safe id，动态生成配色 classDef
   const kindSafeIds = {};
-  const subKindSafeIds = {};
   nodeSet.forEach(id => {
     const safe = idMap[id];
     const inst = (window._orchNodeInstances || []).find(i => i.instanceId === id);
@@ -9685,14 +9711,15 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     // 子链实例 ID（F000001__ab12c）按子链 ID 取定义；不带后缀的旧数据实例 ID 即子链 ID
     const baseId = String(id).split('__')[0];
     const s = subChains.find(x => x.chain_id === baseId);
-    const label = s && s.name ? s.name : id;
-    const subLabel = s && s.name ? id : '';
+    // 标签与普通节点一致：名称、SubChainId、实例 ID（同一子链多次添加时区分）
+    const idLines = `<small>SubChainId: ${esc(baseId)}</small>` + (id !== baseId ? `<br/><small>Id: ${esc(id)}</small>` : '');
     // 子链实例配置了路由条件时与路由节点一样在节点内显示条件（样式见 .orch-sw-cond）
     const subExpr = String((_orchSwitchOverrides || {})[id] || '').replace(/\s+/g, ' ').trim();
     const subSwLine = subExpr ? `<span class='orch-sw-cond'>⑂ ${escMermaidText(subExpr)}</span>` : '';
-    lines.push(`    ${safe}["<b>🔗 ${esc(label)}</b>${subLabel ? '<br/><small>'+esc(subLabel)+'</small>' : ''}${subSwLine}"]`);
-    const subKind = subChainKind(s);
-    (subKindSafeIds[subKind] = subKindSafeIds[subKind] || []).push(safe);
+    lines.push(`    ${safe}["<b>🔗 ${esc((s && s.name) || baseId)}</b><br/>${idLines}${subSwLine}"]`);
+    // 按大类与普通节点同配色、同边框，用名称前的 🔗 区分
+    const clsName = 'nodeKind_' + subChainKind(s);
+    (kindSafeIds[clsName] = kindSafeIds[clsName] || []).push(safe);
   });
   allIds.forEach(id => {
     if (!nodeSet.has(id) && !subSet.has(id)) {
@@ -9747,12 +9774,6 @@ function buildMermaidFromState(nodes, subChains, nodeIds, subIds, conns) {
     const c = condSwitch ? condSwitchFill : (kindPalette[baseKey] || kindFallback);
     lines.push(`    classDef ${clsName} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:2px,text-align:left`);
     lines.push(`    class ${kindSafeIds[clsName].join(',')} ${clsName}`);
-  });
-  // 子链与普通节点同为长方形、按大类同配色，只用加粗边框区分
-  Object.keys(subKindSafeIds).forEach(kind => {
-    const c = kindPalette[kind];
-    lines.push(`    classDef subKind_${kind} fill:${c.fill},stroke:${c.stroke},color:${c.color},stroke-width:4px,text-align:left`);
-    lines.push(`    class ${subKindSafeIds[kind].join(',')} subKind_${kind}`);
   });
   // 暴露 id 映射供预览图叠加删除叉时反向查询原始实例 ID
   window._orchIdMap = idMap;
@@ -12597,7 +12618,7 @@ function renderOrchReleaseBanner() {
     el.textContent = _orchReleaseEdit
       ? (_orchReleaseEdit.locked
         ? 'v' + _orchReleaseEdit.version + ' 是当前生效或稳定版本，不会被改动。保存时会生成新版本 v' + _orchReleaseEdit.nextVersionNo + '（编辑中），之后都在新版本上编辑；也可以直接发布为新版本。'
-        : '正在编辑 v' + _orchReleaseEdit.version + '（' + (_orchReleaseEdit.editing ? '编辑中' : '已发布') + '）。可以直接保存到这个版本，也可以发布为新的子版本（默认 v' + _orchReleaseEdit.nextVersionNo + '）。直接保存后为编辑中，到发布记录里点"发布"后才能设为生效。') +
+        : '正在编辑 v' + _orchReleaseEdit.version + '（' + (_orchReleaseEdit.editing ? '编辑中' : '已发布') + '）。可以直接保存到这个版本，也可以发布为新的子版本（v' + _orchReleaseEdit.nextVersionNo + '）。直接保存后为编辑中，到发布记录里点"发布"后才能设为生效。') +
         '新版本不会自动生效，草稿也不会改动。没有保存或发布的修改，关闭页面后会丢失。'
       : '';
   }
@@ -12639,19 +12660,19 @@ async function submitOrchRelease(action, fn) {
   }
 }
 
-// 把对发布版本的修改发布为它的子版本；版本号默认取下一个，可以修改。
+// 把对发布版本的修改发布为它的子版本；版本号由后端自动取下一个。
 // editing=true（在生效或稳定版本上点保存）时子版本为编辑中，保存后本页切换到子版本继续编辑
 async function publishOrchRelease(chainId, body, editing) {
   const edit = _orchReleaseEdit;
-  const prefix = edit.nextVersionNo.replace(/\d+$/, '');
-  const input = prompt((editing ? 'v' + edit.version + ' 不会改动，修改将保存到新版本（编辑中）。' : '将修改发布为新版本。还没有生效版本时直接在线上生效，已有的不会自动切换。') + '\n版本号可以修改，格式为 ' + prefix + 'N：', edit.nextVersionNo);
-  if (input === null) return;
+  if (!confirm(editing
+    ? '确定保存到新版本 v' + edit.nextVersionNo + ' 吗？\nv' + edit.version + ' 不会改动，新版本为编辑中。'
+    : '确定发布为新版本 v' + edit.nextVersionNo + ' 吗？\n还没有生效版本时直接在线上生效，已有的不会自动切换。')) return;
   await submitOrchRelease(editing ? '保存' : '发布', async () => {
     const base = '/api/root-chains/' + encodeURIComponent(chainId) + '/releases/' + edit.version;
     const rel = await api(base + '/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({}, body, { publish_version_no: input.trim(), save_as_editing: !!editing, base_published_at: edit.publishedAt })),
+      body: JSON.stringify(Object.assign({}, body, { save_as_editing: !!editing, base_published_at: edit.publishedAt })),
     });
     if (editing) {
       const url = new URL(location.href);

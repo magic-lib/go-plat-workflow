@@ -60,6 +60,37 @@ func TestUpdateContentGuards(t *testing.T) {
 	}
 }
 
+// 先彻底删除未生效、未稳定、不在编辑中的版本，再对剩下的做逻辑删除；彻底删除的条件少一个都会误删数据。
+func TestDeleteReleasesSQL(t *testing.T) {
+	db, err := gorm.Open(mysql.New(mysql.Config{DSN: "u:p@tcp(127.0.0.1:1)/x", SkipInitializeWithVersion: true}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sqls []string
+	if err := db.Callback().Delete().After("gorm:delete").Register("capture", func(tx *gorm.DB) {
+		sqls = append(sqls, tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteReleases(db, "p", "R1", []string{"2", "30.1", "31"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sqls) != 2 || !strings.HasPrefix(sqls[0], "DELETE FROM") || !strings.HasPrefix(sqls[1], "UPDATE") {
+		t.Fatalf("应先物理删除再逻辑删除: %q", sqls)
+	}
+	for i, wants := range [][]string{
+		{"project = 'p'", "chain_id = 'R1'", "version IN ('2','30.1','31')", "is_current = false", "is_stable = false", "is_editing = false"},
+		{"SET `deleted_at`=", "project = 'p'", "chain_id = 'R1'", "version IN ('2','30.1','31')", "`deleted_at` IS NULL"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(sqls[i], want) {
+				t.Errorf("SQL 缺少 %q: %s", want, sqls[i])
+			}
+		}
+	}
+}
+
 // TestEditingReleaseMySQL 在真实 MySQL 上验证：保存后为编辑中，不能设为生效或标记稳定，原生效版本不受影响；发布后可以。
 // 默认跳过；设置 WF_IDSEQ_TEST_DSN（只能指向 test 库）后运行，测试数据用独立项目名，结束后按项目物理删除。
 func TestEditingReleaseMySQL(t *testing.T) {
