@@ -17,6 +17,15 @@
 
 - 编辑用户时把状态改为「禁用」原来不会保存，现在立即生效，该用户已登录的会话同时失效；不能禁用自己。新建用户时选「禁用」同样生效。
 
+### feat: node / activity 日志表和 binlog 自动压缩
+
+- 每日清理任务（启动 1 分钟后执行一次）把 `wf_node_logs`、`wf_activity_logs` 改成 InnoDB 压缩表，约省一半空间；只改一次，之后新建的分区自动压缩。
+- 重建期间可以正常读写，不影响服务启动；需要临时占用额外磁盘，表很大时建议低峰期发布。
+- 手工执行过 `ALTER TABLE ... ROW_FORMAT=DYNAMIC` 的表不会再自动压缩。
+- 同时执行 `SET PERSIST binlog_transaction_compression = ON` 开启 binlog 压缩（MySQL 8.0.20 以上）。**对整个 MySQL 实例的所有库生效**，
+  上线前要确认从库和数据同步工具能读取压缩的 binlog。数据库账号没有 `SYSTEM_VARIABLES_ADMIN` 权限时只记警告日志，由 DBA 手工开启。
+- 要关闭 binlog 压缩，执行 `SET PERSIST binlog_transaction_compression = OFF`，程序不会再打开（不要用 `SET GLOBAL`，次日会被重新打开）。
+
 ## 2026-12-31
 
 ### feat: DSL Preview 支持粘贴 DSL 并保存为草稿

@@ -180,7 +180,7 @@ func planLogPartitions(parts []logPartition, projects []string, days func(string
 	return alters, nil
 }
 
-// CleanupExpiredLogs 清理一张日志表：days 返回项目的保留天数，projects 为需要有自己分区的项目。返回逐行删除的条数。
+// CleanupExpiredLogs 清理一张日志表，并保证它是压缩表：days 返回项目的保留天数，projects 为需要有自己分区的项目。返回逐行删除的条数。
 // 多实例同时执行时只有一个拿到锁，其余返回 ErrLogCleanupRunning。
 func CleanupExpiredLogs(ctx context.Context, db *gorm.DB, table string, projects []string, days func(string) int) (int64, error) {
 	var deleted int64
@@ -204,10 +204,54 @@ func CleanupExpiredLogs(ctx context.Context, db *gorm.DB, table string, projects
 		if err != nil {
 			return err
 		}
-		deleted, err = deleteExpiredLogRows(tx, table, loose, days, now)
-		return err
+		if deleted, err = deleteExpiredLogRows(tx, table, loose, days, now); err != nil {
+			return err
+		}
+		return compressLogTable(tx, restore, table)
 	})
 	return deleted, err
+}
+
+// compressLogTable 把日志表改成压缩表，约省一半空间；之后新建的分区自动沿用。
+// 只处理没有指定过行格式的表：改过的不重复改，DBA 手工指定 ROW_FORMAT=DYNAMIC 的也不会再改回压缩。
+func compressLogTable(tx, restore *gorm.DB, table string) (err error) {
+	var pending int64
+	if err := tx.Raw("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? "+
+		"AND CREATE_OPTIONS NOT LIKE '%row_format=%'", table).Scan(&pending).Error; err != nil {
+		return fmt.Errorf("check row format of %s: %w", table, err)
+	}
+	if pending == 0 {
+		return nil
+	}
+	if err := tx.Exec("SET SESSION lock_wait_timeout = ?", logDDLLockWait).Error; err != nil {
+		return fmt.Errorf("set lock_wait_timeout: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, restore.Exec("SET SESSION lock_wait_timeout = DEFAULT").Error)
+	}()
+	// LOCK=NONE：重建期间照常读写，做不到时直接报错而不是锁表
+	if err := tx.Exec("ALTER TABLE " + table + " ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8, ALGORITHM=INPLACE, LOCK=NONE").Error; err != nil {
+		return fmt.Errorf("compress %s: %w", table, err)
+	}
+	return nil
+}
+
+// EnableBinlogCompression 开启 MySQL 实例的 binlog 压缩（对整个实例的新连接生效），返回这次是否做了修改。
+// 已开启、不支持（8.0.20 以下）时不处理；用 SET PERSIST 设过的以已有设置为准，DBA 手工关闭后不会再打开。
+func EnableBinlogCompression(ctx context.Context, db *gorm.DB) (bool, error) {
+	var pending int64
+	if err := db.WithContext(ctx).Raw("SELECT COUNT(*) FROM performance_schema.global_variables " +
+		"WHERE VARIABLE_NAME = 'binlog_transaction_compression' AND VARIABLE_VALUE = 'OFF' AND NOT EXISTS " +
+		"(SELECT 1 FROM performance_schema.persisted_variables WHERE VARIABLE_NAME = 'binlog_transaction_compression')").Scan(&pending).Error; err != nil {
+		return false, fmt.Errorf("check binlog compression: %w", err)
+	}
+	if pending == 0 {
+		return false, nil
+	}
+	if err := db.WithContext(ctx).Exec("SET PERSIST binlog_transaction_compression = ON").Error; err != nil {
+		return false, fmt.Errorf("enable binlog compression: %w", err)
+	}
+	return true, nil
 }
 
 // maintainLogPartitions 维护分区，返回需要按行清理的分区名；表未分区时返回空。

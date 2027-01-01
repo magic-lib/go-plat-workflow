@@ -90,6 +90,39 @@ func TestPlanLogPartitions(t *testing.T) {
 	}
 }
 
+// TestEnableBinlogCompressionMySQL 会改实例级参数，只在 WF_LOG_PARTITION_TEST_DSN 指向一次性实例的管理员账号时运行。
+func TestEnableBinlogCompressionMySQL(t *testing.T) {
+	dsn := os.Getenv("WF_LOG_PARTITION_TEST_DSN")
+	if dsn == "" {
+		t.Skip("未设置 WF_LOG_PARTITION_TEST_DSN，跳过")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(wantChanged, wantOn bool) {
+		t.Helper()
+		changed, err := EnableBinlogCompression(context.Background(), db)
+		if err != nil || changed != wantChanged {
+			t.Fatalf("changed = %v, %v; want %v", changed, err, wantChanged)
+		}
+		var on bool
+		if err := db.Raw("SELECT @@GLOBAL.binlog_transaction_compression").Scan(&on).Error; err != nil || on != wantOn {
+			t.Fatalf("on = %v, %v; want %v", on, err, wantOn)
+		}
+	}
+	expect(true, true)
+	expect(false, true)
+	// DBA 手工关闭后不再打开
+	if err := db.Exec("SET PERSIST binlog_transaction_compression = OFF").Error; err != nil {
+		t.Fatal(err)
+	}
+	expect(false, false)
+	if err := db.Exec("RESET PERSIST binlog_transaction_compression").Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCleanupExpiredLogsMySQL 在真实 MySQL 上验证清理：未分区的表、转换为分区后的表、AutoMigrate 不改动两种表结构。
 // 会建表、删数据，只在 WF_LOG_PARTITION_TEST_DSN 指向一次性空库时运行。
 func TestCleanupExpiredLogsMySQL(t *testing.T) {
@@ -185,6 +218,16 @@ func TestCleanupExpiredLogsMySQL(t *testing.T) {
 				return n
 			}
 
+			rowFormat := func() string {
+				t.Helper()
+				var opts string
+				if err := db.Raw("SELECT LOWER(CREATE_OPTIONS) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", table).Scan(&opts).Error; err != nil {
+					t.Fatal(err)
+				}
+				return opts
+			}
+			const compressed = "row_format=compressed key_block_size=8"
+
 			// 老表：主键只有 id，未分区
 			exec("ALTER TABLE " + table + " DROP PRIMARY KEY, ADD PRIMARY KEY (id)")
 			migrateKeeps(table)
@@ -197,6 +240,16 @@ func TestCleanupExpiredLogsMySQL(t *testing.T) {
 			}
 			expect("a", 20, 1)
 			expect("b", 50, 20, 1)
+			if got := rowFormat(); !strings.Contains(got, compressed) {
+				t.Errorf("清理后应为压缩表: %s", got)
+			}
+			// 手工改回不压缩的，不再自动改成压缩
+			exec("ALTER TABLE " + table + " ROW_FORMAT=DYNAMIC KEY_BLOCK_SIZE=0")
+			clean("a", "b")
+			if got := rowFormat(); strings.Contains(got, "compressed") {
+				t.Errorf("手工指定的行格式被改动: %s", got)
+			}
+			exec("ALTER TABLE " + table + " ROW_FORMAT=DEFAULT")
 
 			// 转换为分区表
 			exec("ALTER TABLE " + table + " DROP PRIMARY KEY, ADD PRIMARY KEY (id, project, ts)")
@@ -207,6 +260,9 @@ func TestCleanupExpiredLogsMySQL(t *testing.T) {
 				t.Errorf("deleted = %d, want 1", n)
 			}
 			migrateKeeps(table)
+			if got := rowFormat(); !strings.Contains(got, compressed) {
+				t.Errorf("分区表清理后应为压缩表: %s", got)
+			}
 			expect("a", 20, 1)
 			expect("a0", 5)
 			expect("b", 50, 20, 1)
