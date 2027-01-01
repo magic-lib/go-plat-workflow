@@ -9775,6 +9775,7 @@ function orchBuildDslPreview() {
   const nodeIds = getSelectedOrchNodeIds();
   const subIds = getSelectedOrchSubIds();
   const conns = collectOrchConnections();
+  const overrides = collectOrchParamOverrides();
 
   const nodes = nodeIds.map(id => {
     // id 是实例 ID（nodeId__随机段），需从 _orchNodeInstances 取实例，再按 nodeId 查定义
@@ -9790,29 +9791,30 @@ function orchBuildDslPreview() {
     try {
       const params = typeof n.params === 'string' ? JSON.parse(n.params) : (n.params || []);
       if (Array.isArray(params) && params.length > 0) {
-        config.arguments = params;
+        config.arguments = params.map(p => Object.assign({}, p));
       }
     } catch(e){}
     // 叠加该实例在"参数配置区"填写的 override（按实例 ID 匹配），覆盖同名参数
-    const preset = (_orchParamPreset && _orchParamPreset[id]) || {};
-    Object.keys(preset).forEach(key => {
-      const { src, value } = preset[key];
-      if (!value || !value.trim()) return;
-      let finalVal = value.trim();
-      // 调用传入：已在 collectOrchParamOverrides 统一包成 {{arguments.参数key}}，此处仅兜底（旧数据裸值/{{x}} 再包一次），避免双重包裹
-      if (src === 'entry' && !/^\{\{arguments\.[^}]+\}\}$/.test(finalVal)) {
-        let k = finalVal;
-        if (/^\{\{[^}]+\}\}$/.test(k)) k = k.replace(/^\{\{|\}\}$/g, '');
-        while (k.startsWith('arguments.')) k = k.slice('arguments.'.length);
-        finalVal = '{{arguments.' + k + '}}';
+    const kv = overrides[id] || {};
+    Object.keys(kv).forEach(key => {
+      // 编排时选的目标根链、定义的参数、循环配置：与后端一致写到 configuration，不作为参数
+      if (key === ORCH_CALL_TARGET_KEY) { config.target_chain_id = kv[key].value; return; }
+      if (key === ORCH_INPUT_DEFS_KEY || key === ORCH_LOOP_CONFIG_KEY) {
+        try { config[key === ORCH_INPUT_DEFS_KEY ? 'input_params' : 'loop'] = JSON.parse(kv[key].value); } catch (e) {}
+        return;
       }
-      if (typeof config.arguments === 'undefined') config.arguments = [];
       const arr = Array.isArray(config.arguments) ? config.arguments : [];
-      const idx = arr.findIndex(a => a && a.key === key);
-      if (idx >= 0) { arr[idx].value = finalVal; }
-      else { arr.push({ key, value: finalVal }); }
+      let arg = arr.find(a => a && a.key === key);
+      if (!arg) { arg = { key }; arr.push(arg); }
+      arg.value = kv[key].value;
+      if (kv[key].type) arg.type = kv[key].type;
+      arg.policy = 'backend'; // 与后端一致：编排里配置过的参数，调用方同名参数不能覆盖
       config.arguments = arr;
     });
+    // 条件判断节点在编排里定义过参数时，节点定义里多出来的参数不生效
+    if (n.type === ORCH_COND_NODE_TYPE && kv[ORCH_INPUT_DEFS_KEY] && Array.isArray(config.input_params) && Array.isArray(config.arguments)) {
+      config.arguments = config.arguments.filter(a => a && config.input_params.some(d => d && d.key === a.key));
+    }
     // 应用 Live Preview 中对该实例的名称覆盖，使 DSL Preview 与图上编辑联动
     const nameOv = (_orchNameOverrides || {})[id];
     const finalName = (nameOv && nameOv.trim()) ? nameOv.trim() : n.name;
@@ -9830,9 +9832,8 @@ function orchBuildDslPreview() {
 
   // 子链实例生成调用子链节点（与后端一致）：ID 为子链实例 ID，引用的子链为 project:子链ID，
   // arguments 为本实例参数配置（按 key 排序）
-  const subOverrides = collectOrchParamOverrides();
   const subNodes = subIds.map(id => {
-    const ov = subOverrides[id] || {};
+    const ov = overrides[id] || {};
     const args = Object.keys(ov).sort().map(k => (ov[k].type ? { key: k, value: ov[k].value, type: ov[k].type } : { key: k, value: ov[k].value }));
     const configuration = { ruleChainId: getProject()+':'+orchSubBaseId(id), arguments: args };
     // 本实例的路由条件（与后端一致：node_config.switch_condition）
@@ -9841,6 +9842,11 @@ function orchBuildDslPreview() {
     return { id: id, type: ORCH_SUB_NODE_TYPE, name: orchSubDisplayName(id), configuration: configuration };
   });
 
+  // 返回值定义和最长执行时间也写进来，粘贴到别处才是完整的
+  const additionalInfo = { root_responses: collectOrchRootResponses() };
+  const timeout = collectOrchExecTimeout();
+  if (window._orchTarget !== 'sub' && timeout.ok && timeout.value) additionalInfo.exec_timeout_seconds = timeout.value;
+
   return JSON.stringify({
     ruleChain: {
       id: document.getElementById('orch-chain-id').value || 'auto',
@@ -9848,6 +9854,7 @@ function orchBuildDslPreview() {
       debugMode: document.getElementById('orch-debug-mode').checked,
       // 子链不是根链：预览与后端 AssembleSubChain 一致（Root=false），根链才为 true
       root: window._orchTarget !== 'sub',
+      additionalInfo,
     },
     metadata: {
       nodes: [...nodes, ...subNodes],
@@ -12350,17 +12357,75 @@ function addOrchConnFromPreview(fromId, toId) {
   }
 }
 
+let _orchDslRendered = ''; // DSL Preview 里由页面生成的内容，和输入框不一致说明被粘贴或改过
+
+function orchDslEdited() {
+  const v = document.getElementById('orch-dsl-preview').value;
+  return !!v.trim() && v !== _orchDslRendered;
+}
+
+// 只有已保存过的根链草稿能粘贴 DSL；子链没有发布记录，编辑发布版本时不涉及草稿
+function orchCanPasteDsl() {
+  return window._orchTarget === 'root' && !_orchReleaseEdit && !!_orchRootEdit
+    && _orchRootEdit.chainId === document.getElementById('orch-chain-id').value.trim();
+}
+
 function renderOrchDslPreview() {
   const container = document.getElementById('orch-dsl-preview');
   if (!container) return; // 当前页面（如 index.html）无 DSL Preview 区域，直接跳过
   if (!container.classList.contains('show')) return;
-  const nodeIds = getSelectedOrchNodeIds();
-  const subIds = getSelectedOrchSubIds();
-  if (nodeIds.length === 0 && subIds.length === 0) {
-    container.textContent = '// 请先选择节点/子链';
-    return;
+  container.readOnly = !orchCanPasteDsl();
+  container.placeholder = container.readOnly ? '请先选择节点/子链' : '请先选择节点/子链，或在这里粘贴 DSL';
+  if (!orchDslEdited()) { // 粘贴的内容还没保存时，不用页面内容覆盖
+    const empty = getSelectedOrchNodeIds().length === 0 && getSelectedOrchSubIds().length === 0;
+    container.value = empty ? '' : orchBuildDslPreview();
+    _orchDslRendered = container.value;
   }
-  container.textContent = orchBuildDslPreview();
+  updateOrchDslSave();
+}
+
+// DSL 被改过且展开时才显示「保存为草稿」
+function updateOrchDslSave() {
+  const container = document.getElementById('orch-dsl-preview');
+  const show = container.classList.contains('show') && orchCanPasteDsl() && orchDslEdited();
+  document.getElementById('orch-dsl-save-row').style.display = show ? '' : 'none';
+}
+
+// 把当前草稿存到发布记录，再用粘贴的 DSL 更新草稿并载入页面
+async function saveOrchDslAsDraft() {
+  const container = document.getElementById('orch-dsl-preview');
+  const dsl = container.value;
+  const fail = msg => window.alert('⚠️ 没有保存，草稿和发布记录都没有改动。\n\n' + msg);
+  try { JSON.parse(dsl); } catch (e) { fail('DSL 不是正确的 JSON 格式：' + e.message); return; }
+  if (!confirm('会先把上次保存的草稿存到发布记录（编辑中，不影响线上），再用粘贴的 DSL 替换当前草稿。\n页面上还没保存的修改不会保留。确定继续吗？')) return;
+  const chainId = _orchRootEdit.chainId;
+  const submit = confirmed => api('/api/root-chains/' + encodeURIComponent(chainId) + '/import-dsl', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project: getProject(), dsl, confirmed }),
+  });
+  const btn = document.getElementById('orch-dsl-save-btn');
+  btn.disabled = true;
+  btn.textContent = '保存中...';
+  try {
+    let r;
+    try {
+      r = await submit(false);
+    } catch (e) {
+      if (e.code !== 'dsl_need_confirm') throw e;
+      if (!confirm('粘贴的 DSL 和当前项目有以下不同，保存后以当前项目的定义为准：\n\n' + e.message + '\n\n确定继续保存吗？')) return;
+      r = await submit(true);
+    }
+    container.value = _orchDslRendered = '';
+    const archived = r.archived_version ? '上次的草稿已保存到发布记录 v' + r.archived_version + '（编辑中）'
+      : r.same_version ? '上次的草稿和 v' + r.same_version + ' 内容相同，没有重复存档' : '原来的草稿是空的，没有存档';
+    await orchLoadRootChainById(chainId, '', archived + '；粘贴的 DSL 已保存为当前草稿，可以继续编辑');
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '保存为草稿';
+  }
 }
 
 function toggleOrchDsl() {
@@ -12369,6 +12434,7 @@ function toggleOrchDsl() {
   const btn = document.getElementById('orch-dsl-toggle');
   container.classList.toggle('show');
   if (btn) btn.textContent = container.classList.contains('show') ? '收起' : '展开';
+  updateOrchDslSave();
   if (container.classList.contains('show')) renderOrchDslPreview();
 }
 
@@ -12378,11 +12444,12 @@ function copyOrchDsl() {
   if (!container) return; // 当前页面无 DSL Preview 区域，直接跳过
   const nodeIds = getSelectedOrchNodeIds();
   const subIds = getSelectedOrchSubIds();
-  if (nodeIds.length === 0 && subIds.length === 0) {
+  const edited = orchDslEdited();
+  if (!edited && nodeIds.length === 0 && subIds.length === 0) {
     if (window.showToast) showToast('请先选择节点/子链', 'error');
     return;
   }
-  const text = orchBuildDslPreview();
+  const text = edited ? container.value : orchBuildDslPreview();
   copyToClipboard(text, true);
   const btn = document.getElementById('orch-dsl-copy');
   if (btn) { btn.textContent = '已复制'; setTimeout(() => btn.textContent = '复制', 1200); }
@@ -13776,8 +13843,8 @@ async function orchLoadSubChainById(chainId) {
 }
 
 // 根链编排独立页（orch.html）按 chain_id 载入编辑态（不切换已删除的 tab）
-// releaseVersion 有值时载入该发布版本的快照（不是草稿），改完发布为它的子版本
-async function orchLoadRootChainById(chainId, releaseVersion) {
+// releaseVersion 有值时载入该发布版本的快照（不是草稿），改完发布为它的子版本；doneMsg 为载入完成后的提示，不传用默认的
+async function orchLoadRootChainById(chainId, releaseVersion, doneMsg) {
   try {
     // 列表接口已瘦身，不返回 dsl_json / 各 override / root_responses 等大字段，
     // 编排需要全量定义，这里按 ID 单条获取。
@@ -13822,7 +13889,7 @@ async function orchLoadRootChainById(chainId, releaseVersion) {
       sortOrchConnRows();
       } catch(e) {}
       onOrchChange();
-      showToast(_orchReleaseEdit ? '已载入 v' + _orchReleaseEdit.version + ' 的内容，' + (_orchReleaseEdit.locked ? '保存时会生成新的子版本' : '修改后可以直接保存，或发布为新版本')
+      showToast(doneMsg ? doneMsg : _orchReleaseEdit ? '已载入 v' + _orchReleaseEdit.version + ' 的内容，' + (_orchReleaseEdit.locked ? '保存时会生成新的子版本' : '修改后可以直接保存，或发布为新版本')
         : '已加载根链到编排页，修改后点击"更新 Root Chain"保存', 'success');
     });
   } catch (e) { showToast('加载根链失败: ' + e.message, 'error'); }

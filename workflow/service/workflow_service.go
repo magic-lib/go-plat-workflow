@@ -1101,26 +1101,20 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 		return nil, err
 	}
 
-	// 与当前线上版本对比：若内容完全一致则拒绝发布，避免产生重复版本。
-	if current, cerr := s.releaseRepo.GetCurrent(ctx, project, chainID); cerr == nil && current != nil {
-		if rootChainContentEqual(draft, current) {
-			return nil, fmt.Errorf("当前草稿与线上生效版本(v%s)内容完全一致，无需重复发布", current.Version)
-		}
-	}
-
 	used, err := s.releaseRepo.UsedVersions(ctx, project, chainID)
 	if err != nil {
 		return nil, err
 	}
 	// 发布后不会自动生效，草稿没改又点一次发布时，避免产生内容相同的版本。
-	if v := workflow.LastMainReleaseVersion(used); v != "" {
-		last, err := s.releaseRepo.GetByVersion(ctx, project, chainID, v)
-		if err != nil && !errors.Is(err, workflow.ErrReleaseNotFound) {
-			return nil, err
-		}
-		if err == nil && rootChainContentEqual(draft, last) {
-			return nil, fmt.Errorf("当前草稿与已发布的 v%s 内容完全一致，无需重复发布；需要上线请在发布记录里将它设为生效", v)
-		}
+	same, err := s.releaseSameAsDraft(ctx, draft, used)
+	if err != nil {
+		return nil, err
+	}
+	if same != nil && same.IsCurrent {
+		return nil, fmt.Errorf("当前草稿与线上生效版本(v%s)内容完全一致，无需重复发布", same.Version)
+	}
+	if same != nil {
+		return nil, fmt.Errorf("当前草稿与已发布的 v%s 内容完全一致，无需重复发布；需要上线请在发布记录里将它设为生效", same.Version)
 	}
 	release := newRelease(draft, workflow.NextMainReleaseVersion(used))
 	if err := s.releaseRepo.Create(ctx, release); err != nil {
@@ -1133,6 +1127,28 @@ func (s *WorkflowService) PublishRootChain(ctx context.Context, project, chainID
 		Str("version", release.Version).
 		Msg("root chain published")
 	return release, nil
+}
+
+// releaseSameAsDraft 查当前生效版本和最近的主版本里，内容和草稿完全一致的那个；都不一致返回 nil。
+func (s *WorkflowService) releaseSameAsDraft(ctx context.Context, draft *workflow.RootChainDef, used []string) (*workflow.RootChainReleaseDef, error) {
+	if current, err := s.releaseRepo.GetCurrent(ctx, draft.Project, draft.ChainID); err == nil && current != nil && rootChainContentEqual(draft, current) {
+		return current, nil
+	}
+	v := workflow.LastMainReleaseVersion(used)
+	if v == "" {
+		return nil, nil
+	}
+	last, err := s.releaseRepo.GetByVersion(ctx, draft.Project, draft.ChainID, v)
+	if errors.Is(err, workflow.ErrReleaseNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !rootChainContentEqual(draft, last) {
+		return nil, nil
+	}
+	return last, nil
 }
 
 // activateIfNoneEffective 发布成功后调用：该根链没有生效版本时，把刚发布的版本设为生效；已有生效版本时不改动。
